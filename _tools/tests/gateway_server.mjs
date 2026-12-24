@@ -2,7 +2,11 @@
 // http://127.0.0.1:<port>, with its upstream replaced by the synthetic Yahoo fixtures
 // (fixtures/yahoo-chart.mjs), for the desktop apps' tests. Nothing leaves this computer.
 //
-//   node gateway_server.mjs            prints "PORT <n>" once listening
+//   node gateway_server.mjs [--now=<ISO time>]     prints "PORT <n>" once listening
+//
+// --now gives the fixtures and the gateway that one fixed clock, for tests that name calendar
+// dates (test_desktop_gateway.py). Without it both use the real clock, as an application
+// running on the real clock needs.
 //
 // The gateway runs with the owner's production settings (source on by attestation,
 // clients without an Origin header allowed) plus ALLOW_HTTP for loopback. A test can
@@ -15,12 +19,17 @@ import http from "node:http";
 import { testGateway } from "./fixtures/local-coordinator.mjs";
 import { yahooFetch } from "./fixtures/yahoo-chart.mjs";
 
+const nowArg = process.argv.slice(2).find(a => a.startsWith("--now="))?.slice("--now=".length);
+const fixedNow = nowArg === undefined ? null : Date.parse(nowArg);
+if (Number.isNaN(fixedNow)) throw new Error(`--now is not a time: ${nowArg}`);
+const now = () => fixedNow ?? Date.now();
+
 let mode = {};
 let calls = [];
 let gateway = null;
 const fresh = () => {
   mode = { calls };
-  gateway = testGateway({ fetchImpl: yahooFetch({ mode: new Proxy({}, { get: (_, k) => mode[k], has: (_, k) => k in mode }) }), limits: { upstreamMinSpacingMs: 0, upstreamTimeoutMs: 300 } });
+  gateway = testGateway({ now, fetchImpl: yahooFetch({ now, mode: new Proxy({}, { get: (_, k) => mode[k], has: (_, k) => k in mode }) }), limits: { upstreamMinSpacingMs: 0, upstreamTimeoutMs: 300 } });
 };
 fresh();
 let off = false;

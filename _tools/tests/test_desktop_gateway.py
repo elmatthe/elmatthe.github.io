@@ -13,6 +13,7 @@ of the order across restarts, and no key ever reaching the gateway.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import shutil
 import subprocess
@@ -31,6 +32,11 @@ from market_data.errors import DataError  # noqa: E402
 from market_data.service import MarketData, default_http  # noqa: E402
 from portfolio_rebalancer.sample import SAMPLE_PORTFOLIO  # noqa: E402
 
+# One fixed clock for the Yahoo fixtures, the gateway and the desktop client: a Tuesday, the
+# same instant as NOW in the JavaScript unit tests. The fixtures build their sessions (and the
+# sessions without a price) back from the clock, and the tests below name calendar dates, so
+# with the real clock those dates would drift out of the answers as time passes.
+NOW = dt.datetime(2026, 11, 3, 15, tzinfo=dt.timezone.utc)
 REFERENCE = json.loads((ROOT / "assets" / "data" / "instruments.v1.json").read_text(encoding="utf-8"))
 AV_KEY = "AVKEY1234567"
 FH_KEY = "FHKEY1234567890ABCD"
@@ -39,7 +45,7 @@ AV_LIMIT = {"Information": f"We have detected your API key as {AV_KEY} and our s
 
 @pytest.fixture(scope="module")
 def server():
-    proc = subprocess.Popen(["node", str(Path(__file__).with_name("gateway_server.mjs"))], stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen(["node", str(Path(__file__).with_name("gateway_server.mjs")), f"--now={NOW.isoformat()}"], stdout=subprocess.PIPE, text=True)
     line = proc.stdout.readline()
     assert line.startswith("PORT "), line
     base = f"http://127.0.0.1:{int(line.split()[1])}"
@@ -78,11 +84,22 @@ class World:
                     return 401, json.dumps({"error": "Invalid API key."})
                 return 200, json.dumps({"c": 230.5, "d": 1, "dp": 0.4, "h": 231, "l": 229, "o": 230, "pc": 229.5, "t": 1762200000})
             raise AssertionError(f"unexpected host: {url}")
-        self.md = MarketData(runtime, http=http, reference=REFERENCE, gateway_url=base, pacing_override_ms=0, sleep=lambda s: None)
+        self.md = MarketData(runtime, http=http, reference=REFERENCE, gateway_url=base, pacing_override_ms=0, sleep=lambda s: None, now=NOW.timestamp)
         self.md.gateway.check()
 
     def gateway_urls(self, base: str) -> list[str]:
         return [u for u, _ in self.log if u.startswith(base) and "/v1/health" not in u]
+
+
+def test_answers_are_dated_by_the_fixed_clock_never_by_today(server, tmp_path):
+    control(server, reset=1)
+    w = World(server, tmp_path)
+    aapl = w.md.resolve("AAPL")
+    h = hist.history_by_sources(w.md, aapl, "2026-10-01", "2026-11-03")
+    assert h["observations"][-1][0] == "2026-11-02", "the fixtures' latest session is the one before NOW"
+    assert dt.datetime.fromisoformat(h["retrievedAt"]) == NOW, "the gateway's clock"
+    assert w.md.price_instrument(aapl)["tradingDate"] == "2026-11-02"
+    assert w.md.now() == w.md.gateway.now() == NOW.timestamp(), "the desktop client's clock"
 
 
 def test_zero_keys_yahoo_first_prices_all_fourteen_with_exact_listing_currency_and_unit(server, tmp_path):
