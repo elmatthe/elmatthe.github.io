@@ -9,7 +9,10 @@ it came from, the sources tried or skipped before it, its symbol and its price b
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
+import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -49,6 +52,7 @@ class PriceDataResult:
     source: Optional[str] = None  # the source the series came from
     tried: list[str] = field(default_factory=list)  # sources that failed first, with the reason
     skipped: list[str] = field(default_factory=list)  # sources not asked, with the reason
+    incomplete: Optional[str] = None  # "Partial: ..." when prices of the selected period are missing
 
 
 class BaseDataSource:
@@ -93,12 +97,17 @@ class BaseDataSource:
 OFFLINE_FOLDER_HELP = (
     "Expected either:\n"
     "1. A combined CSV with columns Date, Ticker, Close, Adj Close, Currency\n"
-    "2. One CSV per ticker named like AAPL.csv, MSFT.csv, XIU.TO.csv"
+    "2. One CSV per ticker named like AAPL.csv, MSFT.csv, XIU.TO.csv\n"
+    "Dates are written YYYY-MM-DD (2024-01-31) and prices as plain numbers (1234.56)."
 )
 
-PRICE_COLUMN_ALIASES = {
-    "Close": ["Close", "close"],
-    "Adj Close": ["Adjusted Close", "Adj Close", "adjusted close", "adj close", "adj_close"],
+# Header names in lower case; they are matched whatever their case.
+COLUMN_ALIASES = {
+    "Date": ["date"],
+    "Ticker": ["ticker"],
+    "Close": ["close"],
+    "Adj Close": ["adj close", "adjusted close", "adj_close"],
+    "Currency": ["currency"],
 }
 
 # Last-resort guess used only when Yahoo reports no currency at all; the guess is
@@ -126,6 +135,13 @@ def normalize_currency(value: object) -> str:
 MINOR_UNIT_CURRENCIES = {"GBp": ("GBP", 0.01), "GBX": ("GBP", 0.01), "ZAc": ("ZAR", 0.01), "ZAC": ("ZAR", 0.01), "ILA": ("ILS", 0.01)}
 
 
+def _quote_unit(raw: object) -> tuple[str, float]:
+    """(major currency, factor) of a currency cell: ("GBP", 0.01) for GBp, ("GBP", 1.0) for GBP.
+    Compared before any upper-casing, which would turn pence (GBp) into pounds."""
+    text = str(raw).strip()
+    return MINOR_UNIT_CURRENCIES.get(text) or MINOR_UNIT_CURRENCIES.get(text.upper()) or (text.upper(), 1.0)
+
+
 def convert_minor_units(frame: pd.DataFrame, currency: str | None, ticker: str) -> tuple[pd.DataFrame, str | None, list[str]]:
     """Convert minor-unit prices (e.g. pence) to the major currency.
 
@@ -134,79 +150,228 @@ def convert_minor_units(frame: pd.DataFrame, currency: str | None, ticker: str) 
     normalization (returns are unaffected because the scale cancels).
     """
     raw = str(currency).strip() if currency else ""
-    if raw not in MINOR_UNIT_CURRENCIES:
+    major, factor = _quote_unit(raw)
+    if factor == 1.0:
         return frame, currency, []
-    major, factor = MINOR_UNIT_CURRENCIES[raw]
+    return _scale_prices(frame, factor, major), major, [f"{ticker}: prices quoted in {raw} (1/100 {major}) were converted to {major}."]
+
+
+def _scale_prices(frame: pd.DataFrame, factor, major: str) -> pd.DataFrame:
     converted = frame.copy()
     for column in ("Close", "Adj Close"):
         if column in converted.columns:
             converted[column] = pd.to_numeric(converted[column], errors="coerce") * factor
     if "Currency" in converted.columns:
         converted["Currency"] = major
-    return converted, major, [f"{ticker}: prices quoted in {raw} (1/100 {major}) were converted to {major}."]
+    return converted
 
 
-def _most_common_currency(values: pd.Series) -> tuple[str | None, list[str]]:
-    currencies = [normalize_currency(value) for value in values.dropna() if normalize_currency(value)]
-    if not currencies:
-        return None, []
-    counts = pd.Series(currencies).value_counts()
-    currency = str(counts.index[0])
-    warnings = []
-    if len(counts) > 1:
-        warnings.append(f"Multiple currency values were found for this ticker in Offline CSV data. Using most common value: {currency}.")
-    return currency, warnings
+def _settle_units(frame: pd.DataFrame, ticker: str) -> tuple[pd.DataFrame, str | None, list[str]]:
+    """One series in one major currency, from the unit each row names: (frame, currency, warnings).
+
+    Pence and pound rows are converted row by row. Two different currencies in one series are
+    refused: a jump from one to the other is not a return. A row that names no currency takes
+    the series' own, except where that leaves its unit open (pence or pounds): refused too."""
+    cells = [str(v).strip() for v in frame["Currency"].fillna("")]
+    named = sorted({c for c in cells if c})
+    if not named:
+        return frame, None, []
+    units = {c: _quote_unit(c) for c in named}
+    majors = {major for major, _factor in units.values()}
+    if len(majors) > 1:
+        raise DataSourceError(f"{ticker}: its rows are in more than one currency ({', '.join(named)}). Keep one price series in one currency.")
+    major = majors.pop()
+    has_price = frame[["Close", "Adj Close"]].notna().any(axis=1).tolist()
+    unnamed = sum(priced and not c for c, priced in zip(cells, has_price))
+    rows = "1 row with a price names" if unnamed == 1 else f"{unnamed} rows with a price name"
+    if unnamed and any(major == m for m, _factor in MINOR_UNIT_CURRENCIES.values()):
+        raise DataSourceError(f"{ticker}: {rows} no currency, and the others are in {' and '.join(named)}, so it is unknown whether {'it is' if unnamed == 1 else 'they are'} in {major} or in 1/100 {major}. Fill in the Currency column.")
+    warnings = [f"{ticker}: {rows} no currency ({unnamed} of {len(cells)}); {'it was' if unnamed == 1 else 'they were'} taken as {major}, like the others."] if unnamed else []
+    if len({factor for _major, factor in units.values()}) == 1:
+        converted, _currency, converted_note = convert_minor_units(frame, named[0], ticker)
+        return converted, major, converted_note + warnings
+    factors = [units[c][1] if c else 1.0 for c in cells]
+    minor = sum(factor != 1.0 for factor in factors)
+    return (_scale_prices(frame, factors, major), major,
+            [f"{ticker}: {minor} of {len(cells)} prices are quoted in 1/100 {major} ({', '.join(c for c in named if units[c][1] != 1.0)}) and were converted; the others are in {major}."])
 
 
 def _canonical_price_column(price_type: str) -> str:
     return "Adj Close" if price_type.lower().startswith("adjust") else "Close"
 
 
-def _rename_price_aliases(frame: pd.DataFrame) -> pd.DataFrame:
-    renamed = frame.copy()
-    normalized_lookup = {str(column).strip().lower(): column for column in renamed.columns}
-    for canonical, aliases in PRICE_COLUMN_ALIASES.items():
-        for alias in aliases:
-            source = normalized_lookup.get(alias.lower())
-            if source is not None and source != canonical:
-                renamed = renamed.rename(columns={source: canonical})
-                normalized_lookup[canonical.lower()] = canonical
-                break
-    return renamed
+# ---------------------------------------------------------------- cells of a user's CSV file
+# A file is read as written or refused with its line, never guessed at:
+#   dates     YYYY-MM-DD and a real day. 02/01/2024 can be 2 January or 1 February.
+#   numbers   a decimal point; commas only as thousands separators that cannot be read
+#             otherwise ("1,234.56", "1,234,567"). "1,234" can also be 1.234 and "12,50" 12.5.
+#   missing   an empty cell, or the words spreadsheets use for one (N/A, NaN, null, None).
+_ISO_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[ T]00:00(?::00(?:\.0+)?)?)?", re.ASCII)
+_PLAIN_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+_GROUPED_NUMBER = re.compile(r"[+-]?[1-9]\d{0,2}(?:(?:,\d{3})+\.\d+|(?:,\d{3}){2,})", re.ASCII)
+_MISSING = {"n/a", "#n/a", "na", "<na>", "nan", "null", "none"}
+NUMBER_HELP = 'Write it as a plain number greater than 0, such as 1234.56 (or "1,234.56", in quotes).'
+DATE_HELP = "Dates such as 02/01/2024 can mean two different days, so they are never guessed. Write every date as YYYY-MM-DD, for example 2024-01-31."
 
 
-def normalize_price_frame(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
-    frame = _rename_price_aliases(df)
-    frame.columns = [str(column).strip() for column in frame.columns]
-    if "Date" in frame.columns:
-        frame["Date"] = pd.to_datetime(frame["Date"], errors="coerce")
-        frame = frame.dropna(subset=["Date"]).set_index("Date")
+def _shown(cell: object) -> str:
+    text = " ".join(str(cell).split())
+    return f'"{text[:40]}{"…" if len(text) > 40 else ""}"'
+
+
+def _is_blank(cell: object) -> bool:
+    return cell is None or (isinstance(cell, float) and math.isnan(cell)) or not str(cell).strip()
+
+
+def _is_missing(cell: object) -> bool:
+    return _is_blank(cell) or (isinstance(cell, str) and cell.strip().lower() in _MISSING)
+
+
+def _parse_day(cell: object) -> dt.date:
+    """The calendar day of a cell; ValueError with the reason."""
+    if isinstance(cell, dt.date):  # a DataFrame that already holds dates
+        return cell.date() if isinstance(cell, dt.datetime) else cell
+    text = str(cell).strip()
+    if _is_missing(cell):
+        raise ValueError("is empty")
+    match = _ISO_DAY.fullmatch(text)
+    if not match:
+        raise ValueError("is not in the form YYYY-MM-DD")
+    try:
+        return dt.date.fromisoformat(match.group(1))
+    except ValueError:
+        raise ValueError("is not a real calendar date") from None
+
+
+def _parse_positive(cell: object) -> float:
+    """A price or exchange rate greater than 0; ValueError with the reason."""
+    if isinstance(cell, str):
+        text = cell.strip()
+        if _GROUPED_NUMBER.fullmatch(text):
+            text = text.replace(",", "")
+        elif not _PLAIN_NUMBER.fullmatch(text):
+            raise ValueError("can be read as two different numbers" if re.fullmatch(r"[1-9]\d{0,2},\d{3}", text, re.ASCII) else "is not a plain number")
+        number = float(text)
+    elif isinstance(cell, bool):
+        raise ValueError("is not a number")
     else:
-        parsed_index = pd.to_datetime(frame.index, errors="coerce")
-        if parsed_index.isna().all():
-            raise DataSourceError(f"{ticker} CSV is missing a Date column. {OFFLINE_FOLDER_HELP}")
-        frame.index = parsed_index
-        frame = frame[frame.index.notna()]
+        number = float(cell)
+    if not math.isfinite(number):
+        raise ValueError("is not a finite number")
+    if number <= 0:
+        raise ValueError("is zero or negative")
+    return number
+
+
+def _read_table(path: Path) -> pd.DataFrame:
+    """A CSV file as text cells, indexed by line number. Fully empty rows are ignored; a row
+    with more cells than the header is refused (an unquoted 1,234.56 is two cells)."""
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.reader(handle, strict=True)  # a quote that is never closed is an error
+            rows = [(reader.line_num, row) for row in reader if any(cell.strip() for cell in row)]
+    except UnicodeDecodeError:
+        raise DataSourceError(f'{path.name} is not a UTF-8 text file. In Excel, save it as "CSV UTF-8 (Comma delimited)".') from None
+    except csv.Error as exc:
+        raise DataSourceError(f"{path.name} cannot be read as a CSV file ({exc}).") from None
+    if not rows:
+        raise DataSourceError(f"{path.name} is empty.")
+    headers = [cell.strip() for cell in rows[0][1]]
+    for line, row in rows[1:]:
+        if len(row) > len(headers):
+            raise DataSourceError(f"{path.name}, line {line}: {len(row)} cells for {len(headers)} columns. A price with a thousands separator must be in quotes (\"1,234.56\") or written without it.")
+    return pd.DataFrame([(row + [""] * len(headers))[:len(headers)] for _line, row in rows[1:]], columns=headers, index=[line for line, _row in rows[1:]], dtype=object)
+
+
+def _canonical_columns(frame: pd.DataFrame, where: str) -> pd.DataFrame:
+    names = {alias: canonical for canonical, aliases in COLUMN_ALIASES.items() for alias in aliases}
+    columns = [names.get(str(c).strip().lower(), str(c).strip()) for c in frame.columns]
+    for canonical in COLUMN_ALIASES:
+        if columns.count(canonical) > 1:
+            raise DataSourceError(f"{where} has more than one {canonical} column. Keep one.")
+    out = frame.copy()
+    out.columns = columns
+    return out
+
+
+def _parse_column(frame: pd.DataFrame, column: str, parse, where: str, place, context=lambda position: "", help_text: str = "", skip_missing: bool = True) -> list:
+    """Every cell of a column, parsed; None for a missing one. The first unusable cell stops
+    the file with its place, its content, the reason and how many rows have the same problem."""
+    values, bad = [], []
+    for position, cell in enumerate(frame[column].tolist()):
+        if skip_missing and _is_missing(cell):
+            values.append(None)
+            continue
+        try:
+            values.append(parse(cell))
+        except ValueError as reason:
+            values.append(None)
+            bad.append((position, cell, reason))
+    if bad:
+        position, cell, reason = bad[0]
+        rows = f"{len(bad)} row{'' if len(bad) == 1 else 's'} of {len(frame)} cannot be used."
+        raise DataSourceError(f"{where}, {place(position)}: {column} {_shown(cell)} {reason}{context(position)}. {rows}{f' {help_text}' if help_text else ''}")
+    return values
+
+
+def _currency_cell(cell: object) -> str:
+    text = str(cell).strip()
+    if text in MINOR_UNIT_CURRENCIES or (re.fullmatch(r"[A-Za-z]{3}", text) and (text.upper() != "GBP" or text in ("GBP", "gbp"))):
+        return text
+    raise ValueError("is not a 3-letter currency code such as USD (GBP for pounds, GBp for pence)")
+
+
+def _ticker_cell(cell: object) -> str:
+    text = "" if _is_blank(cell) else str(cell).strip()
+    if text.lower() in ("", "#n/a"):
+        raise ValueError("is empty, so it is unknown whose price the row holds")
+    if not text.isprintable():
+        raise ValueError("contains a control character")
+    return normalize_ticker_symbol(text)
+
+
+def normalize_price_frame(df: pd.DataFrame, ticker: str, file_name: str | None = None) -> pd.DataFrame:
+    """Prices indexed by day, with the columns Ticker, Close, Adj Close and Currency.
+
+    `df` is a file read by _read_table (then `file_name` is given and its index holds line
+    numbers), or a DataFrame with the same columns or a date index. Raises DataSourceError for
+    a date, price or currency that cannot be read exactly (see the rules above)."""
+    where = file_name or f"{ticker} CSV"
+
+    def place(position: int) -> str:
+        return f"line {df.index[position]}" if file_name else f"row {position + 1}"
+
+    frame = _canonical_columns(df, where)
+    if "Date" in frame.columns:
+        days = _parse_column(frame, "Date", _parse_day, where, place, help_text=DATE_HELP, skip_missing=False)
+    elif isinstance(frame.index, pd.DatetimeIndex) and not frame.index.hasnans:
+        days = [stamp.date() for stamp in frame.index]
+    else:
+        raise DataSourceError(f"{where} is missing a Date column (its columns are: {', '.join(str(c) for c in df.columns)[:200]}). {OFFLINE_FOLDER_HELP}")
+    if "Close" not in frame.columns and "Adj Close" not in frame.columns:
+        raise DataSourceError(f"{where} is missing a Close or Adjusted Close price column. {OFFLINE_FOLDER_HELP}")
+
+    def on_day(position: int) -> str:
+        return f" on {days[position].isoformat()}"
 
     warnings = []
-    had_adj_close = "Adj Close" in frame.columns
     for column in ("Close", "Adj Close"):
         if column in frame.columns:
-            frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    if "Close" not in frame.columns and "Adj Close" in frame.columns:
-        frame["Close"] = frame["Adj Close"]
-    if "Adj Close" not in frame.columns and "Close" in frame.columns:
-        frame["Adj Close"] = frame["Close"]
-        if not had_adj_close:
-            warnings.append(f"{normalize_ticker_symbol(ticker)} CSV does not include Adjusted Close. Falling back to Close.")
+            frame[column] = pd.Series(_parse_column(frame, column, _parse_positive, where, place, on_day, NUMBER_HELP), index=frame.index, dtype=float)
     if "Close" not in frame.columns:
-        raise DataSourceError(f"{ticker} CSV is missing a Close or Adjusted Close price column. {OFFLINE_FOLDER_HELP}")
-    if "Ticker" not in frame.columns:
+        frame["Close"] = frame["Adj Close"]
+    if "Adj Close" not in frame.columns:
+        frame["Adj Close"] = frame["Close"]
+        warnings.append(f"{normalize_ticker_symbol(ticker)} CSV does not include Adjusted Close. Falling back to Close.")
+    if "Ticker" not in frame.columns or all(_is_blank(t) for t in frame["Ticker"]):
         frame["Ticker"] = normalize_ticker_symbol(ticker)
     else:
-        frame["Ticker"] = frame["Ticker"].fillna(ticker).map(normalize_ticker_symbol)
+        frame["Ticker"] = _parse_column(frame, "Ticker", _ticker_cell, where, place, on_day, skip_missing=False)
     if "Currency" not in frame.columns:
         frame["Currency"] = ""
+    else:
+        frame["Currency"] = [c or "" for c in _parse_column(frame, "Currency", _currency_cell, where, place, on_day)]
+    frame.index = pd.to_datetime([day.isoformat() for day in days], format="%Y-%m-%d")
     frame = frame.sort_index()
     frame.index.name = "Date"
     result = frame[["Ticker", "Close", "Adj Close", "Currency"]]
@@ -225,9 +390,8 @@ def load_offline_csv_folder(folder_path: str) -> dict[str, pd.DataFrame]:
 
     frames_by_ticker: dict[str, list[pd.DataFrame]] = {}
     for csv_file in csv_files:
-        raw = pd.read_csv(csv_file)
         inferred_ticker = normalize_ticker_symbol(csv_file.stem)
-        normalized = normalize_price_frame(raw, inferred_ticker)
+        normalized = normalize_price_frame(_read_table(csv_file), inferred_ticker, csv_file.name)
         for ticker, ticker_frame in normalized.groupby("Ticker", dropna=False):
             ticker_key = normalize_ticker_symbol(ticker)
             part = ticker_frame.drop(columns=["Ticker"])
@@ -241,10 +405,6 @@ def load_offline_csv_folder(folder_path: str) -> dict[str, pd.DataFrame]:
         if len(duplicated):
             raise DataSourceError(f"{ticker}: the CSV files contain more than one row for {', '.join(sorted({d.date().isoformat() for d in duplicated})[:5])}. "
                                   "Keep one price per date (a duplicate row creates a false return).")
-        for column in ("Close", "Adj Close"):
-            bad = combined.index[pd.to_numeric(combined[column], errors="coerce") <= 0]
-            if len(bad):
-                raise DataSourceError(f"{ticker}: {column} is zero or negative on {', '.join(d.date().isoformat() for d in bad[:5])}. Prices must be greater than 0.")
         warnings = []
         for part in parts:
             warnings.extend(part.attrs.get("warnings", []))
@@ -262,7 +422,10 @@ def load_offline_fx_rates(folder_path: str) -> dict[str, pd.Series]:
     Expected format: columns Date, Pair, Rate where Pair is a 6-letter
     `<FROM><TO>` code and Rate is `TO` units per one `FROM` unit, e.g.
     `2024-01-02,CADUSD,0.75`. Returns {pair: Series indexed by date}. Missing
-    file returns an empty mapping (callers fail soft).
+    file returns an empty mapping (callers fail soft); a file with a date, pair or rate that
+    cannot be used raises DataSourceError, because a 0 or a negative rate would look like a
+    price move. An empty rate is a day without a fixing: the latest earlier one is used, at
+    most 7 days old, as for official rates.
     """
     folder = Path(folder_path) if folder_path else None
     if not folder or not folder.is_dir():
@@ -275,20 +438,42 @@ def load_offline_fx_rates(folder_path: str) -> dict[str, pd.Series]:
             break
     if fx_file is None:
         return {}
-    raw = pd.read_csv(fx_file)
-    columns = {str(col).strip().lower(): col for col in raw.columns}
-    if not {"date", "pair", "rate"}.issubset(columns):
-        return {}
-    rates: dict[str, pd.Series] = {}
-    for pair, group in raw.groupby(columns["pair"]):
-        key = normalize_currency(pair)
-        series = pd.Series(
-            pd.to_numeric(group[columns["rate"]], errors="coerce").to_numpy(),
-            index=pd.to_datetime(group[columns["date"]], errors="coerce"),
-        ).dropna().sort_index()
-        if not series.empty:
-            rates[key] = series
-    return rates
+    table = _read_table(fx_file)
+    table.columns = [str(c).strip().lower() for c in table.columns]
+    if any(list(table.columns).count(c) != 1 for c in ("date", "pair", "rate")):
+        raise DataSourceError(f"{fx_file.name} needs the columns Date, Pair and Rate once each, for example 2024-01-02,CADUSD,0.75.")
+
+    def place(position: int) -> str:
+        return f"line {table.index[position]}"
+
+    days = _parse_column(table, "date", _parse_day, fx_file.name, place, help_text=DATE_HELP, skip_missing=False)
+    pairs = _parse_column(table, "pair", _currency_pair, fx_file.name, place, skip_missing=False)
+    values = _parse_column(table, "rate", _parse_rate, fx_file.name, place, lambda position: f" for {pairs[position]} on {days[position].isoformat()}", NUMBER_HELP)
+    points: dict[str, dict[str, float]] = {}
+    for position, (day, pair, value) in enumerate(zip(days, pairs, values)):
+        if value is None:
+            continue
+        if points.setdefault(pair, {}).setdefault(day.isoformat(), value) != value:
+            raise DataSourceError(f"{fx_file.name}, {place(position)}: more than one rate for {pair} on {day.isoformat()}. Keep one.")
+    return {pair: pd.Series(list(series.values()), index=pd.to_datetime(list(series), format="%Y-%m-%d"), dtype=float).sort_index() for pair, series in points.items()}
+
+
+def _parse_rate(cell: object) -> float:
+    value = _parse_positive(cell)
+    if not math.isfinite(1.0 / value):  # the inverse pair may be the one needed
+        raise ValueError("is too small to be an exchange rate")
+    return value
+
+
+def _currency_pair(cell: object) -> str:
+    text = str(cell).strip()
+    if not re.fullmatch(r"[A-Za-z]{6}", text):
+        raise ValueError("is not two 3-letter currency codes such as CADUSD")
+    for code in (text[:3], text[3:]):
+        major, factor = _quote_unit(code)
+        if factor != 1.0:
+            raise ValueError(f"names {code} (1/100 {major}); give the rate for {major}, because prices are converted to {major} first")
+    return text.upper()
 
 
 def get_offline_fx_rate(rates: dict[str, pd.Series], from_currency: str, to_currency: str) -> Optional[pd.Series]:
@@ -349,8 +534,11 @@ class OfflineCsvSource(BaseDataSource):
             return TickerValidationResult(ticker_key, False, warning=str(exc))
         is_valid = ticker_key in data
         currency = None
-        if is_valid and "Currency" in data[ticker_key].columns:
-            currency, _warnings = _most_common_currency(data[ticker_key]["Currency"])
+        if is_valid:
+            try:
+                _frame, currency, _warnings = _settle_units(data[ticker_key], ticker_key)
+            except DataSourceError as exc:
+                return TickerValidationResult(ticker_key, False, warning=str(exc))
         return TickerValidationResult(ticker_key, is_valid, currency, None if is_valid else f"{ticker_key} not found in offline CSV files.")
 
     def fetch_prices(
@@ -370,39 +558,39 @@ class OfflineCsvSource(BaseDataSource):
                 "Check that the combined CSV contains a Ticker column or that one-file-per-ticker CSVs are named like AAPL.csv, MSFT.csv, XIU.TO.csv.\n\n"
                 f"Available tickers: {available}"
             )
-        frame = data[ticker_key].copy()
+        # Units are settled on the whole series, so they do not depend on the dates selected.
+        frame, currency, unit_warnings = _settle_units(data[ticker_key], ticker_key)
         warnings = list(data[ticker_key].attrs.get("warnings", []))
         available_start = frame.index.min()
         available_end = frame.index.max()
         selected_start = pd.to_datetime(start_date)
         selected_end = pd.to_datetime(end_date)
-        frame = frame.loc[selected_start:selected_end]
+        frame = frame.loc[selected_start:selected_end].copy()
         if frame.empty:
             raise DataSourceError(
                 f"{ticker_key} exists in the Offline CSV data, but no rows overlap the selected date range.\n\n"
                 f"Selected range: {selected_start.date()} to {selected_end.date()}\n"
                 f"Available range: {available_start.date()} to {available_end.date()}"
             )
-        frame = _resample_prices(frame, frequency)
         price_column = _canonical_price_column(price_type)
-        if price_column not in frame.columns or frame[price_column].dropna().empty:
-            if price_column == "Adj Close" and "Close" in frame.columns and not frame["Close"].dropna().empty:
+        if frame[price_column].dropna().empty:
+            if price_column == "Adj Close" and not frame["Close"].dropna().empty:
                 frame["Adj Close"] = frame["Close"]
                 warnings.append(f"{ticker_key}: Adjusted Close was requested but not available. Falling back to Close.")
             else:
                 raise DataSourceError(f"{ticker_key} is missing usable values for requested price type: {price_type}.")
-        currency = None
-        if "Currency" in frame.columns:
-            raw_values = [str(v).strip() for v in frame["Currency"].dropna() if str(v).strip()]
-            # Every minor unit (GBp/GBX pence, ZAc cents, ILA agorot), as long as the file
-            # names only one major currency for this ticker.
-            majors = {MINOR_UNIT_CURRENCIES[v][0] if v in MINOR_UNIT_CURRENCIES else None for v in raw_values}
-            if raw_values and len(majors) == 1 and None not in majors:
-                frame, _, unit_warnings = convert_minor_units(frame, raw_values[0], ticker_key)
-                warnings.extend(unit_warnings)
-            currency, currency_warnings = _most_common_currency(frame["Currency"])
-            warnings.extend([f"{ticker_key}: {warning}" for warning in currency_warnings])
-        return PriceDataResult(ticker_key, ticker_key, currency, frame, warnings)
+        warnings.extend(unit_warnings)
+        incomplete = None
+        missing = frame.index[frame[price_column].isna()]
+        priced = _resample_prices(frame.loc[frame[price_column].notna()], frequency)
+        if len(missing):
+            # Bars that would have had another date (every missing price in daily data).
+            affected = len(_resample_prices(frame, frequency).index.difference(priced.index))
+            if affected:
+                incomplete = f"Partial: {affected} price{'' if affected == 1 else 's'} missing"
+            listed = ", ".join(d.date().isoformat() for d in missing[:5]) + (", …" if len(missing) > 5 else "")
+            warnings.append(f"{ticker_key}: {len(missing)} of {len(frame)} rows in the selected period have no {price_column} ({listed}). They are left out and nothing is filled in.")
+        return PriceDataResult(ticker_key, ticker_key, currency, priced, warnings, incomplete=incomplete)
 
     def fetch_fx_rate(
         self,
@@ -441,7 +629,7 @@ class SourceListHistorySource(BaseDataSource):
                 raise DataSourceError(f"{identity['displayTicker']}: market indexes are not available from these sources (they serve stocks, ETFs and funds). Use an index ETF, or Offline CSV.")
             raise DataSourceError(f"{identity['displayTicker']}: {identity.get('reason')}")
         try:
-            h = history_by_sources(self.md, identity, start_date, end_date, analysis_frequency=frequency)
+            h = history_by_sources(self.md, identity, start_date, end_date, analysis_frequency=frequency, adjusted=_canonical_price_column(price_type) == "Adj Close")
         except DataError as exc:
             details = "; ".join(f"{a['provider']}: {a['message']}" for a in getattr(exc, "attempts", []) or [])
             raise DataSourceError(f"{identity['displayTicker']}: {exc.message}{f' Details: {details}' if details else ''}") from exc
@@ -451,14 +639,17 @@ class SourceListHistorySource(BaseDataSource):
         frame.index = pd.to_datetime(frame.index)
         tried = [f"{a['provider']}: {short_failure(a)}" for a in h["attempts"]]
         skipped = describe_skipped(h["skipped"])
-        warnings = [f"{identity['displayTicker']}: from {h['sourceName']}. {h['basisNote']}"]
+        coverage = h["coverage"]
+        warnings = [] if coverage["complete"] else [coverage["note"]]
+        warnings.append(f"{identity['displayTicker']}: from {h['sourceName']}. {h['basisNote']}")
         if tried:
             warnings.append(f"{identity['displayTicker']}: {h['sourceName']} was used because {'; '.join(tried)}.")
-        if _canonical_price_column(price_type) == "Adj Close" and not h["hasAdjusted"]:
+        price_column = _canonical_price_column(price_type)
+        if price_column == "Adj Close" and not h["hasAdjusted"]:
             frame["Adj Close"] = frame["Close"]
             warnings.append(f"{identity['displayTicker']}: adjusted closes are not available from {h['provider']} for this window; plain closes (price return) are used.")
-        frame = frame.dropna(how="all")
-        frame = _resample_prices(frame, frequency)
+        # A week or month ends on its last day with the price that is used.
+        frame = _resample_prices(frame[frame[price_column].notna()], frequency)
         # history_by_sources has already removed prices from before the listing's date.
         if (h.get("listing") or {}).get("note"):
             warnings.append(h["listing"]["note"])
@@ -466,7 +657,7 @@ class SourceListHistorySource(BaseDataSource):
         if currency:
             frame["Currency"] = currency
         return PriceDataResult(identity["displayTicker"], identity.get("name") or identity["displayTicker"], currency, frame, warnings,
-                               source=h["sourceName"], tried=tried, skipped=skipped)
+                               source=h["sourceName"], tried=tried, skipped=skipped, incomplete=None if coverage["complete"] else coverage["label"])
 
     def prepare_fx(self, currencies, target: str, start_date: str, end_date: str) -> list[str]:
         """Fetches the official daily rates for every listing currency of this comparison in

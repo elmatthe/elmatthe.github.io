@@ -45,11 +45,14 @@ def align_fx_rate(fx_series: pd.Series, target_index: pd.Index, max_age_days: in
     """Align an FX-rate series to price dates using the latest fixing ON OR BEFORE each date.
 
     A fixing older than `max_age_days` is not used, and nothing is back-filled: a price
-    dated before the first available fixing gets no rate (no look-ahead, D6).
+    dated before the first available fixing gets no rate (no look-ahead, D6). Raises
+    ValueError for a rate that is not a finite number above 0: it would look like a price move.
     """
     rate = pd.to_numeric(pd.Series(fx_series), errors="coerce")
     rate.index = pd.to_datetime(rate.index)
     rate = rate.sort_index().dropna()
+    if not (np.isfinite(rate) & (rate > 0)).all():
+        raise ValueError("An exchange rate is zero, negative or infinite, so no price was converted with it.")
     target_index = pd.to_datetime(pd.Index(target_index))
     if rate.empty:
         return pd.Series([float("nan")] * len(target_index), index=target_index)
@@ -251,19 +254,31 @@ def compute_dashboard_metrics(
     periods_per_year: int,
     risk_free_rate: float = 0.0,
     return_type: str = "simple",
+    *,
+    window: tuple[str, str] | None = None,
+    today: dt.date | None = None,
+    incomplete: dict[str, str] | None = None,
 ) -> pd.DataFrame:
-    """Return per-ticker performance and risk metrics."""
+    """Return per-ticker performance and risk metrics.
+
+    Every figure of a ticker uses the same prices: the finite ones above 0. "Data
+    Completeness" compares them with `window`, the period the user selected ("YYYY-MM-DD"
+    start and end), up to yesterday when it has not ended; without `window`, only with the
+    other tickers' dates. `incomplete` gives the data source's own reason per ticker."""
     rows = []
     risk_free_rate_per_period = risk_free_per_period(risk_free_rate, periods_per_year, return_type)
     window_start = prices.index.min() if len(prices.index) else None
     window_end = prices.index.max() if len(prices.index) else None
+    if window:
+        window_start = pd.Timestamp(window[0])
+        window_end = min(pd.Timestamp(window[1]), pd.Timestamp(today or dt.date.today()) - pd.Timedelta(days=1))
     slack = pd.Timedelta(days={252: 7, 52: 10, 12: 35}.get(periods_per_year, 7))
 
     for ticker in prices.columns:
-        price_series = pd.to_numeric(prices[ticker], errors="coerce").dropna()
+        price_series = _positive_prices(prices, ticker)
         return_series = pd.to_numeric(returns.get(ticker, pd.Series(dtype=float)), errors="coerce").dropna()
         observations = int(len(return_series))
-        if len(price_series) >= 2 and price_series.iloc[0] != 0:
+        if len(price_series) >= 2:
             total_return = float(price_series.iloc[-1] / price_series.iloc[0] - 1)
         else:
             total_return = float("nan")
@@ -274,12 +289,17 @@ def compute_dashboard_metrics(
         # Coverage of the comparison window, judged on this ticker's own calendar.
         if price_series.empty:
             coverage = "No data"
-        elif price_series.index.min() > window_start + slack:
-            coverage = f"Partial: from {price_series.index.min().date()}"
-        elif price_series.index.max() < window_end - slack:
-            coverage = f"Partial: to {price_series.index.max().date()}"
         else:
-            coverage = "Complete"
+            first, last = price_series.index.min(), price_series.index.max()
+            late, early = first > window_start + slack, last < window_end - slack
+            if late and early:
+                coverage = f"Partial: {first.date()} to {last.date()}"
+            elif late:
+                coverage = f"Partial: from {first.date()}"
+            elif early:
+                coverage = f"Partial: to {last.date()}"
+            else:
+                coverage = (incomplete or {}).get(ticker) or "Complete"
 
         rows.append(
             {

@@ -22,14 +22,20 @@ def safe_text(value: object) -> object:
 
 
 def _safe_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
+    """The table with every text cell, row label and header passed through safe_text. Decided
+    by the cell, not by the column's dtype (pandas 3 gives text columns "str", not "object").
+    Numbers and dates are the same values as before."""
     if frame is None:
         return pd.DataFrame()
-    out = frame.copy()
-    for column in out.columns:
-        if out[column].dtype == object:
-            out[column] = out[column].map(safe_text)
-    out.columns = [safe_text(str(c)) for c in out.columns]
+    columns = {i: [safe_text(v) for v in frame.iloc[:, i]] if _may_hold_text(frame.dtypes.iloc[i]) else frame.iloc[:, i].array for i in range(frame.shape[1])}
+    index = frame.index if not _may_hold_text(frame.index.dtype) else pd.Index([safe_text(v) for v in frame.index], name=safe_text(frame.index.name))
+    out = pd.DataFrame(columns, index=index)
+    out.columns = [safe_text(str(c)) for c in frame.columns]
     return out
+
+
+def _may_hold_text(dtype: object) -> bool:
+    return not (pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_datetime64_any_dtype(dtype))
 
 
 def _settings_frame(settings: dict | None) -> pd.DataFrame:

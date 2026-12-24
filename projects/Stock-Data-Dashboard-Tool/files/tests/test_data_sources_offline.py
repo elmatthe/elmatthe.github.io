@@ -71,7 +71,9 @@ def test_offline_csv_without_currency_column_returns_none_currency():
     assert result.currency is None
 
 
-def test_offline_csv_mixed_currency_uses_most_common_with_warning():
+def test_offline_csv_mixed_currency_is_refused_as_on_the_website():
+    """It used the most common currency with a warning: a jump from USD to CAD rows became a
+    return. The browser importer has always refused such a file (price-import.js)."""
     temp_dir = temp_offline_dir("offline-mixed-currency")
     csv_path = temp_dir / "AAPL.csv"
     csv_path.write_text(
@@ -82,9 +84,9 @@ def test_offline_csv_mixed_currency_uses_most_common_with_warning():
         encoding="utf-8",
     )
     source = OfflineCsvSource(str(temp_dir))
-    result = source.fetch_prices("AAPL", "2024-01-02", "2024-01-04", "Adjusted Close", "Daily")
-    assert result.currency == "USD"
-    assert any("Multiple currency values" in warning for warning in result.warnings)
+    with pytest.raises(DataSourceError, match="more than one currency \\(CAD, USD\\)"):
+        source.fetch_prices("AAPL", "2024-01-02", "2024-01-04", "Adjusted Close", "Daily")
+    assert source.validate_ticker("AAPL").is_valid is False
 
 
 def test_offline_fetch_missing_date_overlap_has_clear_error():

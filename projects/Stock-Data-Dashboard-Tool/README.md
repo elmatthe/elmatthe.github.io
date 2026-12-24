@@ -87,10 +87,16 @@ Daily analysis) is skipped with the reason. The log and the Settings sheet of th
 export record the source order and each series' source, with the sources tried or
 skipped before it.
 
+A source counts only if its prices cover the dates you selected (weekends, holidays and a
+known listing date are not gaps). If they do not, the next source is asked; if none covers
+the whole period, the series with the most prices is used, the log names the dates it covers, and **Data
+Completeness** says `Partial: from …` instead of `Complete`. A period no source reaches is
+refused with the reason. Prices are never filled in and two sources are never joined.
+
 | Source | Coverage | Daily history | Free plan |
 |---|---|---|---|
 | Yahoo Finance (no key) | US, Toronto, TSX Venture, Cboe Canada, London, Xetra, Paris, Amsterdam, SIX, Tokyo, Shanghai, Shenzhen, Hong Kong, ASX | close (split-adjusted) and adjusted close, up to 5 years | no key; requests one at a time and paused after any "slow down" answer |
-| Alpha Vantage | US, Toronto, TSX Venture, London, Xetra, Shanghai/Shenzhen | ~100 sessions as traded; longer windows use weekly adjusted closes | 25 requests per day |
+| Alpha Vantage | US, Toronto, TSX Venture, London, Xetra, Shanghai/Shenzhen | latest ~100 sessions as traded, for periods that start within the last 135 days; older starts use weekly adjusted closes (skipped for a Daily analysis) | 25 requests per day |
 | Marketstack | many exchanges (free-plan coverage outside the US is not stated by Marketstack) | close and adjusted close | 100 requests per month |
 | Alpaca | US listings | raw and adjusted daily bars (IEX exchange on the free plan) | 200 calls per minute |
 
@@ -112,7 +118,23 @@ The included Offline CSV sample is `test-files/sample_prices.csv`. In the window
 the `test-files/` folder and use `2024-01-02` through `2024-01-04`. If the dates are set to
 a range the sample doesn't cover, Offline CSV mode explains that the data does not overlap
 the selected range; switch **Data source** to Market data (your source list) for recent data.
-CSV files must have one row per ticker and date and prices greater than 0.
+
+Files are read exactly as written, or refused with the file, line, value and reason:
+
+- **Dates** are `YYYY-MM-DD`. Any other form (`02/01/2024`, `2024/01/02`) is refused, because
+  it can mean two different days.
+- **Prices** are plain numbers greater than 0, with a decimal point. A thousands separator is
+  accepted in quotes when it cannot mean anything else (`"1,234.56"`); `"1,234"` and `"12,50"`
+  are refused.
+- **Missing prices** (an empty cell or `N/A`) are left out, listed in the log, and shown as
+  `Partial: 3 prices missing` in Data Completeness.
+- **Currency** is a 3-letter code. `GBp`/`GBX` (pence), `ZAc` and `ILA` are converted to pounds,
+  rand and shekels, row by row if a file mixes them with the main unit. Two currencies in one
+  ticker are refused. A priced row without a currency takes the ticker's own (the log counts
+  them), except beside pounds, pence, rand, cents, shekels or agorot, where its unit would be a
+  guess: that is refused.
+- One row per ticker and date. In a file with several tickers every row names its ticker. Header
+  names may be in any case; a `Date` column is required.
 
 ## Visual Outputs
 - Indexed price chart: normalizes each security to 100 at the first valid date.
@@ -153,11 +175,13 @@ instead of FX drift. **Off (native listing currency)** is the default.
 - A security that cannot be converted (unknown currency, no fixing) is left out of the
   normalized comparison with a clear message; it is never mixed in unconverted.
 - **Offline CSV mode** uses `test-files/fx_rates.csv` (columns `Date,Pair,Rate`, where
-  `Pair` is `<FROM><TO>` and `Rate` is target units per native unit).
+  `Pair` is `<FROM><TO>` and `Rate` is target units per native unit). A rate that is 0,
+  negative or not a number stops the run; an empty rate uses the latest earlier one, at most
+  7 days old.
 
 ## Outputs
 The dashboard shows total return, annualized return, annualized volatility, Sharpe ratio,
-max drawdown, observations, completeness and currency. The app also produces a
+max drawdown, observations, completeness (against the dates you selected) and currency. The app also produces a
 correlation matrix, diversification summary, regression table, PNG plots and Excel/CSV
 exports.
 

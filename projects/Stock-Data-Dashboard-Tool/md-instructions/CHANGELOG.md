@@ -1,5 +1,32 @@
 # Stock Comparison & Analytics Tool - Changelog
 
+## Unreleased — 2026-12-24 (data integrity)
+- **A past or long period is no longer cut short in silence.** The range asked for was chosen
+  from the length of the period, but Yahoo Finance's ranges count back from today: calendar 2024,
+  requested in November 2026, came back as 27 of its 262 sessions and was marked "Complete". The
+  range now reaches the start date, the prices returned are checked against the dates selected,
+  a source that covers only part is followed by the next one in your list, and what is still
+  missing is named in the log, in Data Completeness and in the exported Settings
+  (`dates_covered`). Alpha Vantage's latest 100 sessions are used only when they reach the start.
+- **Offline CSV files are read as written or refused** with file, line, value and reason. Before,
+  day-first dates were guessed from the first row (most rows then dropped or put on a wrong day),
+  prices such as "1,234.56" or text vanished, and a file without a Date header was dated 1970.
+  Month-first dates (`01/31/2024`), which happened to be read correctly, are refused too: nothing
+  in a file tells them from day-first dates. Use `YYYY-MM-DD`.
+- Exchange rates of 0, below 0 or not finite in `fx_rates.csv` stop the run (they gave a maximum
+  drawdown or total return of -100%). Total return and drawdown use the same prices as volatility.
+- Pence and pound rows in one ticker are converted row by row (upper-casing had made both "GBP",
+  a false 99% loss). Two currencies in one ticker are refused, as on the website; before, the most
+  common one was used with a warning. A row without a currency beside pence or pounds is refused,
+  because its unit is unknown; a row without a ticker is refused instead of being set aside.
+- Months without an adjusted close, and prices dropped for want of an exchange rate, are no longer
+  marked "Complete".
+- Exports: text that a spreadsheet would run as a formula is neutralised again in every table,
+  row label and header (the check looked for a column type that pandas 3 no longer uses).
+- Provider keys are never sent on when a provider redirects to another address, directly or in steps.
+- An empty or mistyped start or end date, and a start after the end, get a plain message.
+- Tests: annualization factors (252, 52, 12), independent references for every case above.
+
 ## v0.6.0 — 2026-11-04 (candidate; not released)
 - Financial parity with the browser tool (2026-11-23): correlation, beta, regression, their
   scatter plots and the rolling correlation now pair returns only over identical intervals

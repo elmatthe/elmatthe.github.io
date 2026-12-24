@@ -460,8 +460,12 @@ class StockAnalyticsApp(tk.Tk):
             raise ValueError(f"Enter no more than {MAX_TICKERS} tickers.")
         if len(tickers) < 2:
             raise ValueError("At least two tickers are required.")
-        pd.to_datetime(self.start_var.get(), format="%Y-%m-%d")
-        pd.to_datetime(self.end_var.get(), format="%Y-%m-%d")
+        try:
+            start, end = (dt.datetime.strptime(v.get().strip(), "%Y-%m-%d").strftime("%Y-%m-%d") for v in (self.start_var, self.end_var))
+        except ValueError:
+            raise ValueError("Enter the start and end dates as YYYY-MM-DD, for example 2024-01-31.") from None
+        if start >= end:
+            raise ValueError("The start date must be before the end date.")
         try:
             risk_free_pct = float(self.risk_free_var.get() or 0)
         except ValueError:
@@ -472,8 +476,8 @@ class StockAnalyticsApp(tk.Tk):
         return {
             "tickers": tickers,
             "source": self.source_var.get(),
-            "start": self.start_var.get(),
-            "end": self.end_var.get(),
+            "start": start,
+            "end": end,
             "frequency": self.frequency_var.get(),
             "price_type": self.price_type_var.get(),
             "return_type": self.return_type_var.get(),
@@ -508,6 +512,7 @@ class StockAnalyticsApp(tk.Tk):
             warnings: list[str] = []
             failed_tickers: dict[str, str] = {}
             series_sources: dict[str, str] = {}
+            incomplete: dict[str, str] = {}
             # The order as it stands now: a later reorder must not rewrite this run's record.
             request_order = self.market.describe_order() if self.market else ""
             for ticker_info in settings["tickers"]:
@@ -519,8 +524,10 @@ class StockAnalyticsApp(tk.Tk):
                     if result.currency:
                         currencies[ticker] = _normalize_currency(result.currency)
                     warnings.extend(result.warnings)
+                    if result.incomplete:
+                        incomplete[ticker] = result.incomplete
                     if result.source:
-                        extra = (f"; tried first: {'; '.join(result.tried)}" if result.tried else "") + (f"; skipped: {'; '.join(result.skipped)}" if result.skipped else "")
+                        extra = (f"; {'also tried' if result.incomplete else 'tried first'}: {'; '.join(result.tried)}" if result.tried else "") + (f"; skipped: {'; '.join(result.skipped)}" if result.skipped else "")
                         series_sources[ticker] = f"{result.source}{extra}"
                 except Exception as exc:
                     if is_offline_csv:
@@ -564,6 +571,10 @@ class StockAnalyticsApp(tk.Tk):
                     price_frames, currencies, target_currency, _fx_provider
                 )
                 warnings.extend(fx_warnings)
+                for ticker, frame in price_frames.items():
+                    dropped = frame.attrs.get("fx_dropped")
+                    if dropped:
+                        incomplete.setdefault(ticker, f"Partial: {dropped} price{'' if dropped == 1 else 's'} without an exchange rate")
                 fx_sources = dict(getattr(source, "fx_sources", {}) or {})
                 warnings.append(format_fx_normalization_note(target_currency, settings["source"], fx_sources))
                 if fx_sources:
@@ -580,7 +591,12 @@ class StockAnalyticsApp(tk.Tk):
             # Correlation, beta and regression pair only returns over identical intervals.
             paired = compute_interval_returns(prices, settings["return_type"], settings["frequency"])
             periods_per_year = get_periods_per_year(settings["frequency"])
-            metrics = compute_dashboard_metrics(prices, returns, periods_per_year, settings["risk_free_rate"], settings["return_type"])
+            metrics = compute_dashboard_metrics(prices, returns, periods_per_year, settings["risk_free_rate"], settings["return_type"],
+                                                window=(settings["start"], settings["end"]), incomplete=incomplete)
+            # The dates each ticker's figures describe, for the exported Settings.
+            settings["dates_covered"] = " | ".join(
+                f"{row['Ticker']}: {prices[row['Ticker']].first_valid_index():%Y-%m-%d} to {prices[row['Ticker']].last_valid_index():%Y-%m-%d} ({row['Data Completeness']})"
+                for _, row in metrics.iterrows() if row["Data Completeness"] != "No data")
             corr = compute_correlation_matrix(paired)
             warnings.extend(short_overlap_warnings(paired))
             rf_per_period = risk_free_per_period(settings["risk_free_rate"], periods_per_year, settings["return_type"])
