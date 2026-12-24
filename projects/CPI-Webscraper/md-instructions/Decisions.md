@@ -1,5 +1,19 @@
 # CPI-Webscraper — Decisions
 
+## 008 — Merge cell by cell, by month and by header — 2026-12-24 — Claude Code
+
+v0.4.0 merged whole rows keyed by the exact date. A blank in a downloaded row therefore erased the stored value, and FRED returns S&P 500 values only for about ten years: re-downloading older months removed values that cannot be downloaded again. The contract is now:
+
+- Blank keeps, value replaces. "No value" is only an empty cell; 0 is a value. The program cannot tell "outside the source's window" from "withdrawn by the source", so it never deletes in merge mode; Replace all rows, or clearing the cell, does.
+- The one exception is M/N/O (DFF, SP500, T10Y2Y) of the unfinished month: they are blank by design, and a stored mid-month value must not survive as a month-end value. The same "today" decides this for the download and the merge.
+- Rows match by (year, month) in the workbook's own date system. A matched row takes the downloaded first-of-month date; a month that was not downloaded keeps its date cell. Two stored rows for one month are refused: choosing one would discard data.
+- Columns match by header (config.toml name, or the default template's name for that ID), because the sheet records nothing else about its order. Anything that is not a one-to-one match is refused rather than guessed; the only series that may be absent is one whose column is entirely empty, as in a v0.2.0 workbook. Headers in config.toml that could mean two series are refused even for an empty sheet, because the next merge could not read them back. An empty sheet has nothing else to match, and Replace all rows needs none of it.
+- Excel error cells arrive through Value2 as integers and would be written back as numbers, so they are refused unless the download replaces them.
+
+Known limits, unchanged by this decision: a header Excel converts when it is written (such as `10-2` or `2024`) is not recognised at the next merge and is refused; text that starts with `=` in a stored raw cell is written back as a formula; a sheet whose only content is one row without headers counts as empty.
+
+All refusals happen before the sheet is cleared. Real Excel, on disposable copies: with the old code the first three S&P 500 months were erased; now column N is unchanged, and formulas, formats, names, charts and structure are preserved.
+
 ## 007 — Preservation contract for a public (uncalculated) workbook; chart caches kept empty — 2026-11-23 — Claude Code
 
 The opt-in real-Excel regression failed after the public copy was introduced (R3). Investigation on disposable copies of the canonical workbook (`7df41a…`, recovered from Git history) and the public copy, with real Excel: on the canonical workbook the writer preserves every formula, effective format, name, chart definition and structure, and leaves model results untouched (only the 6,377 array markers of #006 and five `TODAY()` cells differ). The public copy, by design, has no cached results and `fullCalcOnLoad`, so Excel calculates it as it opens; byte-level cached-value equality cannot hold there. The test now asserts the real contract (formulas by anchor text, effective formatting through the column style, structure, names, chart definitions without caches, raw values outside the written months, and model results when the source is already calculated).

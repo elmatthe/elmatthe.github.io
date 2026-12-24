@@ -1,17 +1,18 @@
 """Excel owns workbook serialization; only raw-sheet contents are assigned.
 
-By default a download is MERGED into the raw sheet: months that were downloaded are
-replaced, every other month already in the sheet is kept (a single-month update no
-longer clears the history, which matters because FRED's S&P 500 window rolls forward
-and older months cannot be downloaded again). `replace=True` keeps the old behaviour:
-the sheet then holds exactly the downloaded months.
+By default a download is MERGED into the raw sheet, cell by cell: a downloaded value
+replaces the stored one, a cell the download has no value for keeps the stored value, and
+months that were not downloaded are kept whole. This matters because FRED's S&P 500 window
+rolls forward: older months come back blank and cannot be downloaded again. `replace=True`
+keeps the old behaviour: the sheet then holds exactly the downloaded months.
 """
 import csv
-from datetime import date
+from datetime import date, timedelta
 import gc
 import math
 from pathlib import Path
-from cpi_config import SUPPORTED_IDS
+from cpi_config import ROOT, SUPPORTED_IDS, load_config
+from data_sources import FRED_DAILY_EOM_SERIES
 
 RECALCULATE_NOTE = ('Open the workbook in desktop Excel and press Ctrl+Alt+F9 (full recalculation), then save: '
                     'the model sheets are not recalculated while this program writes the raw data.')
@@ -24,6 +25,9 @@ class WorkbookError(ValueError):
 # a private instance starts) or is busy: RPC_E_CALL_REJECTED / RPC_E_SERVERCALL_RETRYLATER.
 # A refused call is never executed, so a refusal before Save leaves the file unchanged.
 _REJECTED_HRESULTS = (-2147418111, -2147417846)
+# An error cell (#N/A, #REF!, ...) comes back from Value2 as an int, 0x800A0000 + its code
+# (2000 and up); numbers always come back as floats.
+_EXCEL_ERROR_CODES = range(-2146828288 + 2000, -2146828288 + 2100)
 EXCEL_BUSY_MESSAGE = ('Excel did not accept the request: it is busy or is showing a prompt (for example a Microsoft '
                       'privacy notice or a sign-in). Open Excel normally, answer any prompt, close Excel, then retry. '
                       'The workbook file was not changed.')
@@ -81,36 +85,137 @@ def validate_rows(rows, config):
     return (config.headers, *(config.values(row) for row in rows))
 
 
-def merge_rows(existing, matrix):
+def _letter(position):
+    return chr(ord('A') + position)
+
+
+def _month(serial, epoch):
+    """(year, month) of an Excel date serial, or None when the cell holds no valid date."""
+    if isinstance(serial, bool) or not isinstance(serial, (int, float)) or not math.isfinite(serial) or serial != int(serial) or serial < 0:
+        return None
+    try:
+        day = epoch + timedelta(days=int(serial))
+    except OverflowError:
+        return None
+    return day.year, day.month
+
+
+def _known_headers(config):
+    """{header: column id}: what a header in the raw sheet may say.
+
+    A header names a series by its config.toml header or by its default-template header, so
+    both a reordered and a renamed column are recognised. config.toml names that could mean
+    two series are refused before anything is written with them.
+    """
+    known = {}
+    for source in (config, load_config(ROOT / 'scripts/config-default.toml')):
+        for column in source.columns:
+            name = column.header.strip()
+            if known.setdefault(name, column.id) != column.id:
+                whose = 'to more than one column' if source is config else 'to one series and the default layout gives it to another'
+                raise WorkbookError(f'config.toml gives the header {name!r} {whose}, so a stored column with it could mean two series; '
+                                    'workbook was not changed. Give every column its own header.')
+    return known
+
+
+def _stored_positions(header, stored, config):
+    """Where each configured column is in the sheet, found by the sheet's own header row.
+
+    A series the sheet has no column for gets None: only possible when a column is entirely
+    empty (an older version wrote fewer columns). Anything else is refused: guessing would
+    mix two series in one column.
+    """
+    known = _known_headers(config)
+    advice = ('workbook was not changed. Correct the header in row 1 or in config.toml so that it names only the series '
+              'stored in that column, or use "Replace all rows".')
+    found, unnamed = {}, []
+    for position, value in enumerate(header):
+        text = '' if value is None else str(value).strip()
+        if not text:
+            if any(row[position] is not None for _index, row in stored):
+                unnamed.append(position)
+            continue
+        series = known.get(text)
+        if series is None:
+            raise WorkbookError(f'The header of raw-data column {_letter(position)} ({text!r}) is not a known series; {advice}')
+        if series in found:
+            raise WorkbookError(f'Raw-data columns {_letter(found[series])} and {_letter(position)} both have a header for '
+                                f'{next(c.header for c in config.columns if c.id == series)!r}; {advice}')
+        found[series] = position
+    if unnamed:
+        missing = ', '.join(repr(c.header) for c in config.columns if c.id not in found)
+        raise WorkbookError(f'Raw-data column {_letter(unnamed[0])} has no header. Row 1 does not name: {missing}; {advice}')
+    if 'date' not in found:
+        raise WorkbookError(f'The raw data has no column with the date header; {advice}')
+    return [found.get(c.id) for c in config.columns]
+
+
+def merge_rows(existing, matrix, config, epoch=date(1899,12,30), unfinished=None):
     """Existing raw-sheet values (Value2 rows, header first) + new rows -> merged rows.
 
-    `matrix` rows hold Excel date serials in column A. Returns (rows, stats) where
-    stats counts kept, updated and added months.
+    Months are matched by calendar month and columns by header, then cells one by one: a
+    downloaded value (zero included) replaces the stored one, a blank keeps it. Only the
+    end-of-month columns of the `unfinished` (year, month) take the blank. Dates in `matrix`
+    and `existing` are Excel serials counted from `epoch`. Returns (rows, stats): months kept,
+    updated and added, and stored values preserved because the download had none.
     """
     header, new_rows = matrix[0], matrix[1:]
     width = len(header)
-    old = {}
+    ids = [c.id for c in config.columns]
+    key = ids.index('date')
+    stored = []
     for index, row in enumerate(existing[1:], start=2):
-        row = tuple(row) + (None,) * (width - len(row))
-        if all(value is None or value == '' for value in row[:width]):
-            continue
-        serial = row[0]
-        if isinstance(serial, bool) or not isinstance(serial, (int, float)) or not math.isfinite(serial) or serial != int(serial):
-            raise WorkbookError(f'Raw-data row {index} has values but no valid date in column A; workbook was not changed. '
+        row = tuple(None if value == '' else value for value in row[:width]) + (None,) * (width - len(row))
+        if any(value is not None for value in row):
+            stored.append((index, row))
+    positions = _stored_positions(existing[0], stored, config) if stored else range(width)
+    merged, sheet_row = {}, {}
+    for index, row in stored:
+        month = _month(row[positions[key]], epoch)
+        if month is None:
+            raise WorkbookError(f'Raw-data row {index} has values but no valid date in column {_letter(positions[key])}; workbook was not changed. '
                                 'Fix the row or use "Replace all rows".')
-        if int(serial) in old:
-            raise WorkbookError(f'Raw-data row {index} repeats a month already in the sheet; workbook was not changed.')
-        old[int(serial)] = tuple(None if value == '' else value for value in row[:width])
-    new = {int(row[0]): tuple(row) for row in new_rows}
-    stats = {'kept': sum(1 for k in old if k not in new), 'updated': sum(1 for k in new if k in old),
-             'added': sum(1 for k in new if k not in old)}
-    merged = {**old, **new}
-    return (tuple(header), *(merged[k] for k in sorted(merged))), stats
+        if month in merged:
+            raise WorkbookError(f'Raw-data row {index} repeats a month already in the sheet (row {sheet_row[month]}, {month[0]}-{month[1]:02d}); '
+                                'workbook was not changed. Keep one row per month.')
+        merged[month], sheet_row[month] = tuple(None if p is None else row[p] for p in positions), index
+    stats = {'kept': len(merged), 'updated': 0, 'added': 0, 'preserved': 0}
+    for row in new_rows:
+        month = _month(row[key], epoch)
+        if month not in sheet_row:
+            merged[month] = tuple(row)
+            stats['added'] += 1
+            continue
+        cells = list(row)
+        for i, before in enumerate(merged[month]):
+            if cells[i] is None and before is not None and not (month == unfinished and ids[i] in FRED_DAILY_EOM_SERIES):
+                cells[i] = before
+                stats['preserved'] += 1
+        merged[month] = tuple(cells)
+        stats['updated'] += 1
+        stats['kept'] -= 1
+    for month, index in sheet_row.items():
+        for i, value in enumerate(merged[month]):
+            if type(value) is int and value in _EXCEL_ERROR_CODES:
+                raise WorkbookError(f'Raw-data cell {_letter(positions[i])}{index} holds an Excel error; workbook was not changed. '
+                                    'Clear the cell, or download that month again.')
+    return (tuple(header), *(merged[month] for month in sorted(merged))), stats
 
 
-def write_to_workbook(rows, workbook_path, config, replace=False):
-    """Write the downloaded months into the raw sheet; returns {'kept','updated','added','rows'}."""
+def _refuse_merged_cells(target):
+    if target.MergeCells is not False and target.MergeCells != 0:
+        raise WorkbookError('Raw output area contains merged cells; workbook was not changed.')
+
+
+def write_to_workbook(rows, workbook_path, config, replace=False, today=None):
+    """Write the downloaded months into the raw sheet; returns {'kept','updated','added','preserved','rows'}.
+
+    `today` is the date the rows were built with; it decides which month is unfinished.
+    """
     matrix = validate_rows(rows, config)
+    if not replace:
+        _known_headers(config)
+    today = today or date.today()
     path = Path(workbook_path).resolve()
     if path.suffix.lower() not in ('.xlsx','.xlsm') or not path.is_file():
         raise WorkbookError('Select an existing .xlsx or .xlsm workbook.')
@@ -146,22 +251,22 @@ def write_to_workbook(rows, workbook_path, config, replace=False):
         used = int(last.Row) if last is not None else 1
         height = max(len(matrix), used)
         target = sheet.Range(sheet.Cells(1,1), sheet.Cells(height,19))
-        if target.MergeCells is not False and target.MergeCells != 0:
-            raise WorkbookError('Raw output area contains merged cells; workbook was not changed.')
+        _refuse_merged_cells(target)
         if target.HasFormula is not False and target.HasFormula != 0:
             raise WorkbookError('Raw output area contains formulas; workbook was not changed.')
         # Value2 serials preserve existing number formats and respect the workbook date system.
         epoch = date(1904,1,1) if workbook.Date1904 else date(1899,12,30)
         values = tuple(tuple((value-epoch).days if type(value) is date else value for value in row) for row in matrix)
         if replace or used < 2:
-            stats = {'kept': 0, 'updated': 0, 'added': len(values) - 1}
+            stats = {'kept': 0, 'updated': 0, 'added': len(values) - 1, 'preserved': 0}
         else:
             existing = sheet.Range(sheet.Cells(1,1), sheet.Cells(used,19)).Value2
             if not isinstance(existing, tuple) or not all(isinstance(row, tuple) for row in existing):
                 raise WorkbookError('The existing raw data could not be read; workbook was not changed.')
-            values, stats = merge_rows(existing, values)
+            values, stats = merge_rows(existing, values, config, epoch, (today.year, today.month))
             height = max(height, len(values))
             target = sheet.Range(sheet.Cells(1,1), sheet.Cells(height,19))
+            _refuse_merged_cells(target)  # added months can reach below what was checked above
         # Session-only Excel calculation suppression prevents dynamic-array spills
         # from changing model cells/formatting during raw-data replacement.
         # EnableCalculation is not a workbook calculation-mode change.

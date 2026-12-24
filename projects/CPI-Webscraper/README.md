@@ -1,6 +1,6 @@
 # CPI-Webscraper 0.4.0
 
-Windows desktop GUI tool for downloading Canadian and US economic data into an existing Excel model, with optional CSV export. Version 0.4.0 (2026-11-03) merges downloads into the existing history, removes S&P 500 values and local metadata from the bundled workbook, and runs downloads in the background with progress and Cancel; see `md-instructions/Changelog.md`.
+Windows desktop GUI tool for downloading Canadian and US economic data into an existing Excel model, with optional CSV export. Version 0.4.0 (2026-11-03) merges downloads into the existing history, removes S&P 500 values and local metadata from the workbook in the website's download, and runs downloads in the background with progress and Cancel; see `md-instructions/Changelog.md`.
 
 ## Setup and use
 
@@ -13,7 +13,7 @@ Windows desktop GUI tool for downloading Canadian and US economic data into an e
 
 Full history starts at January 1913. Earlier starts are clamped; a single month before 1913 becomes January 1913. A range ending before January 1913 is rejected. Dates stay on the **first day of each month**, including series reduced to a last-valid daily observation. Current months may be incomplete or unreleased. An end after the current month is moved back to the current month (no requests for months that cannot exist yet). For the current, unfinished month the end-of-month columns M/N/O (DFF, SP500, T10Y2Y) are left blank until the month ends.
 
-The supplied `files/CPI.xlsx` is the **public copy** of the reference model: S&P 500 values (column N), every saved formula/spill/chart result that could be derived from them, the local file path, the Office add-in reference, printer settings and author names were removed with `_tools/cpi_public_workbook.py` in the website repository; formulas, charts, styles and sheets are unchanged and Excel recalculates everything when the file is first opened. Use a disposable copy for development and acceptance testing.
+In the website's download, `files/CPI.xlsx` is the **public copy** of the reference model (the tool's own repository keeps the original): S&P 500 values (column N), every saved formula/spill/chart result that could be derived from them, the local file path, the Office add-in reference, printer settings and author names were removed with `_tools/cpi_public_workbook.py` in the website repository; formulas, charts, styles and sheets are unchanged and Excel recalculates everything when the file is first opened. Use a disposable copy for development and acceptance testing.
 
 ## Configuration
 
@@ -26,7 +26,7 @@ The launcher creates root `config.toml` from `scripts/config-default.toml`. It h
 
 **Root config.toml contains your private key and is gitignored. Do not share it.** The committed default always has a blank key. On first creation, a usable legacy `files/config.json` key is migrated silently; the legacy file is retained. Existing root config always takes precedence. Invalid config is preserved and blocks downloads.
 
-You may rename headers and reorder columns. Keep every supported ID exactly once. Headers must be non-empty literal labels, without a leading `=`, `+`, `-`, or `@`. Do not edit IDs or add undocumented settings. After a successful download, the GUI saves only the API-key setting and preserves your comments and schema. If a custom TOML layout prevents safe persistence, save the key manually in `[fred]`.
+You may rename headers and reorder columns. Keep every supported ID exactly once. Headers must be non-empty literal labels, without a leading `=`, `+`, `-`, or `@`. When you merge into a sheet that already holds data, its columns are found by the header in row 1 (your `config.toml` header or the default one) and moved to the configured order; an unknown or ambiguous header, or a column with values and no header, stops the write. If you rename a header that is not the default one, rename it in row 1 of the sheet too. Do not edit IDs or add undocumented settings. After a successful download, the GUI saves only the API-key setting and preserves your comments and schema. If a custom TOML layout prevents safe persistence, save the key manually in `[fred]`.
 
 **The supplied model directly references fixed A–S columns on `CPI_Downloader`.** A–O retain their meanings; P/Q contain 10-year/2-year Treasury monthly averages; R/S contain headline/core PCE. A custom order or target sheet requires a workbook with matching downstream formulas. The application never renames sheets or adjusts formulas for you. Prepare any desired date/number formats yourself; the writer preserves existing formats.
 
@@ -34,7 +34,15 @@ You may rename headers and reorder columns. Keep every supported ID exactly once
 
 Production writing uses a private Excel COM instance through pywin32. It checks for an existing, writable target sheet, replaces **contents only** within the owned A:S rectangle, assigns all headers/data in bulk, saves and closes. It never deletes/inserts rows, recreates sheets, or changes column widths, row heights, formulas, named ranges, VBA, charts or tables.
 
-**Downloads are merged by default:** the downloaded months replace those months in the raw sheet and every other month already there is kept, so a single-month update no longer clears the history (FRED's S&P 500 window rolls forward, so cleared months could not be downloaded again). Rows with values but no valid date in column A, or a repeated month, stop the write with a message. **Replace all rows** (with a confirmation) makes the sheet hold exactly the downloaded months, as before 0.4.0. The undocumented OneDrive `/pause` and `/resume` calls were removed.
+**Downloads are merged by default, cell by cell:**
+
+- A downloaded value, zero included, replaces the stored one. Where the download has no value, the stored value is kept: FRED's S&P 500 window rolls forward, so older months come back blank and could not be downloaded again. The completion message says how many values were kept this way.
+- One exception: for the current, unfinished month the end-of-month columns M/N/O are cleared, so a mid-month value is never left as a month-end value.
+- Every month that was not downloaded is kept as it is. Months are matched by year and month, so a stored row dated 2023-12-31 is December 2023; it then takes the downloaded first-of-month date.
+- A merge therefore never blanks a stored value a source has since withdrawn; clear that cell yourself, or use **Replace all rows**.
+- The write stops with a message, and the file is unchanged, when a row has values but no valid date, two rows are for the same month, a header is unknown, missing or ambiguous, or a cell that would be kept holds an Excel error such as `#N/A`.
+
+**Replace all rows** (with a confirmation) makes the sheet hold exactly the downloaded months, as before 0.4.0. The undocumented OneDrive `/pause` and `/resume` calls were removed.
 
 Worksheet calculation is temporarily suppressed in the private Excel session so dynamic-array spills cannot modify model cells or formatting during the save (Decision 004). Workbook calculation mode is preserved. **As a result the saved model sheets still show results computed from the previous data until Excel recalculates:** press Ctrl+Alt+F9 in desktop Excel and save after a download. With real desktop Excel (Microsoft 365, automatic calculation) reopening the workbook recalculated the model to exactly the same results as Ctrl+Alt+F9 (verified 2026-11-23 on disposable copies); press Ctrl+Alt+F9 if your Excel uses manual calculation or values look stale. Macros, events and external-link updates are disabled during automation. Read-only/locked/protected targets, raw-area formulas and merged cells fail clearly. If Excel refuses the automation because it is busy or showing a prompt (for example Microsoft 365's privacy notice on a first start), the write stops with a message asking you to open Excel normally and answer the prompt; the workbook file is unchanged and the hidden Excel instance is closed.
 
@@ -68,7 +76,7 @@ FRED monthly series are used as published. DFF, SP500 and T10Y2Y use the latest 
 
 ## S&P 500 history
 
-Column N is FRED SP500, downloaded with your own key; FRED publishes only about the last ten years, and S&P Dow Jones Indices restricts reproduction of the data, so the bundled workbook contains none. The optional Yahoo Finance `^GSPC` backfill of earlier versions is no longer available in the app: Yahoo does not permit automated collection, and S&P 500 history may not be redistributed without permission. Its isolated, tested code remains in `data_sources.py` pending an owner decision.
+Column N is FRED SP500, downloaded with your own key; FRED publishes only about the last ten years, and S&P Dow Jones Indices restricts reproduction of the data, so the workbook in the website's download contains none. The optional Yahoo Finance `^GSPC` backfill of earlier versions is no longer available in the app: Yahoo does not permit automated collection, and S&P 500 history may not be redistributed without permission. Its isolated, tested code remains in `data_sources.py` pending an owner decision.
 
 ## Sources and usage rights
 

@@ -16,9 +16,11 @@ import pytest
 from cpi_config import ROOT, load_config
 from workbook_io import write_to_workbook
 
-# Public copy: S&P 500 values, cached results and local metadata removed by
-# _tools/cpi_public_workbook.py (the private original is unchanged).
-CANONICAL_SHA256 = 'fc88e36ee737d9e3f3ca72a697a1d4a1b521068c9ef5720b610f40f967bceaa1'
+# files/CPI.xlsx is the canonical workbook in the CPI-Webscraper repository, and in the
+# website's download the public copy: S&P 500 values, cached results and local metadata
+# removed by _tools/cpi_public_workbook.py.
+APPROVED_SHA256 = {'7df41a06452c854b3a4f5536b7b648b64d936513a999a3c2eaa12cddc250f8c1',
+                   'fc88e36ee737d9e3f3ca72a697a1d4a1b521068c9ef5720b610f40f967bceaa1'}
 
 def test_reference_schema_matches_default():
     config=load_config(ROOT/'scripts/config-default.toml')
@@ -214,7 +216,7 @@ def test_canonical_copy_preserves_model(tmp_path):
     digest=lambda:hashlib.sha256(canonical.read_bytes()).hexdigest()
     initial=digest()
     if not os.environ.get('CPI_EXCEL_WORKBOOK'):
-        assert initial==CANONICAL_SHA256
+        assert initial in APPROVED_SHA256
     target=tmp_path/'CPI-regression.xlsx'
     shutil.copy2(canonical,target)
     before=preservation_view(target)
@@ -245,3 +247,34 @@ def test_canonical_copy_preserves_model(tmp_path):
         wb.close()
     finally:
         assert digest()==initial, 'Canonical workbook changed'
+
+@pytest.mark.skipif(os.environ.get('CPI_EXCEL_REGRESSION') != '1', reason='Opt-in desktop Excel test')
+def test_blank_downloads_keep_stored_values_in_excel(tmp_path):
+    """CPI-01 with real Excel: the first three S&P 500 months have left FRED's window.
+
+    The public copy has no S&P 500 values, so the PCE column is left blank too: it proves
+    the same rule on both workbooks. Values are never printed.
+    """
+    source=Path(os.environ.get('CPI_EXCEL_WORKBOOK') or ROOT/'files/CPI.xlsx')
+    target=tmp_path/'CPI-blank.xlsx'
+    shutil.copy2(source,target)
+    config=load_config(ROOT/'scripts/config-default.toml')
+    ids=[c.id for c in config.columns]
+    kept=[ids.index('us_sp500_eom'),ids.index('us_pce_sa')]
+    def raw():
+        wb=openpyxl.load_workbook(target,read_only=True,data_only=True)
+        rows=[tuple(r) for r in wb[config.sheet_name].iter_rows(min_row=2,max_col=19,values_only=True)]
+        wb.close()
+        return rows
+    before,stored=preservation_view(target),raw()
+    months=[date(2016,m,1) for m in (9,10,11)]
+    lines=[next(i for i,r in enumerate(stored) if r[0].date()==d) for d in months]
+    rows=[{'date':d,**{c:None if i in kept else float(i)+0.5 for i,c in enumerate(ids) if i}} for d in months]
+    stats=write_to_workbook(rows,target,config)
+    after=raw()
+    held=sum(stored[line][i] is not None for line in lines for i in kept)
+    assert held>=3 and stats=={'kept':len(stored)-3,'updated':3,'added':0,'preserved':held,'rows':len(stored)}
+    changed=sum(after[line][i]!=stored[line][i] for line in lines for i in kept)
+    assert changed==0, f'{changed} stored values changed'
+    assert all(after[line][i]==i+0.5 for line in lines for i in range(1,19) if i not in kept)
+    assert_write_preserved(before,preservation_view(target),config.sheet_name,{line+2 for line in lines})

@@ -1,5 +1,22 @@
 # CPI-Webscraper — Changelog
 
+## Unreleased — 2026-12-24 (merge data integrity)
+- **Merging no longer erases stored values.** A cell the download has no value for keeps the stored value; before,
+  the whole row was replaced, so re-downloading months older than FRED's ten-year window erased their S&P 500
+  values for good. Downloaded values (zero included) still replace. The end-of-month columns of the unfinished
+  month are still cleared. The completion message reports how many stored values were kept.
+- Months are matched by year and month: a stored row dated 2023-12-31 is updated instead of gaining a second row
+  for December 2023. Two stored rows for one month stop the write and are both named.
+- Columns are matched by the sheet's header row: after a column-order change in `config.toml`, stored rows move
+  with their headers instead of ending up under the wrong ones. Unknown or ambiguous headers, and a column with
+  values but no header, stop the write. Workbooks from v0.2.0 (17 columns) merge: their two missing series start empty.
+- `config.toml` headers that could mean two series are refused before the first write, not by the next merge.
+- Merged cells are also refused where added months would be written, not only within the rows already used.
+- A stored Excel error (`#N/A`, ...) that would have been written back as the number -2146826246 stops the write.
+- The download and the merge use one "today", so a run that crosses midnight at a month end cannot disagree about
+  the unfinished month.
+- This repository now holds the website's published v0.4.0 source; its own `files/CPI.xlsx` is unchanged.
+
 ## Unreleased — 2026-11-23 (PR 46 application fixes)
 - Public `files/CPI.xlsx`: chart caches are now kept empty (format code and point count, no values) instead of
   removed. Removing them made Excel drop chart 1's legend customizations (a hidden entry and a formatted entry)

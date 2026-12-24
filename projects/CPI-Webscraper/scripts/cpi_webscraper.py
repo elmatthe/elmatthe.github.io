@@ -25,16 +25,19 @@ def download(start, end, api_key, workbook_path, csv_path=None, replace=False, p
         raise ValueError('CSV export must use a .csv filename.')
     if config.add_missing_data:
         raise ValueError(YAHOO_DISABLED)
-    rows = build_rows(start, end, api_key, add_missing_data=False, progress=progress, cancel=cancel)
+    # One "today" for the sources and the merge, so a run that crosses midnight at a month
+    # end cannot disagree about which month is unfinished.
+    today = date.today()
+    rows = build_rows(start, end, api_key, add_missing_data=False, progress=progress, cancel=cancel, today=today)
     if cancel is not None and cancel():
         raise Cancelled('Download cancelled; workbook was not touched.')
-    stats = write_to_workbook(rows, workbook_path, config, replace=replace)
+    stats = write_to_workbook(rows, workbook_path, config, replace=replace, today=today)
     if csv_path:
         try:
             write_to_csv(rows, csv_path, config)
         except OSError:
             raise ValueError('Excel was saved successfully, but CSV export failed. Check the CSV destination and permissions.') from None
-    return rows, config, stats
+    return rows, config, {**stats, 'unfinished': end >= current_month(today)}
 
 
 def parse_months(mode, y, m, y2, m2, today=None):
@@ -190,7 +193,7 @@ class App:
         try:
             progress = lambda done, total, source: self.events.put(("progress", f"{source}: request {done} of {total}"))  # noqa: E731
             rows, config, stats = download(start, end, api_key, workbook, csv_path, replace, progress, self.cancel_event.is_set)
-            self.events.put(("done", (rows, config, stats, api_key, remember, end)))
+            self.events.put(("done", (rows, config, stats, api_key, remember)))
         except Cancelled as e:
             self.events.put(("cancelled", str(e)))
         except Exception as e:  # noqa: BLE001 - shown to the user; messages are sanitized
@@ -209,10 +212,14 @@ class App:
             self.button.config(state="normal", text="Download & Write to Excel")
             self.cancel_button.config(state="disabled")
             if kind == "done":
-                rows, config, stats, api_key, remember, end = payload
+                rows, config, stats, api_key, remember = payload
                 msg = (f"{len(rows)} months downloaded into '{config.sheet_name}': {stats['updated']} updated, "
                        f"{stats['added']} added, {stats['kept']} other months kept ({stats['rows']} rows in total).")
-                if end == current_month():
+                preserved = stats.get('preserved', 0)
+                if preserved:
+                    msg += (f"\n\n{preserved} value{' already stored was' if preserved == 1 else 's already stored were'} kept because the download had none for "
+                            f"{'it' if preserved == 1 else 'them'} (for example S&P 500 months older than FRED's ten-year window).")
+                if stats.get('unfinished'):
                     msg += "\n\n" + INCOMPLETE_MONTH_NOTE
                 msg += "\n\n" + RECALCULATE_NOTE
                 try:

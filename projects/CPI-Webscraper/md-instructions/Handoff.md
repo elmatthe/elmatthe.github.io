@@ -1,5 +1,11 @@
 # CPI-Webscraper — Handoff
 
+## Current state — 2026-12-24
+
+Branch `fix/pre-ui-cpi-data-integrity` (from `main` `ce77f5d`), not merged and not released. It first adopts the website's published v0.4.0 source, which had never been brought back here, then corrects the merge (Changelog "Unreleased", Decisions #008). The website repository carries a copy of the same source, without the root `config.toml` and with the sanitized public `files/CPI.xlsx`.
+
+Next action: owner review. Do not merge, tag or release without the owner. Everything below is the v0.3.0 record; its optional Yahoo mode is no longer offered since v0.4.0.
+
 ## Approved v0.3.0 checkpoint — 2026-09-15
 
 The independent release audit is approved. The user explicitly authorizes a normal merge of `feature/0.3.0-cpi-webscraper-redesign` into `main`, pushing both branches and preserving the feature branch. No force-push, tag, GitHub Release or further feature work is authorized. Git branch tips and the normal merge commit identify the final integration SHAs; this document is part of the approved feature checkpoint. Starting feature HEAD was `6c0132380ae3b017ecff8d6455c167c5f8e88d8d`; pre-merge main was `d39d426abd6bd5c3b7198d1fb5c9c935b2a8c583`.

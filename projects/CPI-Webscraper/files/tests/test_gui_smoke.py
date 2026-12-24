@@ -31,10 +31,16 @@ def pump(root, seconds, until):
 
 @pytest.fixture
 def window(monkeypatch):
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    # On Windows, Tcl under pytest now and then fails to read one of its own library files, a
+    # different one each time; a new attempt works. Without a display every attempt fails.
+    for _ in range(5):
+        try:
+            root = tk.Tk()
+            break
+        except tk.TclError as error:
+            reason = error
+    else:
+        pytest.skip(f"no display: {reason}")
     saved = []
     monkeypatch.setattr(app, "load_config", lambda: SimpleNamespace(api_key="", sheet_name="CPI_Downloader", add_missing_data=False))
     monkeypatch.setattr(app, "save_api_key", lambda key: saved.append(key))
@@ -64,6 +70,7 @@ def test_download_runs_on_a_worker_and_reports_the_merge(window, monkeypatch):
     assert pump(w.root, 5, lambda: w.shown)
     assert "1 updated, 0 added, 1367 other months kept (1368 rows in total)" in w.shown[0]
     assert "Ctrl+Alt+F9" in w.shown[0]
+    assert "already stored" not in w.shown[0]
     assert w.saved == []  # not remembered, and nothing was saved before
     assert w.ui.button.cget("state") == "normal"
 
@@ -96,3 +103,26 @@ def test_invalid_month_is_rejected_before_any_download(window, monkeypatch):
     w.ui.month.insert(0, "13")
     w.ui.start()
     assert w.shown and w.shown[0].startswith("ERROR Enter the month") and not called
+
+
+def test_values_the_download_did_not_have_are_reported_as_kept(window, monkeypatch):
+    stats = {"kept": 0, "updated": 3, "added": 0, "preserved": 3, "rows": 3}
+    monkeypatch.setattr(app, "download", lambda *a: ([{}] * 3, SimpleNamespace(sheet_name="CPI_Downloader"), stats))
+    w = window
+    w.ui.remember.set(False)
+    w.ui.start()
+    assert pump(w.root, 5, lambda: w.shown)
+    assert "3 values already stored were kept because the download had none for them" in w.shown[0]
+
+
+@pytest.mark.parametrize("unfinished", [True, False])
+def test_the_unfinished_month_note_follows_the_run_not_the_clock(window, monkeypatch, unfinished):
+    """A run that crosses midnight at a month end still says which cells were left blank."""
+    stats = {"kept": 0, "updated": 1, "added": 0, "preserved": 0, "rows": 1, "unfinished": unfinished}
+    monkeypatch.setattr(app, "download", lambda *a: ([{}], SimpleNamespace(sheet_name="CPI_Downloader"), stats))
+    monkeypatch.setattr(app, "current_month", lambda today=None: "2099-01" if unfinished else w.ui.year.get() + "-" + w.ui.month.get().zfill(2))
+    w = window
+    w.ui.remember.set(False)
+    w.ui.start()
+    assert pump(w.root, 5, lambda: w.shown)
+    assert (ds.INCOMPLETE_MONTH_NOTE in w.shown[0]) is unfinished
