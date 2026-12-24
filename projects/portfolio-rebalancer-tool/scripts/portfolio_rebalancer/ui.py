@@ -37,7 +37,7 @@ from market_data.service import MarketData
 from market_data.sources import describe_skipped, short_failure, source_name
 from market_data.sources_tk import SourceListDialog, order_summary
 from portfolio_rebalancer import core
-from portfolio_rebalancer.export import write_csv_export, write_excel_export
+from portfolio_rebalancer.export import write_csv_export, write_excel_export, write_holdings_csv
 from portfolio_rebalancer.model import (ACCOUNT_TYPES, REPORTING, Row, Settings, action_lines, build_plan, money, plan_source_order, qty, quote_label,
                                          rows_from_sample)
 from portfolio_rebalancer.sample import SAMPLE_PORTFOLIO, target_total_basis_points
@@ -839,12 +839,7 @@ class RebalancerApp:
         path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="holdings.csv", filetypes=[("CSV", "*.csv")])
         if not path:
             return
-        with Path(path).open("w", newline="", encoding="utf-8") as f:
-            w = csv.writer(f)
-            w.writerow(["ticker", "shares", "target_pct", "account"])
-            for r in self.rows:
-                if r.ticker:
-                    w.writerow([r.ticker, r.shares, r.target, r.account])
+        write_holdings_csv(Path(path), self.rows)
         self._status(f"Saved {Path(path).name}.", "ok")
 
     def _close(self) -> None:

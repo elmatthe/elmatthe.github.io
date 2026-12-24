@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
+from market_data.instruments import InstrumentResolver  # noqa: E402
 from market_data.service import MarketData  # noqa: E402
 from portfolio_rebalancer.export import write_csv_export, write_excel_export  # noqa: E402
 from portfolio_rebalancer.model import Row, Settings, action_lines, build_plan, plan_source_order, rows_from_sample  # noqa: E402
@@ -375,3 +376,55 @@ def test_yahoo_rate_limit_falls_back_to_the_next_source_and_pauses():
     q2 = md.price_instrument(md.resolve("CNQ.TO"))
     assert q2["providerId"] == "alphavantage" and any(x["id"] == "yahoo" and x["code"] == "paused" for x in q2["skippedSources"])
     assert sum(1 for c in fake.calls if c[0] == "md.gateway.test") == sent, "no request to Yahoo Finance while it is paused"
+
+
+# ------------------------------------------------ "Export holdings" (SEC-02)
+def _holdings_round_trip(monkeypatch, tmp_path, rows):
+    """The window's own import and export, with the file dialogs answered and no Tk window."""
+    import csv
+    import types
+    from portfolio_rebalancer import ui
+    source, out = tmp_path / "in.csv", tmp_path / "out.csv"
+    with source.open("w", newline="", encoding="utf-8") as f:
+        csv.writer(f).writerows([["ticker", "shares", "target_pct", "account"], *rows])
+    said = []
+    app = types.SimpleNamespace(rows=[], md=types.SimpleNamespace(resolve=InstrumentResolver(None).resolve), _render_rows=lambda: None, _status=lambda text, tone="": said.append((tone, text)))
+    monkeypatch.setattr(ui, "filedialog", types.SimpleNamespace(askopenfilename=lambda **k: str(source), asksaveasfilename=lambda **k: str(out)))
+    ui.RebalancerApp._import_holdings(app)
+    ui.RebalancerApp._export_holdings(app)
+    assert [tone for tone, _ in said] == ["ok", "ok"], said
+    with out.open(newline="", encoding="utf-8") as f:
+        return list(csv.reader(f))
+
+
+def test_exported_holdings_hold_no_formula(monkeypatch, tmp_path):
+    hostile = ['=HYPERLINK("https://example.invalid/x","VEQT.TO")', "@SUM(1+1)", "+1+1", "-2+3", "=cmd|' /C calc'!A0", "＝1+1"]
+    rows = [[h, "=1+1", "\t=2+2", ""] for h in hostile] + [["VEQT.TO", "-1+2", "@x", "TFSA"]]
+    exported = _holdings_round_trip(monkeypatch, tmp_path, rows)
+    cells = [c for row in exported for c in row]
+    assert len(exported) == len(rows) + 1
+    assert [c for c in cells if c[:1] in ("=", "+", "-", "@", "\t", "\r", "\n", "＝")] == []
+    assert exported[1] == ["'" + hostile[0].upper(), "'=1+1", "'\t'=2+2", ""]
+
+
+def test_exported_holdings_keep_ordinary_text_and_numbers_as_typed(monkeypatch, tmp_path):
+    rows = [["VEQT.TO", "10", "60", "TFSA"], ["BRK.B", "1,234.5", "25%", "RRSP"], ["7203.T", "+3", "-5", ""], ["CASH", "", ".5", ""]]
+    assert _holdings_round_trip(monkeypatch, tmp_path, rows)[1:] == rows
+
+
+@pytest.mark.parametrize("separator", [",", ";", "\t"])
+def test_exported_holdings_hold_no_formula_whatever_the_list_separator(monkeypatch, tmp_path, separator):
+    """A spreadsheet splits a CSV file at the system's list separator, often ";" in Europe."""
+    import csv
+    hostile = ["+1", "A;=cmd|' /C calc'!A0;", "1\n=1+1\n", "2\t@SUM(1+1)", "3;+1+1", "4\r\n-2+3", "\t=1+1", "5;＝1+1"]
+    _holdings_round_trip(monkeypatch, tmp_path, [[h, h, h, "TFSA"] for h in hostile])
+    with (tmp_path / "out.csv").open(newline="", encoding="utf-8") as f:
+        cells = [c for row in csv.reader(f, delimiter=separator) for c in row]
+    live = [c for c in cells if c[:1] in tuple("=+-@\t\r＝＋－＠") and c not in ("", "+1")]
+    assert live == [], live
+
+
+@pytest.mark.parametrize("number", ["+1e3", "-1.5E3", "-1E-3", "+10 ", "-5 ", "+2.5%", "-3%", "+1,234.5", "-.5"])
+def test_signed_numbers_the_app_reads_are_exported_as_typed(monkeypatch, tmp_path, number):
+    rows = _holdings_round_trip(monkeypatch, tmp_path, [["XIU.TO", number, number, "TFSA"]])
+    assert rows[1] == ["XIU.TO", number, number, "TFSA"]

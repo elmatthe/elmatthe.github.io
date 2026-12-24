@@ -1,5 +1,13 @@
 # Portfolio Rebalancer — Changelog
 
+## Unreleased — 2026-12-24 (export and key safety, desktop)
+- "Export holdings" neutralises text a spreadsheet would run as a formula (a ticker, share count or target
+  that came from an imported file), as the plan export and the website already did, and also where a
+  spreadsheet set to ";" or tabs would start a new cell inside a text. Plain numbers, with or without a sign,
+  an exponent or a percent sign, are written as typed.
+- Provider keys are never sent on when a provider redirects to another address; the request counts as refused
+  and the next source is tried.
+
 ## Unreleased — 2026-11-23 (PR 46 application fixes)
 - Budget and sell proceeds are now never exceeded, even by less than a cent (web and desktop). A cent of
   tolerance let a New Money plan buy $100.009 on a $100 budget (a holding $0.009 overweight), shown as $100.01;

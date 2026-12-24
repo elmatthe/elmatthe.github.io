@@ -29,6 +29,29 @@ def safe_text(value: object) -> object:
     return value
 
 
+# A number as the holdings table reads it: signed, grouped, a percentage, 1e3, spaces around it.
+_PLAIN_NUMBER = re.compile(r" *[+-]?(?:\d[\d,]*\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%? *", re.ASCII)
+# Where a spreadsheet whose list separator is ";" or a tab starts a new cell inside a text.
+_INNER_FORMULA = re.compile(r"(?<=[;\t\r\n])(?=[=+\-@＝＋－＠])")
+
+
+def write_holdings_csv(path: Path, rows: list) -> None:
+    """The holdings table as a file that "Import holdings" reads back. Ticker, shares and
+    target are the user's (or an imported file's) own text, so nothing in them may start a
+    formula, whichever list separator the spreadsheet uses. A plain number of shares or
+    percent keeps its sign, because "-5" or "+10" is not a formula."""
+    def text(value: str) -> str:
+        return safe_text(_INNER_FORMULA.sub("'", value))
+
+    def number(value: str) -> str:
+        return value if _PLAIN_NUMBER.fullmatch(value) else text(value)
+
+    with Path(path).open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["ticker", "shares", "target_pct", "account"])
+        writer.writerows([text(r.ticker), number(r.shares), number(r.target), r.account] for r in rows if r.ticker)
+
+
 def _sections(run: dict) -> list[list]:
     notes = run["notes"]["attention"] + run["notes"]["info"]
     rows = export_meta(run) + [[]] + export_table(run) + [[], ["Not in the plan"]]
