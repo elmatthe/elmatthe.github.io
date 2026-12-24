@@ -16,16 +16,18 @@ exports, messages or logs.
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import hashlib
 import json
 import os
 import threading
 import time
+from http.client import HTTPException
 from pathlib import Path
 from typing import Callable
 from urllib import error as urlerror
 from urllib import request as urlrequest
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from . import alphavantage as av
 from .adapters import ADAPTERS, normalize_currency
@@ -42,22 +44,70 @@ MAX_BYTES = 4 * 1024 * 1024
 QUOTE_FRESH_S = {"last_trade": 600, "latest_trading_day": 4 * 3600, "eod_close": 4 * 3600, "previous_close": 4 * 3600}
 # Errors after which the next source in the list may still answer.
 FALLBACK_KINDS = {"not_found", "not_covered", "not_configured", "entitlement", "auth", "rate_limited", "unavailable", "network", "timeout", "http",
-                  "provider_notice", "invalid", "ambiguous", "currency_mismatch"}
+                  "provider_notice", "invalid", "ambiguous", "currency_mismatch", "incomplete"}
 USER_AGENT = "PortfolioTools-Desktop/1.3 (+https://elmatthe.github.io/projects/)"
+
+
+# Anything else in a request's headers, and these query parameters, is a provider key.
+_PLAIN_HEADERS = {"accept", "user-agent"}
+_KEY_PARAMETERS = {"apikey", "access_key"}  # Alpha Vantage, Marketstack
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def carries_key(url: str, headers: dict) -> bool:
+    return any(h.lower() not in _PLAIN_HEADERS for h in headers) or any(k.lower() in _KEY_PARAMETERS for k, _ in parse_qsl(urlsplit(url).query, keep_blank_values=True))
+
+
+def redirect_allowed(source: str, target: str, keyed: bool) -> bool:
+    """A request with a provider key may only be redirected within the same address (scheme,
+    host and port). Any other request may go to another https address, never from https to
+    an unencrypted one."""
+    try:
+        a, b = urlsplit(source), urlsplit(target)
+        same = (a.scheme, a.hostname, a.port or _DEFAULT_PORTS.get(a.scheme)) == (b.scheme, b.hostname, b.port or _DEFAULT_PORTS.get(b.scheme))
+    except ValueError:  # an unreadable port or host
+        return False
+    if b.scheme not in _DEFAULT_PORTS or b.username or b.password:
+        return False
+    return same if keyed else (b.scheme == "https" or a.scheme == "http")
+
+
+class _GuardedRedirects(urlrequest.HTTPRedirectHandler):
+    """urllib repeats every header, keys included, at whatever address a redirect names. A
+    refused redirect is not followed: the caller gets its 3xx status like any other refusal.
+    A request that began with a key counts as keyed to the end of the chain, because a page on
+    the way can repeat the key where it is not recognised."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        keyed = getattr(req, "keyed", False) or carries_key(req.full_url, req.headers)
+        if not redirect_allowed(req.full_url, newurl, keyed):
+            return None
+        following = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if following is not None:
+            following.keyed = keyed
+        return following
+
+
+@functools.cache
+def _opener() -> urlrequest.OpenerDirector:
+    """urllib's usual handlers with the rule above, private to this module: an opener installed
+    for the whole program could be replaced elsewhere. Kept, because building one loads the
+    system's certificates."""
+    return urlrequest.build_opener(_GuardedRedirects)
 
 
 def default_http(url: str, headers: dict, timeout: float = 15.0) -> tuple[int, str]:
     """GET url -> (status, text). Network failures become DataError(kind="network")."""
     req = urlrequest.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT, **headers})
     try:
-        with urlrequest.urlopen(req, timeout=timeout) as res:  # noqa: S310 - https provider URLs only
+        with _opener().open(req, timeout=timeout) as res:
             data = res.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 raise DataError("response too large", kind="too_large")
             return res.status, data.decode("utf-8", "replace")
     except urlerror.HTTPError as e:
         return e.code, e.read(MAX_BYTES).decode("utf-8", "replace")
-    except (urlerror.URLError, TimeoutError, OSError) as e:
+    except (OSError, ValueError, HTTPException) as e:  # ValueError: a redirect to an unreadable address
         raise DataError(f"network error ({type(e).__name__})", kind="network") from None
 
 

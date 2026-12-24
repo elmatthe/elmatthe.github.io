@@ -9,7 +9,8 @@ class DataError(Exception):
 
     kind: network | timeout | http | rate_limited | invalid | not_found | aborted | auth |
           unavailable | not_configured | key_changed | entitlement | not_covered |
-          ambiguous | currency_mismatch | provider_notice | budget_withheld
+          ambiguous | currency_mismatch | provider_notice | budget_withheld |
+          incomplete (desktop history only: the source has prices for part of the period)
     rate_limited carries quota_scope: burst | minute | daily | monthly | unknown.
     """
 

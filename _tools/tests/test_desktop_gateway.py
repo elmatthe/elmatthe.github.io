@@ -236,6 +236,23 @@ def test_switched_off_and_not_configured(server, tmp_path):
     control(server, reset=1)
 
 
+def test_a_past_calendar_year_is_whole_and_an_older_start_is_reported(server, tmp_path):
+    """The gateway's ranges end today, so the range has to reach back to the start date."""
+    control(server, reset=1)
+    w = World(server, tmp_path)
+    aapl = w.md.resolve("AAPL")
+    h = hist.history_by_sources(w.md, aapl, "2024-01-01", "2024-12-31", analysis_frequency="Daily")
+    dates = [d for d, _, _ in h["observations"]]
+    assert [u for u in w.gateway_urls(server) if "/v1/history" in u][0].split("?")[1] == "symbol=AAPL&range=5y&interval=1d"
+    assert (dates[0], dates[-1]) == ("2024-01-01", "2024-12-31") and len(dates) >= 255
+    assert h["coverage"]["complete"] and h["coverage"]["label"] == "Complete"
+    # Older than the five years the gateway gives: the prices it has, and the date they start.
+    old = hist.history_by_sources(w.md, aapl, "2019-01-01", "2024-12-31", analysis_frequency="Daily")
+    first = old["observations"][0][0]
+    assert first.startswith("2021-11") and not old["coverage"]["complete"]
+    assert old["coverage"]["label"] == f"Partial: from {first}" and "at most five years" in old["coverage"]["note"]
+
+
 def test_desktop_history_frequency_rule(server, tmp_path):
     control(server, reset=1)
     w = World(server, tmp_path)

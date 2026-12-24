@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createMarketData, compareQuotes } from "../../../assets/js/market-data/index.js";
 import { planOf, PROVIDERS, providersFor } from "../../../assets/js/market-data/catalog.js";
 import { planSources, normalizePriority } from "../../../assets/js/market-data/sources.js";
-import { ADAPTERS } from "../../../assets/js/market-data/providers/quote-adapters.js";
+import { ADAPTERS, normalizeCurrency } from "../../../assets/js/market-data/providers/quote-adapters.js";
 import { createInstrumentResolver } from "../../../assets/js/market-data/instruments.js";
 import { SAMPLE_PORTFOLIO } from "../../../assets/js/portfolio-rebalancer/sample.js";
 import * as F from "./fixtures.mjs";
@@ -233,4 +233,13 @@ test("paid plans change pacing and budgets but never mean unlimited", () => {
   assert.equal(PROVIDERS.finnhub.symbolFor(resolver.resolve("VEQT.TO"), fh), "VEQT.TO");
   assert.equal(PROVIDERS.finnhub.symbolFor(resolver.resolve("RY.TO"), fh), null);
   for (const id of Object.keys(PROVIDERS)) for (const p of PROVIDERS[id].plans) assert.ok(!/unlimited/i.test(p.label), `${id}/${p.id}`);
+});
+
+test("a provider currency in pence is never taken for pounds", () => {
+  // "GBp" upper-cased is "GBP": it has to be found before any change of case (TSTB-05).
+  for (const [raw, currency, unitScale] of [["GBp", "GBP", 0.01], ["GBX", "GBP", 0.01], ["GBP", "GBP", 1], ["ZAc", "ZAR", 0.01], ["ILA", "ILS", 0.01], ["usd", "USD", 1]]) {
+    const n = normalizeCurrency(raw);
+    assert.equal(n.currency, currency, raw);
+    assert.equal(n.unitScale, unitScale, raw);
+  }
 });

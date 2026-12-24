@@ -132,6 +132,9 @@ def gateway_symbol(identity: dict | None) -> str | None:
 
 
 def history_bucket(start: str, end: str) -> str:
+    """The smallest gateway range that covers `start` to `end`. The gateway counts every range
+    back from today, so `end` must be today (keyless.js historyBucket; the browser's windows
+    always end now). A window that ended earlier still needs the range from its start."""
     days = (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days + 3
     return next((name for name, d in HISTORY_BUCKETS if d >= days), HISTORY_BUCKETS[-1][0])
 
@@ -404,13 +407,14 @@ class GatewayClient:
         return {**raw, "cacheAgeS": None}
 
     def history(self, identity: dict, start: str, end: str, cancelled: Callable[[], bool] = lambda: False) -> dict:
-        """Daily close and adjusted close for [start, end] in the same shape as history.fetch_history."""
+        """Daily close and adjusted close for [start, end] in the same shape as history.fetch_history,
+        plus "availableFrom": the first date of the whole answer, before the window is applied."""
         symbol = gateway_symbol(identity)
         if not self.enabled():
             raise self._unavailable()
         if not symbol:
             raise DataError(f"Yahoo Finance data here does not cover {identity.get('venueName') or identity.get('mic') or 'this listing'}.", kind="not_covered", definitive=True, provider=GATEWAY_NAME)
-        bucket = history_bucket(start, end)
+        bucket = history_bucket(start, _local_day(self.now(), identity.get("timeZone")))
         key = f"{symbol}|{bucket}"
         hit = self.histories.get(key)
         if hit and self.now() - hit[0] <= HISTORY_FRESH_S:
@@ -441,7 +445,8 @@ class GatewayClient:
                             kind="currency_mismatch", definitive=True, provider=GATEWAY_NAME)
         note = ("Yahoo Finance daily close (adjusted for splits, not dividends) and adjusted close (also dividends and capital-gain distributions, "
                 "as Yahoo Finance calculates them); may be delayed; the session still trading is left out.")
-        return {"observations": rows, "currency": packed["currency"], "basisNote": note, "frequency": "daily", "provider": GATEWAY_NAME,
+        return {"observations": rows, "availableFrom": packed["observations"][0][0] if packed["observations"] else None,
+                "currency": packed["currency"], "basisNote": note, "frequency": "daily", "provider": GATEWAY_NAME,
                 "symbol": symbol, "hasAdjusted": packed["adjCloseAvailable"], "currencyVerified": True, "retrievedAt": packed["retrievedAt"],
                 "cache": "local" if age is not None else ("gateway" if packed["gatewayCache"]["status"] == "hit" else None), "via": GATEWAY_VIA}
 

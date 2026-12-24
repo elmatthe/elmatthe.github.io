@@ -3,16 +3,19 @@
 Sources (same list, catalog and pacing as quotes):
   Yahoo Finance  through the site's data gateway (./gateway.py), no key: daily close
                  (split-adjusted) and adjusted close (splits and distributions), 1mo-5y.
-  Alpha Vantage  TIME_SERIES_DAILY (compact, ~100 sessions, AS TRADED) for windows up to
-                 135 days, else TIME_SERIES_WEEKLY_ADJUSTED (close and adjusted close).
-                 Daily adjusted closes are a premium Alpha Vantage feature.
+  Alpha Vantage  TIME_SERIES_DAILY (compact: the latest ~100 sessions, AS TRADED) for
+                 windows that start within the last 135 days, else TIME_SERIES_WEEKLY_ADJUSTED
+                 (close and adjusted close). Daily adjusted closes are a premium feature.
   Marketstack    /v2/eod: daily close and adj_close, paged 1,000 rows per request (each
                  symbol per request counts against the monthly allowance).
   Alpaca         /v2/stocks/{symbol}/bars, 1Day bars, adjustment=all for adjusted closes
                  or raw; US listings only (IEX feed on the Basic plan).
 Every series is checked for the symbol, exchange and currency it claims, and dates are
 strict YYYY-MM-DD trading dates. Prices from before a listing's date belong to a different
-security that used the same ticker and are removed (cut_to_listing). Exchange-rate history
+security that used the same ticker and are removed (cut_to_listing). A source whose prices
+do not cover the window is not accepted as an answer while another source can be asked; when
+none covers it, the longest series is returned with the dates it covers (history_by_sources,
+coverage_of). Nothing is filled in and two sources are never joined. Exchange-rate history
 comes from the Bank of Canada, with the ECB as the fallback (official_fx_history).
 """
 from __future__ import annotations
@@ -31,38 +34,143 @@ from .catalog import PROVIDERS, venue_matches
 from . import sources as src
 from .errors import DataError
 from .fx import BOC_BASE, BOC_CURRENCIES, BOC_PROVIDER, ECB_BASE, ECB_CURRENCIES, ECB_PROVIDER
-from .gateway import GATEWAY_ID
+from .gateway import GATEWAY_ID, HISTORY_BUCKETS
 
 DAILY_WINDOW_DAYS = 135
 HISTORY_PROVIDERS = ["yahoo", "alphavantage", "marketstack", "alpaca"]
+# Consecutive weekdays without a price that a market closure can explain; more is a gap.
+# New York closed for four in September 2001; mainland China closes for up to seven around
+# the Lunar New Year and National Day, and Tokyo closed for six in 2019.
+CLOSED_WEEKDAYS = 4
+CLOSED_WEEKDAYS_BY_MIC = {"XSHG": 7, "XSHE": 7, "XTKS": 7}
+# Weekdays without a price in all, beside one such closure and a day: public holidays take up to
+# 8% of a year's weekdays (Tokyo and Shanghai; about 4% in New York). More are missing prices.
+HOLIDAY_SHARE = 0.08
 _FINENESS = {"daily": 0, "weekly": 1, "monthly": 2}
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def history_kind(start: str, end: str) -> str:
+    """Which Alpha Vantage series reaches back to `start`; `end` is today, because the daily
+    series is the latest ~100 sessions whenever the window ended (index.js historyKind)."""
     return "daily" if (dt.date.fromisoformat(end) - dt.date.fromisoformat(start)).days <= DAILY_WINDOW_DAYS else "weekly"
 
 
-def native_frequency(pid: str, start: str, end: str) -> str:
-    """The series a source gives for a window, before anything is fetched."""
-    return history_kind(start, end) if pid == "alphavantage" else "daily"
+def native_frequency(pid: str, start: str, today: str) -> str:
+    """The series a source gives for a window that starts on `start`, before anything is fetched."""
+    return history_kind(start, today) if pid == "alphavantage" else "daily"
 
 
-def history_by_sources(md, identity: dict, start: str, end: str, analysis_frequency: str | None = None, cancelled=lambda: False) -> dict:
+def _today(md, identity: dict) -> str:
+    """Today's date at the listing's exchange."""
+    return date_in(md.now() * 1000, identity.get("timeZone"))
+
+
+def _weekday_number(day: dt.date) -> int:
+    """Weekdays before `day` since 0001-01-01, a Monday."""
+    weeks, rest = divmod(day.toordinal() - 1, 7)
+    return weeks * 5 + min(rest, 5)
+
+
+def _weekdays(first: dt.date, last: dt.date) -> int:
+    """Weekdays from `first` to `last`, both included; 0 when `last` is earlier."""
+    return max(0, _weekday_number(last + dt.timedelta(days=1)) - _weekday_number(first))
+
+
+def coverage_of(h: dict, identity: dict, start: str, end: str, today: str, adjusted: bool = False) -> dict:
+    """How much of the window [start, end] a series covers.
+
+    {"complete", "requestedFrom", "requestedTo", "from", "to", "gaps", "label", "note",
+    "weekdays"}, the last one being the weekdays covered, for comparing two partial series.
+    Only prices of the kind that will be used count: adjusted closes with `adjusted`, when the
+    source has any. They are due from the start date (or the listing date on file, when later)
+    to the end date (or yesterday, when earlier). Weekends and closures are not gaps: only more
+    than CLOSED_WEEKDAYS consecutive weekdays without a price are (three more for weekly prices,
+    so that one missing week is a gap), or more in all than HOLIDAY_SHARE allows. "gaps" lists
+    the dates on either side of each hole inside the series. "label" is the short form for a
+    table; "note" the full sentence."""
+    day = dt.date.fromisoformat
+    one = dt.timedelta(days=1)
+    column = 2 if adjusted and h.get("hasAdjusted") else 1
+    dates = [r[0] for r in h["observations"] if r[column] is not None]
+    ticker, name = identity.get("displayTicker"), h.get("provider") or "the source"
+    out = {"complete": False, "requestedFrom": start, "requestedTo": end, "from": None, "to": None, "gaps": [], "label": None, "note": None, "weekdays": 0}
+    first_due = max(start, identity.get("listedFrom") or start)
+    # Said only when it is the reason: prices are due from before the five years, and the answer
+    # starts where they do.
+    limit, reach = "", day(today) - dt.timedelta(days=HISTORY_BUCKETS[-1][1])
+    if h.get("availableFrom") and first_due < h["availableFrom"] <= (reach + dt.timedelta(days=7)).isoformat() and day(first_due) < reach + dt.timedelta(days=3):
+        limit = f" {name} gives at most five years of daily history here (from {h['availableFrom']})."
+    if not dates:
+        return {**out, "label": "No data", "note": f"{name} has no prices for {ticker} from {start} to {end}.{limit}"}
+    weekly = h.get("frequency") == "weekly"
+    allowed = CLOSED_WEEKDAYS_BY_MIC.get(identity.get("mic"), CLOSED_WEEKDAYS) + (3 if weekly else 0)
+    last_due = min(day(end), day(today) - one)
+    first, last = dates[0], dates[-1]
+    before, after = _weekdays(day(first_due), day(first) - one), _weekdays(day(last) + one, last_due)
+    late = before > (0 if limit else allowed)  # a limit of the source is not a closure
+    early = after > allowed
+    between = {(a, b): _weekdays(day(a) + one, day(b) - one) for a, b in zip(dates, dates[1:])}
+    gaps = [pair for pair, n in between.items() if n > allowed]
+    due = _weekdays(day(first_due), last_due)
+    missing = sum(max(0, n - (4 if weekly else 0)) for n in (before, after, *between.values()))
+    out.update({"from": first, "to": last, "gaps": gaps, "weekdays": max(0, due - missing)})
+    if not (late or early or gaps or missing > allowed + 1 + HOLIDAY_SHARE * due):
+        return {**out, "complete": True, "label": "Complete"}
+    label = (f"{first} to {last}" if late and early else f"from {first}" if late else f"to {last}" if early else
+             f"no prices {gaps[0][0]} to {gaps[0][1]}" if gaps else f"{missing} of {due} weekdays missing")
+    holes = ""
+    if gaps:
+        holes = f" It has no prices between {' or between '.join(f'{a} and {b}' for a, b in gaps[:3])}{' (and other gaps)' if len(gaps) > 3 else ''}."
+    elif not (late or early):
+        holes = f" {missing} of the period's {due} weekdays have no price."
+    return {**out, "label": f"Partial: {label}",
+            "note": f"{ticker}: the selected period is {start} to {end}, but {name} covers {first} to {last}.{holes}{limit} Every figure for {ticker} describes only the prices it has."}
+
+
+def history_by_sources(md, identity: dict, start: str, end: str, analysis_frequency: str | None = None, cancelled=lambda: False, adjusted: bool = False) -> dict:
     """History from the first source in the user's list that can give it (fetch_history's
     shape, plus "sourceId", "attempts" and "skipped"). With `analysis_frequency`, a source
     whose series would be coarser than it (Alpha Vantage's weekly closes for a Daily
     analysis) is skipped, so a comparison never silently mixes frequencies; finer series
-    are resampled by the caller."""
+    are resampled by the caller.
+
+    The first source that covers the whole window is used. One that covers only part of it
+    counts as a failed attempt ("incomplete") and the next one is asked; when none covers it,
+    the partial series with the most prices is returned (the earlier source when equal).
+    "coverage" (coverage_of) always says which dates the series covers, counting the adjusted
+    closes with `adjusted`."""
+    today = _today(md, identity)
+    partial: list[tuple[str, dict]] = []
+
+    def fetch(candidate: dict) -> dict:
+        pid = candidate["id"]
+        try:
+            h = fetch_history(md, pid, identity, start, end, cancelled)
+        except (ValueError, TypeError, KeyError, AttributeError):  # not the shape its documentation gives
+            raise DataError(f"{src.source_name(pid)}'s answer could not be read.", kind="invalid", provider=src.source_name(pid)) from None
+        h = {**h, "coverage": coverage_of(h, identity, start, end, today, adjusted)}
+        if h["coverage"]["complete"]:
+            return h
+        if h["coverage"]["from"]:
+            partial.append((pid, h))
+        raise DataError(h["coverage"]["note"], kind="incomplete", definitive=True, provider=h.get("provider"))
+
     def require(pid: str):
         if not analysis_frequency:
             return None
-        native = native_frequency(pid, start, end)
+        native = native_frequency(pid, start, today)
         if _FINENESS.get(native, 0) > _FINENESS.get(analysis_frequency.lower(), 0):
             return f"would give {native} prices for this period, and this comparison uses {analysis_frequency.lower()} prices"
         return None
     plan = md.route(identity, "history", require=require)
-    h, attempts, used = md.try_sources(identity, "history", plan, lambda c: fetch_history(md, c["id"], identity, start, end, cancelled), "usable price history")
+    try:
+        h, attempts, used = md.try_sources(identity, "history", plan, fetch, "usable price history")
+    except DataError as error:
+        if not partial or error.kind in ("aborted", "key_changed"):
+            raise
+        used, h = max(partial, key=lambda x: x[1]["coverage"]["weekdays"])
+        attempts = [a for a in error.attempts if a["providerId"] != used]
     return {**h, "sourceId": used, "sourceName": src.source_name(used), "attempts": attempts, "skipped": [x for x in plan["skipped"] if x["code"] != "off"]}
 
 
@@ -94,8 +202,10 @@ def cut_to_listing(h: dict, identity: dict | None, start: str) -> dict:
 
 def fetch_history(md, pid: str, identity: dict, start: str, end: str, cancelled=lambda: False) -> dict:
     """{"observations": [(date, close, adjClose)], "currency", "basisNote", "frequency", "provider", "symbol"},
-    without any price from before the listing's date."""
-    return cut_to_listing(_fetch_history(md, pid, identity, start, end, cancelled), identity, start)
+    without any price from outside the window or from before the listing's date."""
+    h = _fetch_history(md, pid, identity, start, end, cancelled)
+    rows = _within(h["observations"], start, end)
+    return cut_to_listing({**h, "observations": rows, "hasAdjusted": h["hasAdjusted"] and any(r[2] is not None for r in rows)}, identity, start)
 
 
 def _fetch_history(md, pid: str, identity: dict, start: str, end: str, cancelled=lambda: False) -> dict:
@@ -129,12 +239,12 @@ def _alpha_vantage(md, s, identity, symbol, start, end, cancelled) -> dict:
             raise DataError(f"Alpha Vantage's symbol search does not list {symbol}.", kind="not_found", definitive=True, provider=av.AV_PROVIDER)
     currency = (listing or {}).get("currency") or identity.get("currency")
     scale = (listing or {}).get("unitScale") or identity.get("unitScale", 1.0)
-    kind = history_kind(start, end)
+    kind = history_kind(start, _today(md, identity))
     params = {"function": "TIME_SERIES_DAILY", "symbol": symbol, "outputsize": "compact"} if kind == "daily" else {"function": "TIME_SERIES_WEEKLY_ADJUSTED", "symbol": symbol}
     rows = av.parse_series(md._av_call(s, params, identity["displayTicker"], cancelled), identity["displayTicker"], kind, scale)
     note = ("Alpha Vantage daily closes as traded (not adjusted for splits or dividends; daily adjusted closes are premium)."
             if kind == "daily" else "Alpha Vantage weekly closes and adjusted closes (splits and dividends, provider definition).")
-    return {"observations": _within(rows, start, end), "currency": currency, "basisNote": note, "frequency": kind, "provider": av.AV_PROVIDER,
+    return {"observations": rows, "currency": currency, "basisNote": note, "frequency": kind, "provider": av.AV_PROVIDER,
             "symbol": symbol, "hasAdjusted": kind == "weekly", "currencyVerified": bool(currency)}
 
 

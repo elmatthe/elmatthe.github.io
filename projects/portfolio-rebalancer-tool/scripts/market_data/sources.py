@@ -262,4 +262,6 @@ def short_failure(a: dict) -> str:
         return "paused after an outage"
     return {"not_found": "has no data for this listing", "not_covered": "does not cover this listing", "ambiguous": "answered for a different listing",
             "currency_mismatch": "could not confirm the currency", "invalid": "returned data that failed its checks", "timeout": "did not answer in time",
+            # Desktop only: the website's periods always end today, inside every source's reach.
+            "incomplete": "does not cover the selected period",
             "network": "could not be reached", "unavailable": "unavailable", "entitlement": "not included in your plan", "not_configured": "not available"}.get(kind, "failed")
