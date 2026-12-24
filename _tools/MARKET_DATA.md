@@ -195,13 +195,26 @@ regular-session price (may be delayed)"), `tradingDate` (venue time zone), `asOf
 provider's stated currency (checked against the curated reference: a different currency
 is refused), `quoteUnit` (`GBp` → GBP ÷100), `notes` (delay). Never labelled real-time.
 
-**History** (Stock): daily for every horizon (gateway ranges 1mo…5y chosen to cover the
-window), both `close` (split-adjusted, not dividend-adjusted) and `adjClose` (splits and
+**History** (Stock): daily for every horizon (gateway ranges 1mo…5y, counted back from today
+and chosen to reach the window's start; on the desktop, whose windows may end in the past, the
+answer is also checked against the window: see "Coverage" below), both `close` (split-adjusted, not dividend-adjusted) and `adjClose` (splits and
 distributions) kept apart; `selectBasis` uses adjusted closes only when the source has
 them and otherwise says it used closes, so mixed bases are flagged "Not comparable". The
 running session is dropped; missing days stay missing. Provenance per series (source,
 via, symbol, retrieval time, gateway or browser cache age) appears in the sources list,
 the metrics/prices CSVs ("Source" column per row), the JSON and the workbook.
+
+**Coverage** (desktop, `history.py` `coverage_of`): a series covers the window when no more
+than 4 consecutive weekdays are without a price at either end or inside it (7 in Shanghai,
+Shenzhen and Tokyo, whose holidays are longer; 3 more for weekly prices), and no more in all
+than one such closure, a day and 8% of the window's weekdays (public holidays take up to 8% of
+a year). A start beyond the five years is always partial. Prices are due from the start date,
+or the listing date on file when later, to the end date or yesterday, and only prices of the
+kind that is used count (adjusted closes, when they are asked for). A source that covers less
+is a failed attempt (`incomplete`) and the next one is asked; if none covers the window, the
+series with the most prices is used and labelled with its dates. A single missing session
+cannot be told from a holiday, because no exchange calendar is used. The website's horizons
+always end today and are inside every source's reach.
 
 **Privacy.** Requests carry a symbol (and a range for history) only; tests assert that no
 shares, targets, accounts, cookies or credentials leave the page. The gateway holds no
@@ -459,6 +472,10 @@ bring-your-own-key provider.
   allow-lists. No user-supplied URLs are fetched.
 - **Rendering.** All DOM output uses `textContent`, with no `innerHTML`, `eval` or
   `new Function` in the browser modules.
+- **Redirects (desktop).** A request with a provider key is redirected only within the same
+  scheme, host and port, for the whole chain of redirects; any other redirect is not followed and counts as a refusal, so a key
+  never reaches another address. Requests without a key never go from https to http
+  (`service.py` `redirect_allowed`, `test_http_transport.py`).
 - **CSV import and exports.** Imported CSVs are read locally, limited to 8 MB and
   200,000 rows, and parsed as text. Exports neutralize spreadsheet formulas (a leading
   `= + - @` tab or CR is prefixed with `'`).

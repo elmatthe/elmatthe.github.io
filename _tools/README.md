@@ -19,6 +19,8 @@ Portfolio Rebalancer, and Stock Comparison & Analytics Tool.
 | `tests/test_bootstrap.py` | Bootstrap contract tests (mocked) and opt-in end-to-end runs (`-m e2e`). |
 | `tests/test_market_data_parity.py` | JS vs Python market-data layer: identity, the ordered source list (every function, including message text), gateway symbol/venue/error tables, catalog, notice classification, quote adapters, freshness, valuation, whole shares, sample portfolio, gateway address. Fixtures in `tests/fixtures/providers/`. |
 | `tests/test_desktop_gateway.py`, `tests/gateway_server.mjs` | The desktop market-data package against the REAL gateway Worker code served on 127.0.0.1 (synthetic Yahoo upstream): zero keys, the 14-holding sample, history, order and fallback, exhausted and rejected keys, pauses across restarts, the circuit breaker, a switched-off source, persistence. |
+| `tests/test_history_coverage.py` | The desktop price history covers the period asked for or says which dates it covers: ranges, fallback, listing dates, holidays, partial series; a weekday calendar as the reference. |
+| `tests/test_http_transport.py` | The desktop transport never carries a provider key to another address (real loopback redirects). |
 | `tests/test_cpi_public_workbook.py` | The shipped CPI workbook stays clean and structurally intact. |
 | `tests/test_cpi_parity.py` | CPI web app vs the desktop downloader: 19-column schema, gateway allowlist, month rules, daily end-of-month reduction, and byte-identical CSVs from `tests/fixtures/cpi/sources.json` (regenerate with `generate.py`). Uses Node through `tests/cpi_engines.mjs`. |
 | `tests/unit/*.test.mjs` | Node unit tests for `assets/js/market-data/` (including per-key isolation and key storage, CSV calendar dates, the Yahoo Finance adapter, pauses and fallback in `keyless.test.mjs`, the ordered source list in `sources.test.mjs`), the Rebalancer sample, Stock analytics consistency and currency safeguards, the Monte Carlo engine, the CPI engine and clients, the CPI data gateway's security rules, and the market-data gateway Worker (`market-gateway.test.mjs`) (no network). |
@@ -45,8 +47,10 @@ smoke test and rollback. The site setting that points at it is `_data/market_dat
 (the desktop apps: `DEFAULT_GATEWAY_URL` in `shared_py/market_data/gateway.py`).
 
 CPI Web Scraper is not rendered from these templates. Its folder
-`projects/CPI-Webscraper/` is a copy of `elmatthe/CPI-Webscraper` `main` without the
-private root `config.toml`. The CPI launcher and bootstrap are that repository's own.
+`projects/CPI-Webscraper/` is a copy of `elmatthe/CPI-Webscraper` without the private root
+`config.toml` and with the public `files/CPI.xlsx` in place of the original workbook. Desktop
+changes are made there first. The copy currently matches the branch
+`fix/pre-ui-cpi-data-integrity`; `main` there is still v0.3.0 until that branch is merged. The CPI launcher and bootstrap are that repository's own.
 
 ## Common tasks
 
@@ -65,9 +69,9 @@ python3 _tools/cpi_public_workbook.py --write # remove S&P values, caches and lo
 python3 _tools/build_project_zips.py          # rebuild all four ZIPs
 python3 _tools/build_project_zips.py --check  # verify the committed ZIPs are current
 
-# Refresh the CPI copy from its canonical repository (never copy root config.toml)
-git -C ../CPI-Webscraper archive main | tar -x -C projects/CPI-Webscraper
-rm -f projects/CPI-Webscraper/config.toml
+# Refresh the CPI copy from its canonical repository (never copy the root config.toml or the
+# original workbook; name the exact revision)
+git -C ../CPI-Webscraper archive <revision> -- . ':!config.toml' ':!files/CPI.xlsx' | tar -x -C projects/CPI-Webscraper
 ```
 
 ## Tests

@@ -77,8 +77,16 @@ sum to match JavaScript bit for bit.
   its native currency inside a "normalized" comparison).
 - Correlation needs at least 3 shared observations and non-zero variance; regression
   against a constant benchmark returns a note instead of a fictitious beta.
-- CSV input: duplicate (ticker, date) rows and prices ≤ 0 are rejected. Exports
-  neutralise formula injection and include Prices, Returns and Settings.
+- All figures of a ticker use the same prices (finite and above 0). "Data Completeness"
+  compares their dates with the period selected, up to yesterday, with 7 calendar days of
+  slack for daily, 10 for weekly and 35 for monthly prices (as on the website). Market data is
+  also checked for gaps (MARKET_DATA.md, "Coverage"); a gap inside an offline file is not
+  detected, only its empty cells are counted.
+- CSV input: dates only as YYYY-MM-DD; prices and exchange rates only as unambiguous numbers
+  above 0; anything else, a duplicate (ticker, date) row or two currencies in one ticker is
+  refused with its place. Empty prices are left out and counted. Pence, cents and agorot are
+  converted by the unit each row names. Exports neutralise formula injection and include
+  Prices, Returns and Settings.
 
 ## 3. Monte Carlo Retirement Simulator (engine 2.0.0, web and desktop)
 
@@ -120,9 +128,11 @@ byte for byte (`test_cpi_parity.py`); details in `CPI_DATA.md`.
   month; **the current, unfinished month is left blank** for these three columns (it was
   a mid-month value labelled month-end).
 - The end month is clamped to the current month (no requests for future months).
-- Writes **merge** into the raw sheet: downloaded months replace those months, others are
-  kept (a single-month update used to clear the whole history). "Replace all rows" is an
-  explicit, confirmed option.
+- Writes **merge** into the raw sheet cell by cell: a downloaded value replaces, a blank keeps
+  the stored value (FRED no longer returns S&P 500 months older than about ten years), and
+  other months are kept. Only the three end-of-month columns of the unfinished month take the
+  blank. Rows match by calendar month and columns by header; anything ambiguous is refused.
+  "Replace all rows" is an explicit, confirmed option.
 - The tool does not recalculate the model (Decision 004: recalculating in the automation
   session changed dynamic-array spills); the user recalculates in Excel (Ctrl+Alt+F9).
   The public `CPI.xlsx` ships without cached results and recalculates on open.

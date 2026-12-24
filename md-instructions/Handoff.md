@@ -1,3 +1,26 @@
+# Handoff - Pre-UI remediation P01: desktop data integrity and security (2026-12-24)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P00
+`e5b0a56` (CI 7/7). PR 46 is merged (`41cc0eb`, `main`) and gateway 1.3.0 is live. Resolve this
+commit's SHA with Git. Not merged, not released, not deployed; the ZIPs here are candidates.
+
+- Implemented, awaiting independent planning review: MDD-01, MDD-08, SD-01 to SD-05, SD-10,
+  SEC-02, CPI-01, CPI-04, CPI-06 (Decisions, 2026-12-24). Desktop applications only: no change to
+  the web applications' JavaScript, the gateways or the calculation engines' formulas.
+- CPI: the source of truth is `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`,
+  revision `3d12edd`; the copy here is identical except for the root `config.toml` and the
+  public workbook. Its `main` is still v0.3.0.
+- Behaviour users will notice: Stock's offline files with `01/31/2024` dates, `"1,234"` numbers or
+  two currencies in one ticker are refused; a partly covered period says "Partial".
+- Found and not fixed (outside P01): Decisions, last item; a comparison in which no ticker can
+  be converted ends with an unhelpful message.
+- macOS not exercised. No live provider was contacted.
+
+Next action: independent planning review of P01. Do not merge, release or start P02 before it.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - PR 46 release: M1, M3 transition, CPI gateway (2026-11-24)
 
 Snapshot: Claude Code on HOME-PC, branch `claude/loving-brown-48hctl`, starting checkpoint

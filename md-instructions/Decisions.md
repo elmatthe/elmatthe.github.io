@@ -188,3 +188,36 @@ earlier could clear an incident the owner never reviewed. Single use alone did n
   the source off first, then switched on.
 - CPI: the FRED gateway is deployed unchanged and configured; the browser tests now assert the
   configured production state (no request on load, key field enabled and empty).
+
+## 2026-12-24 — Desktop data integrity and security (pre-UI remediation P01)
+
+- **History window (MDD-01).** The gateway's ranges and Alpha Vantage's daily series end today,
+  so the range is chosen from the start date to today at the exchange, never from the window's
+  own length. The answer is then checked against the window (`history.py` `coverage_of`): more
+  than 4 consecutive weekdays without a price (7 in Shanghai, Shenzhen and Tokyo), or more in
+  all than one closure, a day and 8% of the weekdays, is not covered. There is no exchange
+  calendar: one missing session looks like a holiday, and that is accepted. A source that
+  covers less is a failed attempt and the next one is asked; if none covers the window the
+  series with the most prices is used and labelled everywhere. Two sources are never joined.
+  Refusing partial periods outright was rejected: a security listed inside the window is normal.
+- **Offline files (SD-01, 02, 04, 05, 10).** A file is read as written or refused with file,
+  line, value and reason. Dates are only `YYYY-MM-DD`: detecting day-first or month-first from a
+  file's contents was rejected, because a file whose days are all 12 or less decides nothing.
+  `"1,234"` is refused (1,234 or 1.234), `"1,234.56"` is read. Units are settled per row on the
+  whole series, before any upper-casing; an unlabelled row beside a currency that has a minor
+  unit is refused. This is stricter than the website for numbers, on purpose: the website
+  should adopt the desktop's grammar, not the reverse.
+- **Exports (SD-03, SEC-02).** Whether a cell can hold text is decided by the cell, not by a
+  pandas dtype name, which changed in pandas 3. "Export holdings" also covers `;` and tab as
+  the list separator; the other CSV exports cover the first character of a cell only.
+- **Redirects (MDD-08).** A request that began with a key follows redirects only within the same
+  scheme, host and port, to the end of the chain. The rule lives in a private opener, so nothing
+  installed for the whole program can replace it. Headers are allow-listed (`Accept`,
+  `User-Agent`): a new provider's key header is protected without being named.
+- **CPI workbook (CPI-01, 04, 06).** Corrected first in `elmatthe/CPI-Webscraper` (Decisions #008
+  there) and copied here from an exact revision. That repository's `main` was behind the
+  website's copy, so its branch first adopts the published v0.4.0 source.
+- Not changed, and recorded for later: the 7/10/35-day slack of "Data Completeness" (shared with
+  the website) and gaps inside offline files; an intraday price kept as a final close after
+  midnight (the website has the same defect); adjusted and plain closes mixed by two files of
+  one ticker.

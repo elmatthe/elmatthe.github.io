@@ -54,6 +54,9 @@ Quotes are never presented as real time.
 | Calendar alignment | Per-series returns | Per-series returns (fixed in 0.5.0) | Equivalent |
 | FX normalization | BoC (ECB fallback), one request for every currency, ≤ 7-day-old fixing, no back-fill | Same (ECB fallback added in 0.6.0); the source of each currency's rates is in the log and the Excel Settings sheet | Same provider and dated rates on identical answers — `test_desktop_and_browser_take_the_same_historical_rates` |
 | Offline / demo | CSV import, synthetic demo | Offline CSV folder | Comparable |
+| CSV dates, currencies, duplicates | YYYY-MM-DD only; one currency per ticker | Same; pence and pound rows of one ticker are converted row by row | Same rule, desktop also converts mixed units |
+| CSV numbers | Every comma is removed before reading | A comma only as an unambiguous thousands separator; a row with extra cells is refused | **Different**: `"12,50"` is 1250 on the web and refused on the desktop. The desktop rule is the intended one |
+| Period not fully covered by the source | Horizons end today, within every source's reach | Next source, then the series with the most prices, with its dates in the log, Data Completeness and Settings | Desktop only (free start and end dates) |
 | Exports | XLSX/CSV/JSON | Excel (Prices, Returns, Settings), CSV, PNG charts | Comparable |
 | Provenance in CSVs | Core rows unchanged, then a `#provenance` section: order at the request, source, failures, skips and reasons per ticker | Settings sheet of the Excel export and logs | Web CSVs carry more; desktop states the same in Excel |
 | History from before a listing date | Removed at every read (`cutToListing`) | Removed at every read (`cut_to_listing`) | Identical — `test_listing_cutoff_identical` |

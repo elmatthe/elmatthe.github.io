@@ -39,12 +39,13 @@ sections:
   <div class="pj-code"><pre><code>Date,Ticker,Close,Adj Close,Currency
 2024-01-02,AAPL,185.64,184.91,USD</code></pre></div>
   <p>One file per ticker (named after the ticker) also works. FX files use <code>Date,Pair,Rate</code> where <code>Pair</code> is <code>&lt;FROM&gt;&lt;TO&gt;</code>.</p>
+  <p>Write dates as <code>YYYY-MM-DD</code> and prices as plain numbers (<code>1234.56</code>, or <code>"1,234.56"</code> in quotes). Anything that could mean two things, such as <code>02/01/2024</code> or <code>12,50</code>, is refused with its line rather than guessed. Empty prices are left out and counted in <em>Data Completeness</em>.</p>
 </section>
 
 <section class="pj-section" id="outputs" aria-labelledby="outputs-h">
   <h2 id="outputs-h">Outputs</h2>
   <ul>
-    <li><strong>Metrics:</strong> total and annualised return, annualised volatility, Sharpe ratio, max drawdown, observations, data completeness and currency.</li>
+    <li><strong>Metrics:</strong> total and annualised return, annualised volatility, Sharpe ratio, max drawdown, observations, data completeness (against the dates you selected) and currency.</li>
     <li><strong>Charts:</strong> indexed price, cumulative return, correlation heatmap, risk/return scatter, drawdown, rolling volatility, rolling correlation, regression scatter.</li>
     <li><strong>Export Results</strong> writes to your export folder: an Excel workbook (<em>Dashboard Metrics</em>, <em>Correlation Matrix</em>, <em>Regression Results</em>, <em>Charts</em>, <em>Warnings</em>), a CSV folder with the same tables, and JPG copies of the charts.</li>
   </ul>
@@ -55,6 +56,10 @@ sections:
   <details class="pj-details">
     <summary>“No data” for a ticker</summary>
     <div class="pj-details-body"><p>Canadian listings need <code>.TO</code>/<code>.V</code>; indexes are not available on free provider plans. Check that your provider covers the exchange and that its free allowance is not used up (Alpha Vantage 25 per day, Marketstack 100 per month).</p></div>
+  </details>
+  <details class="pj-details">
+    <summary>Data Completeness says “Partial”</summary>
+    <div class="pj-details-body"><p>The prices don't cover all the dates you selected, and the figures describe only the dates shown. Yahoo Finance gives at most five years of daily history; a security listed later has no earlier prices. The log names the dates and what each source answered. Choose a later start date, or add another source under <em>Sources…</em>.</p></div>
   </details>
   <details class="pj-details">
     <summary>Offline CSV says the data doesn't overlap the dates</summary>

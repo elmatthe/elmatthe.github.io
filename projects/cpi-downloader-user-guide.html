@@ -59,7 +59,7 @@ sections:
   <ol class="pj-steps">
     <li><strong>Make a working copy</strong> of <code>files/CPI.xlsx</code> (or use your own model with a <code>CPI_Downloader</code> sheet) and <strong>close it in Excel</strong>.</li>
     <li><strong>Pick <em>Single month</em> or <em>Date range</em></strong> and enter the year and month. Data starts in January 1913; earlier dates are moved to January 1913, and an end after the current month is moved back to the current month. For the current month, the end-of-month columns (DFF, S&amp;P 500, 10Y–2Y) stay blank until it ends; other series may not be released yet.</li>
-    <li><strong>Merge or replace.</strong> By default the downloaded months are merged into the sheet and every other month is kept. Tick <em>Replace all rows</em> only if the sheet should hold exactly the downloaded months (you are asked to confirm).</li>
+    <li><strong>Merge or replace.</strong> By default downloaded values are merged into the sheet: every other month is kept, and so is a stored value the download has nothing for. Tick <em>Replace all rows</em> only if the sheet should hold exactly the downloaded months (you are asked to confirm).</li>
     <li><strong>Choose the target <code>.xlsx</code> / <code>.xlsm</code></strong> and, optionally, tick <em>Also export to CSV</em> and choose a file.</li>
     <li><strong>Enter your FRED API key.</strong> Tick <em>Remember on this computer</em> to save it in <code>config.toml</code> (plain text) after a successful download; untick it to remove a saved key.</li>
     <li><strong>Click <em>Download &amp; Write to Excel</em>.</strong> Progress is shown and <em>Cancel</em> stops before the next request. Every source is collected and validated first; if any fails, nothing is written. A rejected FRED key or Statistics Canada's overnight update window (about 00:00–08:30 Eastern) is reported as such.</li>
@@ -114,7 +114,7 @@ sections:
   </details>
   <details class="pj-details">
     <summary>The bundled workbook has no S&amp;P 500 values</summary>
-    <div class="pj-details-body"><p>S&amp;P Dow Jones Indices restricts reproduction of S&amp;P 500 data, so the public <code>CPI.xlsx</code> does not include it. Download a range with your own FRED key to fill column N for the months FRED publishes (about the last ten years); merged downloads keep those months afterwards.</p></div>
+    <div class="pj-details-body"><p>S&amp;P Dow Jones Indices restricts reproduction of S&amp;P 500 data, so the public <code>CPI.xlsx</code> does not include it. Download a range with your own FRED key to fill column N for the months FRED publishes (about the last ten years); merged downloads keep those values afterwards, even when you download the same months again.</p></div>
   </details>
 </section>
 
