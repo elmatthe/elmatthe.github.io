@@ -405,6 +405,9 @@ CASH_BY_HAND = [
     ("one cent short, an ordinary amount", [pos("A", 0, 250, 50), pos("B", 0, 250, 50)], "new_money", 749.99, [1, 1], "500", "249.99"),
     # 99.99 x 100,000,000,000 = 9,999,000,000,000.00.
     ("one cent short of a very large amount", [pos("A", 0, 99.99, 100)], "new_money", 9998999999999.99, [99999999999], "9998999999900.01", "99.98"),
+    # 0.0007 x 1,285,714,285,714,286 = 900,000,000,000.0002, a hundredth of a cent more than there is: less than the
+    # margin a converted price would have here. A price in the reporting currency has none.
+    ("no margin in the reporting currency", [pos("A", 0, 0.0007, 100)], "new_money", 900000000000.0001, [1285714285714285], "899999999999.9995", "0.0006"),
     # 7.77 / 0.0003 = 25,900 exactly; a hundredth of a cent less buys one share less.
     ("prices below a cent", [pos("A", 0, 0.0003, 100)], "new_money", 7.77, [25900], "7.77", "0"),
     ("prices below a cent, just short", [pos("A", 0, 0.0003, 100)], "new_money", 7.7699, [25899], "7.7697", "0.0002"),

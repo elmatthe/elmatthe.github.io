@@ -51,7 +51,8 @@ const FINAL_CASES = [
   ["T10Y2Y", [["2021-05-27", "1.46"], ["2021-05-28", "."], ["2021-05-31", "."], ["2021-06-01", "1.46"]], "2021-05", "2026-11-03", LACKS],
   // Other holidays are never a last weekday; the last Monday of May 2022 was the 30th.
   ["SP500", [["2022-05-27", "4158.24"], ["2022-05-30", "."], ["2022-05-31", "."], ["2022-06-01", "4101.23"]], "2022-05", "2026-11-03", LACKS],
-  // DFF has a value for every day, holidays included: nothing explains a missing one.
+  // DFF has a value for every day, holidays included: nothing explains a missing one, nor the Friday before.
+  ["DFF", [["2021-05-28", "0.05"], ["2021-05-29", "."], ["2021-05-30", "."], ["2021-05-31", "."], ["2021-06-01", "0.05"]], "2021-05", "2026-11-03", LACKS],
   ["DFF", [["2021-05-30", "0.05"], ["2021-05-31", "."], ["2021-06-01", "0.05"]], "2021-05", "2026-11-03", LACKS],
   // October 2026 ends on a Saturday: DFF has a value for it, the weekday series end on Friday 30.
   ["DFF", [["2026-10-28", "3.83"], ["2026-10-29", "3.83"]], "2026-10", "2026-11-02", null],

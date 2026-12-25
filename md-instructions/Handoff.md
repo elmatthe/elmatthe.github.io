@@ -1,3 +1,39 @@
+# Handoff - P02-R1: three corrections from the review of P02 (2026-12-25)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P02
+`02e712e`. Resolve this commit's SHA with Git. Not merged, not released, not deployed; the ZIPs here
+are candidates.
+
+- P00, P01 and P01-R1 are accepted. P02 is implemented; its independent review reproduced three
+  remaining cases. All three are corrected here with regressions and await that review. Do not count
+  P02 as accepted before it. Accepted progress stays at 30%; the 91 findings are unchanged.
+  - RB-01: what a Rebalancer plan costs is decided in exact decimals (`engine.js`, `core.py`);
+    amounts of 10 trillion or more are refused.
+  - WSW-02: 1D needs two sessions in a row; a return not shown to be the latest session's is marked on
+    the page and in the exports (`analytics.js`, new `market-data/holidays.js`). Web only: the desktop
+    Stock tool has no 1D horizon.
+  - CPI-02: a month end needs a value for its last day; a later value is not enough
+    (`cpi/engine.js`, `data_sources.py`). New blank "Last day missing" beside "Not final yet".
+- Why each was decided this way: Decisions, 2026-12-25 (P02-R1).
+- CPI: the source of truth is `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`,
+  revision `3497045`; the copy here is identical except for the root `config.toml` and the public
+  workbook. Its `main` is still v0.3.0.
+- No gateway, provider, provider order, hosting or design changed. FRED's public CSV histories were read
+  once to check the month-end rule; no gateway or key was used. macOS not exercised.
+- Last verification (HOME-PC, Windows 11): JavaScript 480, shared Python 368, Stock 287, Rebalancer 43,
+  Monte Carlo 48, CPI 283 (canonical and copy); real Excel on copies of both workbooks; 11 browser
+  suites on the strict Jekyll build. CI runs on this branch by hand (`gh workflow run ci.yml`).
+- Known limits: an unscheduled closure in New York or Toronto leaves securities out of 1D until two later
+  sessions exist; on other exchanges every weekday without a price is marked as not confirmed.
+- Remaining after P02: launcher fixes, Monte Carlo edge cases, gateway findings, presentation and
+  documentation findings (later phases).
+
+Next action: independent planning review of P02 with P02-R1. Do not merge, release, deploy or start P03
+or UI work before it.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - P02: financial correctness on the web and in the shared code (2026-12-25)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P01-R1
@@ -29,8 +65,7 @@ are candidates.
 - Remaining after P02: launcher fixes, Monte Carlo edge cases, gateway findings, presentation and
   documentation findings (later phases).
 
-Next action: independent planning review of P02. Do not merge, release, deploy or start P03 or UI
-work before it.
+(Its next action is replaced by the one above.)
 
 ---
 

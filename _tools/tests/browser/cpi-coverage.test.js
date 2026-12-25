@@ -162,7 +162,7 @@ const tableRows = page => page.$$eval("#cpiPanel tbody tr", rows => rows.map(r =
     await page.click("#cpiTab-other");
     check((await tableRows(page))[0][2] === "Last day missing", "last day missing: nor an earlier index");
     const why = await page.locator("#cpiReasons").evaluate(n => n.textContent);
-    check(/FRED has later values but none for the last day of the month, and no US market holiday explains it/.test(why) && !/Not final yet/.test(why), "last day missing: explained, and not as a delay");
+    check(/FRED has later values but none for the last day of the month, and no US market holiday explains it/.test(why) && /Last day missing \(2 on all pages\)/.test(why) && !/Not final yet \(/.test(why), "last day missing: both cells are counted and explained as that, none as a delay");
     const gaps = (await csvOf(page, "lacking.csv")).text.split("\r\n")[1].split(",");
     check(gaps[12] === "" && gaps[13] === "" && gaps[14] !== "" && gaps.length === 19, `last day missing: blank in the CSV too (${gaps.slice(12, 15).join("|")})`);
     mode.fredLacks = {};
