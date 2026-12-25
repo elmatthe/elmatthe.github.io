@@ -1,5 +1,5 @@
 // Runs the browser engines under Node for the Python parity tests.
-// stdin: {"tool": "monte-carlo" | "rebalancer" | "rebalancer-fx" | "rebalancer-holdings" | "rebalancer-legacy" | "stock-analytics", "cases": [...]}
+// stdin: {"tool": "monte-carlo" | "rebalancer" | "rebalancer-fx" | "rebalancer-holdings" | "csv-cells" | "rebalancer-legacy" | "stock-analytics", "cases": [...]}
 // stdout: JSON array of results (or {"error": message} per case).
 import fs from "node:fs";
 import path from "node:path";
@@ -47,6 +47,10 @@ if (request.tool === "monte-carlo") {
   for (const text of request.cases) {
     try { const { rows, notes } = readHoldings(text); out.push({ rows: rows.map(r => [r.ticker, r.shares, r.targetWeight, r.accountType]), notes }); } catch (error) { out.push({ error: error.message }); }
   }
+} else if (request.tool === "csv-cells") {
+  // cases: [text, ...]; out: each as a CSV file of one cell
+  const { toCsv } = await import(pathToFileURL(path.join(site, "assets/js/shared/export-files.js")));
+  for (const text of request.cases) out.push(toCsv([[text]]));
 } else if (request.tool === "rebalancer-legacy") {
   // The pre-refactor inline browser implementation, extracted from git history.
   const source = request.source;

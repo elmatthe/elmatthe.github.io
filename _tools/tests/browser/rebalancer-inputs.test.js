@@ -7,6 +7,7 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const { SITE_URL, launch, mockMarketData, watchNetwork, checker, disallowedRequests } = require("./harness");
+const { cells, formulas } = require("../spreadsheet-cells.cjs");
 
 const PAGE = `${SITE_URL}/projects/portfolio-rebalancer/?mdgateway=none`;
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), "rebalancer-inputs-"));
@@ -193,6 +194,34 @@ const RATES = { USD: 1.4, EUR: 1.62 }; // CAD per unit
     check(/^Import failed: Line 2 has 4 values for 3 columns/.test(said) && !/user-supplied|My price/.test(await page.locator("#rbRows .rb-line").first().innerText()), `a price file with a misplaced value is refused, and nothing is applied (${said.slice(0, 110)})`);
     said = await send("#rbImportPrices", "prices.csv", ["ticker,currency,price", "AAPL,USD,1234.56"]);
     check(/^Applied 1 user-supplied price/.test(said), "the same price written plainly is applied");
+    await context.close();
+  }
+
+  /* ---------- the files a spreadsheet opens: no text starts a formula, holdings read back (RB-09) ---------- */
+  {
+    const { context, page } = await open({ fxRates: { ...RATES } });
+    const quoted = v => `"${v.replaceAll('"', '""')}"`;
+    const tickers = ["X;=1+1", "=2+2", "Y\n=3+3\nZ", 'W",=4+4', "V\t-5+5", "BRK-B", "CNQ.TO"];
+    const typed = [["+10", "33.333"], ["1e3", "+4"], ["10.50", "10"], ["3", ".5"], ["2", "10"], ["-0", "+4"], ["0.1234567890123", "38"]];
+    const holdings = ["ticker,shares,target_pct,account", ...tickers.map((t, i) => `${quoted(t)},${typed[i].join()},TFSA`)].join("\n");
+    await page.setInputFiles("#rbImportHoldings", file("held.csv", holdings));
+    await until(page, () => /^Imported 7 holdings/.test(document.querySelector("#rbStatus").textContent));
+    await page.click(".rb-csv > summary");
+    const own = await download(page, "#rbExportHoldings");
+    check(formulas(own).length === 0, `holdings file: no text starts a formula however the file is split (${formulas(own).slice(0, 2).join(" | ")})`);
+    const numbers = csv => { const all = cells(csv); return tickers.map((_, i) => all.slice(5 + 4 * i, 7 + 4 * i)); };
+    check(JSON.stringify(numbers(own)) === JSON.stringify(typed), `holdings file: shares and targets as typed, signs included (${JSON.stringify(numbers(own))})`);
+    await page.setInputFiles("#rbImportHoldings", file("again.csv", own));
+    await until(page, () => /from again\.csv/.test(document.querySelector("#rbStatus").textContent));
+    const table = await page.$$eval("#rbRows .rb-row", rows => rows.map(r => [r.querySelector(".rb-shares").value, r.querySelector(".rb-weight").value]));
+    check(JSON.stringify(table) === JSON.stringify(typed) && /^Imported 7 holdings from again\.csv\. No prices/.test(await page.locator("#rbStatus").innerText()), "the app reads its own holdings file back without a correction");
+    const names = await page.$$eval("#rbRows .rb-ticker", all => all.length);
+    await page.setInputFiles("#rbImportPrices", file("prices.csv", ["ticker,price,currency", ...(cells(own).filter((_, i) => i > 3 && i % 4 === 0).slice(0, names)).map(t => `${quoted(t)},100,CAD`)].join("\n")));
+    await until(page, () => /^Applied 7/.test(document.querySelector("#rbStatus").textContent));
+    await page.fill("#rbBudget", "1000");
+    await page.click("#rbRun");
+    const planFile = await download(page, "#rbExportCsv");
+    check(/X;'=1\+1/i.test(planFile) && formulas(planFile).length === 0, `plan file: no text starts a formula however the file is split (${formulas(planFile).slice(0, 2).join(" | ")})`);
     await context.close();
   }
 

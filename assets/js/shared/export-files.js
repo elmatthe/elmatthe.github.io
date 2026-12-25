@@ -2,7 +2,9 @@
 //
 // Workbooks are values only (no macros or formulas). Text cells are sanitized
 // against spreadsheet formula injection (a leading = + - @ tab or CR is prefixed
-// with an apostrophe) and illegal XML control characters are removed.
+// with an apostrophe) and illegal XML control characters are removed. In a CSV file the
+// reader chooses the separator, so text is also marked inside (safeCsvText). The desktop
+// tools follow the same rule: _tools/shared_py/market_data/spreadsheet_text.py.
 
 // Also LF and the full-width forms (＝ ＋ － ＠), which spreadsheets treat the same way.
 const FORMULA_PREFIX = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
@@ -14,14 +16,25 @@ export function sanitizeText(value) {
   return FORMULA_PREFIX.test(text) ? `'${text}` : text;
 }
 
+// Where a cell of its own can start inside a text of a CSV file, depending on how it is opened:
+// after ";" (the list separator in much of Europe), a tab or a line break, and after a comma too,
+// because Excel's text import ends the row at a line break inside quotes and reads on without
+// them. Quotes in between do not stop it.
+const INNER_FORMULA = /([,;\t\r\n])(?="*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])/g;
+const safeCsvText = value => sanitizeText(String(value ?? "").replace(ILLEGAL_XML, "").replace(INNER_FORMULA, "$1'"));
+// A number as a holdings table holds it: signed, grouped, a percentage, 1e3, spaces around it.
+const PLAIN_NUMBER = /^ *[+-]?(?:\d[\d,]*\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%? *$/;
+
 const isNumber = value => typeof value === "number" && Number.isFinite(value);
 
 /* ---------------- CSV ---------------- */
-export function toCsv(rows) {
-  return rows.map(row => row.map(cell => {
+// numberColumns: columns of numbers as the user typed them. "+10" keeps its sign there (it is no
+// formula, and the file must read back as it was); anything else in them is text.
+export function toCsv(rows, { numberColumns = [] } = {}) {
+  return rows.map(row => row.map((cell, column) => {
     if (cell === null || cell === undefined) return "";
     if (isNumber(cell)) return String(cell);
-    const text = sanitizeText(cell);
+    const text = numberColumns.includes(column) && PLAIN_NUMBER.test(cell) ? String(cell) : safeCsvText(cell);
     return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   }).join(",")).join("\r\n") + "\r\n";
 }

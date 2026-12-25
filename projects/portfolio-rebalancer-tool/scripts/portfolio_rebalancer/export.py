@@ -11,6 +11,7 @@ import csv
 import re
 from pathlib import Path
 
+from market_data.spreadsheet_text import safe_csv_text, safe_text
 from portfolio_rebalancer.model import DISCLAIMER, export_fx, export_meta, export_table
 
 try:
@@ -19,20 +20,8 @@ try:
 except ImportError:  # pragma: no cover - the launcher installs openpyxl
     Workbook = None  # type: ignore[assignment,misc]
 
-_FORMULA = re.compile(r"^[=+\-@\t\r\n＝＋－＠]")
-
-
-def safe_text(value: object) -> object:
-    """Prefixes an apostrophe to text a spreadsheet would treat as a formula."""
-    if isinstance(value, str) and _FORMULA.match(value):
-        return "'" + value
-    return value
-
-
 # A number as the holdings table reads it: signed, grouped, a percentage, 1e3, spaces around it.
 _PLAIN_NUMBER = re.compile(r" *[+-]?(?:\d[\d,]*\.?\d*|\.\d+)(?:[eE][+-]?\d+)?%? *", re.ASCII)
-# Where a spreadsheet whose list separator is ";" or a tab starts a new cell inside a text.
-_INNER_FORMULA = re.compile(r"(?<=[;\t\r\n])(?=[=+\-@＝＋－＠])")
 
 
 def write_holdings_csv(path: Path, rows: list) -> None:
@@ -40,16 +29,13 @@ def write_holdings_csv(path: Path, rows: list) -> None:
     target are the user's (or an imported file's) own text, so nothing in them may start a
     formula, whichever list separator the spreadsheet uses. A plain number of shares or
     percent keeps its sign, because "-5" or "+10" is not a formula."""
-    def text(value: str) -> str:
-        return safe_text(_INNER_FORMULA.sub("'", value))
-
     def number(value: str) -> str:
-        return value if _PLAIN_NUMBER.fullmatch(value) else text(value)
+        return value if _PLAIN_NUMBER.fullmatch(value) else safe_csv_text(value)
 
     with Path(path).open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(["ticker", "shares", "target_pct", "account"])
-        writer.writerows([text(r.ticker), number(r.shares), number(r.target), r.account] for r in rows if r.ticker)
+        writer.writerows([safe_csv_text(r.ticker), number(r.shares), number(r.target), safe_csv_text(r.account)] for r in rows if r.ticker)
 
 
 def _sections(run: dict) -> list[list]:
@@ -64,7 +50,7 @@ def write_csv_export(path: Path, run: dict) -> None:
     with Path(path).open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         for row in _sections(run):
-            writer.writerow([safe_text(c) for c in row])
+            writer.writerow([safe_csv_text(c) for c in row])
 
 
 def write_excel_export(path: Path, run: dict) -> None:

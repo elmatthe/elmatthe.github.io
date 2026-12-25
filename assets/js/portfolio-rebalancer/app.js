@@ -1137,7 +1137,7 @@ function init() {
   });
   $("rbExportHoldings").addEventListener("click", () => {
     const rows = [["ticker", "shares", "target_pct", "account"], ...state.rows.filter(r => r.ticker).map(r => [r.ticker, r.shares, r.targetWeight, r.accountType])];
-    downloadBlob(new Blob([toCsv(rows)], { type: "text/csv;charset=utf-8" }), `holdings-${timestampSlug()}.csv`);
+    downloadBlob(new Blob([toCsv(rows, { numberColumns: [1, 2] })], { type: "text/csv;charset=utf-8" }), `holdings-${timestampSlug()}.csv`);
   });
   $("rbImportPrices").addEventListener("change", async event => {
     try {

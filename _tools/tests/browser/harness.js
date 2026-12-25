@@ -304,7 +304,7 @@ const ymAdd = (ym, n) => { const [y, m] = ym.split("-").map(Number); const t = y
 function monthsIn(from, to) { const out = []; for (let ym = from; ym <= to; ym = ymAdd(ym, 1)) out.push(ym); return out; }
 const cpiValue = (seed, ym, scale, decimals) => Number((scale * (1 + 0.002 * monthsIn("1913-01", ym).length + 0.01 * Math.sin(hash(seed + ym) % 100))).toFixed(decimals));
 
-function statcanBody(url, now) {
+function statcanBody(url, now = Date.now()) {
   const vectors = url.searchParams.get("vectorIds").split(",");
   const from = url.searchParams.get("startRefPeriod").slice(0, 7);
   const to = url.searchParams.get("endReferencePeriod").slice(0, 7);
@@ -319,7 +319,7 @@ function statcanBody(url, now) {
   })));
 }
 
-function gatewayObservations(body, now, dailyTo = {}) {
+function gatewayObservations(body, now = Date.now(), dailyTo = {}) {
   const { series_id: id, observation_start: start, observation_end: end } = body;
   const published = ymAdd(ymOf(now), -1);
   const first = FRED_FIRST[id] || ymAdd(ymOf(now), -120);
