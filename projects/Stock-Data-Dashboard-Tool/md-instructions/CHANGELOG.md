@@ -1,5 +1,14 @@
 # Stock Comparison & Analytics Tool - Changelog
 
+## Unreleased — 2026-12-25 (CSV export)
+- The CSV files are also safe to open with another separator. Text was checked at its first
+  character only, but a spreadsheet that separates at `;` (the list separator in much of Europe)
+  or at tabs starts a new cell inside a text, a line break inside a text can start a new row, and
+  Excel's text import then separates at the commas inside a text as well: a ticker such as
+  `X;=1+1` became a live formula. Every place in a text where a formula could start now gets an
+  apostrophe, in the data, row labels, headers, warnings and settings. Other text (`Close; 5 gaps`),
+  numbers and dates, and the Excel workbook, are written exactly as before.
+
 ## Unreleased — 2026-12-24 (data integrity)
 - **A past or long period is no longer cut short in silence.** The range asked for was chosen
   from the length of the period, but Yahoo Finance's ranges count back from today: calendar 2024,

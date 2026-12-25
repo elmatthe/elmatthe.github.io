@@ -12,6 +12,11 @@ from PIL import Image
 import re
 
 _FORMULA = re.compile(r"^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]")
+# Where a cell of its own can start inside a text of a CSV file, depending on how it is opened:
+# after ";" (the list separator in much of Europe), a tab or a line break, and after a comma too,
+# because Excel's text import ends the row at a line break inside quotes and reads on without
+# them. Quotes in between do not stop it.
+_INNER_FORMULA = re.compile(r'(?<=[,;\t\r\n])(?="*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20])')
 
 
 def safe_text(value: object) -> object:
@@ -21,21 +26,31 @@ def safe_text(value: object) -> object:
     return value
 
 
-def _safe_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
-    """The table with every text cell, row label and header passed through safe_text. Decided
+def safe_csv_text(value: object) -> object:
+    """safe_text for a CSV file, where the reader chooses the separator: also marked wherever a
+    separator or a line break inside the text could start a formula. Other text is unchanged."""
+    return safe_text(_INNER_FORMULA.sub("'", value)) if isinstance(value, str) else value
+
+
+def _safe_frame(frame: pd.DataFrame | None, safe=safe_text) -> pd.DataFrame:
+    """The table with every text cell, row label and header passed through `safe`. Decided
     by the cell, not by the column's dtype (pandas 3 gives text columns "str", not "object").
     Numbers and dates are the same values as before."""
     if frame is None:
         return pd.DataFrame()
-    columns = {i: [safe_text(v) for v in frame.iloc[:, i]] if _may_hold_text(frame.dtypes.iloc[i]) else frame.iloc[:, i].array for i in range(frame.shape[1])}
-    index = frame.index if not _may_hold_text(frame.index.dtype) else pd.Index([safe_text(v) for v in frame.index], name=safe_text(frame.index.name))
+    columns = {i: [safe(v) for v in frame.iloc[:, i]] if _may_hold_text(frame.dtypes.iloc[i]) else frame.iloc[:, i].array for i in range(frame.shape[1])}
+    index = frame.index if not _may_hold_text(frame.index.dtype) else pd.Index([safe(v) for v in frame.index], name=safe(frame.index.name))
     out = pd.DataFrame(columns, index=index)
-    out.columns = [safe_text(str(c)) for c in frame.columns]
+    out.columns = [safe(str(c)) for c in frame.columns]
     return out
 
 
 def _may_hold_text(dtype: object) -> bool:
     return not (pd.api.types.is_numeric_dtype(dtype) or pd.api.types.is_datetime64_any_dtype(dtype))
+
+
+def _write_csv(frame: pd.DataFrame | None, path: Path, **options) -> None:
+    _safe_frame(frame, safe_csv_text).to_csv(path, **options)
 
 
 def _settings_frame(settings: dict | None) -> pd.DataFrame:
@@ -127,15 +142,15 @@ def export_results_to_csv_folder(
 ) -> str:
     folder = Path(output_folder)
     folder.mkdir(parents=True, exist_ok=True)
-    _safe_frame(metrics).to_csv(folder / "dashboard_metrics.csv", index=False)
-    _safe_frame(corr_matrix).to_csv(folder / "correlation_matrix.csv")
-    _safe_frame(regression_results).to_csv(folder / "regression_results.csv", index=False)
-    pd.DataFrame({"Warning": [safe_text(w) for w in warnings]}).to_csv(folder / "warnings.csv", index=False)
+    _write_csv(metrics, folder / "dashboard_metrics.csv", index=False)
+    _write_csv(corr_matrix, folder / "correlation_matrix.csv")
+    _write_csv(regression_results, folder / "regression_results.csv", index=False)
+    _write_csv(pd.DataFrame({"Warning": warnings}), folder / "warnings.csv", index=False)
     if prices is not None:
-        _safe_frame(prices).to_csv(folder / "prices.csv", index_label="Date")
+        _write_csv(prices, folder / "prices.csv", index_label="Date")
     if returns is not None:
-        _safe_frame(returns).to_csv(folder / "returns.csv", index_label="Date")
-    _settings_frame(settings).to_csv(folder / "settings.csv", index=False)
+        _write_csv(returns, folder / "returns.csv", index_label="Date")
+    _write_csv(_settings_frame(settings), folder / "settings.csv", index=False)
     return str(folder)
 
 

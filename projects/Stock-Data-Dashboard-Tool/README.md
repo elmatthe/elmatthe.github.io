@@ -152,6 +152,7 @@ folder if it does not exist and writes:
 - An Excel workbook with data sheets (Dashboard Metrics, Correlation Matrix, Regression
   Results, Warnings) and a `Charts` sheet containing the chart images.
 - A CSV folder with dashboard metrics, correlation matrix, regression results and warnings.
+  An apostrophe in a text there marks a place where a spreadsheet could otherwise start a formula.
 - An image folder with JPG copies of the charts.
 
 Chart images are also generated in `files/plots/`, with copies of the main visuals in
