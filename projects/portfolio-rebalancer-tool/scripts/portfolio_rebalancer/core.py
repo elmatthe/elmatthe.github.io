@@ -282,6 +282,37 @@ def _lowest_level(low: float, high: float, ok: Callable[[float], bool]) -> float
             low = mid
 
 
+def fx_pair(code: str, reporting: str) -> str:
+    """Key of a rate the user typed: reporting units per 1 unit of `code`."""
+    return f"{code}>{reporting}"
+
+
+def fx_quote(official: dict, typed: dict, code: str | None, reporting: str) -> dict | None:
+    """The rate that values `code` in `reporting` and where it comes from, or None if there is none.
+
+    official: {CODE: {"cadPer", "label"}} with CAD = 1, as published; never rewritten. typed:
+    {"CODE>REPORTING": {"rate"}}, used for that pair only: a rate typed while reporting in one
+    currency must not change a plan in another. Same rule as engine.fxQuote.
+    """
+    def usable(v: object) -> bool:
+        return isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+
+    if not code or not reporting:
+        return None
+    if code == reporting:
+        return {"rate": 1.0, "kind": "same", "label": "reporting currency"}
+    own = typed.get(fx_pair(code, reporting)) or {}
+    if usable(own.get("rate")):
+        return {"rate": own["rate"], "kind": "manual", "label": "Entered by you"}
+    source, target = official.get(code) or {}, official.get(reporting) or {}
+    if not usable(source.get("cadPer")) or not usable(target.get("cadPer")):
+        return None
+    # CAD is the base, not a source; a cross rate names both of its sources unless they are the same.
+    sides = [(c, v.get("label") or "") for c, v in ((code, source), (reporting, target)) if c != "CAD"]
+    label = sides[0][1] if all(text == sides[0][1] for _, text in sides) else "; ".join(f"{c}: {text}" for c, text in sides)
+    return {"rate": source["cadPer"] / target["cadPer"], "kind": "official", "label": label}
+
+
 def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
     """Whole-share alternative to a fractional plan (identical to engine.applyWholeShares).
 

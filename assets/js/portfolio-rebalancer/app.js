@@ -50,7 +50,8 @@ function init() {
   const md = createMarketData({ gatewayUrl: resolveMarketGateway(root.dataset.marketGateway, window.location) });
   const state = {
     rows: [],
-    fx: { CAD: { cadPer: 1, kind: "official", label: "Reporting base", date: null } },
+    fx: { CAD: { cadPer: 1, label: "" } }, // official rates only, CAD per unit
+    typedFx: {}, // rates the user entered, by pair (E.fxPair)
     fxNote: "",
     plan: null,
     planRequested: false,
@@ -520,7 +521,7 @@ function init() {
       const eff = R.effectivePrice(r);
       if (!R.isActive(r)) continue;
       if (!eff || !fxAvailable(eff.currency)) { complete = false; continue; }
-      total += (E.parseNumber(r.shares) || 0) * eff.price * fxRate(eff.currency);
+      total += (E.parseNumber(r.shares) || 0) * eff.price * fxOf(eff.currency).rate;
     }
     const parts = [`${main.length} holding${main.length === 1 ? "" : "s"}`, `${priced} priced`];
     if (active - priced > 0) parts.push(`${active - priced} without a usable price`);
@@ -570,31 +571,36 @@ function init() {
   }
 
   /* ---------------- exchange rates ---------------- */
-  const fxAvailable = code => Boolean(code && state.fx[code] && state.fx[rep()]);
-  const fxRate = code => state.fx[code].cadPer / state.fx[rep()].cadPer; // reporting units per 1 unit of `code`
+  const fxOf = code => E.fxQuote(state.fx, state.typedFx, code, rep()); // reporting units per 1 unit of `code`, or null
+  const fxAvailable = code => fxOf(code) !== null;
+  const fxCodes = () => [...new Set(state.rows.map(r => R.effectivePrice(r)?.currency || r.identity?.currency).filter(Boolean))].filter(c => c !== rep()).sort();
+  const fxText = code => { const fx = fxOf(code); return fx ? String(Number(fx.rate.toPrecision(6))) : ""; };
 
+  // Loads official rates; the ones the user typed are kept apart. True once they have arrived.
   async function ensureFx(codes, { force = false } = {}) {
     const wanted = [...new Set([...codes, rep()])].filter(c => c && c !== "CAD" && (force || !state.fx[c]));
-    if (!wanted.length) return;
+    if (!wanted.length) return true;
+    let loaded = false;
     try {
       const fx = await md.fx.latest(wanted, { useCache: !force });
       for (const code of wanted) {
-        if (!force && state.fx[code]?.kind === "manual") continue;
         const point = fx.cadPer[code];
         if (!point) continue;
-        state.fx[code] = { cadPer: point.cadPer, kind: "official", label: `${fx.provider}, ${point.date}${fx.stale ? " (saved copy; refresh failed)" : ""}`, date: point.date, stale: fx.stale, provider: fx.provider };
+        state.fx[code] = { cadPer: point.cadPer, label: `${fx.provider}, ${point.date}${fx.stale ? " (saved copy; refresh failed)" : ""}` };
       }
       state.fxNote = fx.attribution;
+      loaded = true;
     } catch (error) {
       state.fxNote = `Official exchange rates are unavailable right now (${error.message}). Holdings in other currencies cannot be valued until rates load or you enter them.`;
     }
     renderFxList();
+    return loaded;
   }
 
   function renderFxList() {
     const list = $("rbFxRows");
     const reporting = rep();
-    const codes = [...new Set(state.rows.map(r => R.effectivePrice(r)?.currency || r.identity?.currency).filter(Boolean))].filter(c => c !== reporting).sort();
+    const codes = fxCodes();
     const signature = `${reporting}|${codes.join(",")}`;
     if (list.dataset.signature !== signature) {
       list.dataset.signature = signature;
@@ -607,8 +613,12 @@ function init() {
         input.dataset.code = code;
         input.addEventListener("change", () => {
           const value = E.parseNumber(input.value);
-          if (!(value > 0) || !state.fx[reporting]) { renderFxList(); return; }
-          state.fx[code] = { cadPer: value * state.fx[reporting].cadPer, kind: "manual", label: "Entered by you", date: null };
+          const pair = E.fxPair(code, reporting);
+          if (value > 0) state.typedFx[pair] = { rate: value };
+          else {
+            if (!input.value.trim()) delete state.typedFx[pair]; // emptied: back to the official rate
+            input.value = fxText(code);
+          }
           afterChange();
         });
         li.append(label, input, el("span", "", "rb-fx-src"));
@@ -621,23 +631,22 @@ function init() {
       if (!input) continue;
       const code = input.dataset.code;
       const src = li.querySelector(".rb-fx-src");
-      if (fxAvailable(code)) {
-        if (document.activeElement !== input) input.value = String(Number(fxRate(code).toPrecision(6)));
-        src.textContent = state.fx[code].kind === "manual" ? "Entered by you" : state.fx[code].label;
-        src.dataset.kind = state.fx[code].kind;
-      } else {
-        if (document.activeElement !== input) input.value = "";
-        src.textContent = "Not loaded yet";
-        src.dataset.kind = "missing";
-      }
+      const fx = fxOf(code);
+      if (document.activeElement !== input) input.value = fxText(code);
+      src.textContent = fx?.label ?? "Not loaded yet";
+      src.dataset.kind = fx?.kind ?? "missing";
     }
-    $("rbFxNote").textContent = state.fxNote;
-    const manual = codes.filter(c => state.fx[c]?.kind === "manual").length;
+    const elsewhere = [...new Set(Object.keys(state.typedFx).map(pair => pair.split(">")[1]))].filter(c => c !== reporting).sort();
+    $("rbFxNote").textContent = [state.fxNote, elsewhere.length ? `Rates you entered while reporting in ${elsewhere.join(", ")} are kept for that currency and are not used here.` : ""].filter(Boolean).join(" ");
+    const manual = codes.filter(c => fxOf(c)?.kind === "manual").length;
     $("rbFxTag").textContent = codes.length ? `(${codes.length} in use${manual ? `, ${manual} entered by you` : ""})` : "";
   }
   $("rbFxRefresh").addEventListener("click", async () => {
-    const codes = Object.keys(state.fx).filter(c => c !== "CAD");
-    await ensureFx([...codes, ...STARTUP_FX], { force: true });
+    const typed = Object.entries(state.typedFx);
+    if (await ensureFx([...Object.keys(state.fx), ...fxCodes(), ...STARTUP_FX], { force: true })) {
+      // The rates typed before this click give way to official ones, where there is one.
+      for (const [pair, entry] of typed) if (state.typedFx[pair] === entry && E.fxQuote(state.fx, {}, ...pair.split(">"))) delete state.typedFx[pair];
+    }
     afterChange();
   });
 
@@ -855,15 +864,15 @@ function init() {
       const eff = R.effectivePrice(r);
       return { rowIndex: i, rowId: r.id, ticker: r.ticker, shares: E.parseNumber(r.shares), price: eff.price, currencyKey: eff.currency, targetWeight: E.parseNumber(r.targetWeight), accountType: showAccount ? r.accountType : "" };
     });
-    const cadPer = Object.fromEntries(Object.entries(state.fx).map(([k, v]) => [k, v.cadPer]));
+    const fx = Object.fromEntries([...new Set([rep(), ...positions.map(p => p.currencyKey)])].map(code => [code, fxOf(code)]));
     let plan;
     let whole;
     try {
-      plan = E.calculateRebalancePlan(E.attachFxValues(positions, cadPer, rep()), mode, budget || 0, { money });
+      plan = E.calculateRebalancePlan(E.attachFxValues(positions, Object.fromEntries(Object.entries(fx).map(([code, q]) => [code, q.rate])), rep()), mode, budget || 0, { money });
       whole = els.rounding.value === "whole" ? E.applyWholeShares(plan) : null;
     } catch (error) { renderWithheld(valuation, error.message); return; }
     const snapshot = active.map(r => ({ ...r }));
-    state.plan = { plan, whole, valuation, positions, rows: snapshot, notValued: state.rows.filter(r => valuation.notValued.some(n => n.rowId === r.id)).map(r => ({ ...r })), reporting: rep(), mode, budget: budget || 0, at: new Date(now), fx: Object.fromEntries(Object.entries(state.fx).map(([k, v]) => [k, { ...v }])), showAccount };
+    state.plan = { plan, whole, valuation, positions, rows: snapshot, notValued: state.rows.filter(r => valuation.notValued.some(n => n.rowId === r.id)).map(r => ({ ...r })), reporting: rep(), mode, budget: budget || 0, at: new Date(now), fx, showAccount };
     renderPlan(quiet);
     $("rbExportCsv").disabled = false;
     $("rbExportXlsx").disabled = false;
@@ -1080,7 +1089,7 @@ function init() {
   function exportExtras() {
     const run = state.plan;
     const codes = [...new Set(run.plan.results.map(r => r.currencyKey))].filter(c => c !== run.reporting);
-    const fx = [["Currency", `${run.reporting} per unit`, "Source"], ...codes.map(c => [c, run.fx[c].cadPer / run.fx[run.reporting].cadPer, run.fx[c].kind === "manual" ? "Entered by you" : run.fx[c].label])];
+    const fx = [["Currency", `${run.reporting} per unit`, "Source"], ...codes.map(c => [c, run.fx[c].rate, run.fx[c].label])];
     const { attention, info } = planNotes(run);
     const notValued = run.notValued.map(r => [r.ticker, "not in the plan (0 shares, 0% target)"]);
     return { fx, notes: [...attention, ...info], notValued };
@@ -1194,7 +1203,14 @@ function init() {
   $("rbPriceAll").addEventListener("click", () => priceAll());
   function syncMode() { $("rbBudgetField").hidden = els.mode.value !== "new_money"; $("rbBudgetLabel").textContent = `New money budget (${rep()})`; }
   els.mode.addEventListener("change", () => { syncMode(); afterChange(); });
-  els.reporting.addEventListener("change", async () => { syncMode(); await ensureFx([]); state.rows.forEach(renderRow); afterChange(); });
+  els.reporting.addEventListener("change", async () => {
+    // At once, so no plan in the former currency stays on screen while a rate is being loaded.
+    const recalculate = () => { state.rows.forEach(renderRow); afterChange(); };
+    syncMode();
+    recalculate();
+    await ensureFx([]);
+    recalculate();
+  });
   els.budget.addEventListener("input", afterChange);
   els.rounding.addEventListener("change", afterChange);
   els.showAccount.addEventListener("change", () => { state.rows.forEach(renderRow); afterChange(); });

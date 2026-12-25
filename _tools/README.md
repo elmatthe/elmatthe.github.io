@@ -104,6 +104,7 @@ node pages.test.js        # project pages, guides, /projects/, redirects, ZIP li
 node stock.test.js        # Stock web app: visitor key, CSV import, demo, FX normalization, exports
 node stock-files.test.js  # Stock web app: files with holes, old prices, half-filled columns and splits
 node rebalancer.test.js   # Rebalancer web app: official FX, provenance, visitor key, failures, exports
+node rebalancer-inputs.test.js  # Rebalancer web app: typed exchange rates, holdings files, extreme prices in whole shares
 node montecarlo.test.js   # Monte Carlo web app, seeded runs, no network, exports
 node cpi.test.js          # CPI web app: Canadian-only, mocked gateway, failures, 12-month pages, CSV, layout
 node cpi-coverage.test.js # CPI web app: partly failed fetches and their recovery, month-end values around the end of a month

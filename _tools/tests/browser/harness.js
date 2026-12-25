@@ -85,7 +85,7 @@ function publishedDays(startMs, endMs) {
   return businessDays(startMs, Math.min(endMs, today - DAY));
 }
 
-function bocBody(url) {
+function bocBody(url, fixed) {
   const series = decodeURIComponent(url.pathname.split("/observations/")[1].split("/")[0]).split(",");
   const recent = Number(url.searchParams.get("recent")) || 0;
   const end = url.searchParams.get("end_date") ? Date.parse(`${url.searchParams.get("end_date")}T00:00:00Z`) : Date.now();
@@ -95,7 +95,7 @@ function bocBody(url) {
   return JSON.stringify({
     terms: { url: "https://www.bankofcanada.ca/terms/" },
     seriesDetail: Object.fromEntries(series.map(s => [s, { label: `${s.slice(2, 5)}/CAD`, description: "Daily average exchange rate (mock)" }])),
-    observations: days.map(t => ({ d: iso(t), ...Object.fromEntries(series.filter(s => cadPer(s.slice(2, 5), t)).map(s => [s, { v: String(cadPer(s.slice(2, 5), t)) }])) })),
+    observations: days.map(t => ({ d: iso(t), ...Object.fromEntries(series.map(s => [s, fixed?.[s.slice(2, 5)] ?? cadPer(s.slice(2, 5), t)]).filter(([, v]) => v).map(([s, v]) => [s, { v: String(v) }])) })),
   });
 }
 
@@ -211,7 +211,8 @@ function fhBody(url) {
 // Installs the mocks. `mode` flags (mutable during a test): bocDown, ecbDown, avDown,
 // avLimit (requests before the daily limit), avBurstOn (request numbers answered with
 // the burst notice), searchMissesSuffix, msLimit, fhDown, hold ({ SYMBOL: Promise }
-// delays the answer for that symbol until the promise resolves).
+// delays the answer for that symbol until the promise resolves), fxRates ({ USD: 1.4 }:
+// the Bank of Canada's value on every day), fxHold (Promise delaying its answers).
 // Market-data gateway: gatewayOff (deployed, keyless source switched off), gatewayDown
 // (connection refused), gatewayHold (Promise delaying every answer), gatewayLimits
 // (overrides of its limits), yahoo ({ down, limited, blocked, hang, ... } for the
@@ -240,10 +241,11 @@ async function mockMarketData(context, mode = {}) {
     const res = await mode.gatewayInstance.handle(new Request(req.url(), { method: req.method(), headers }), env);
     return route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: res.status === 204 ? "" : await res.text() });
   });
-  await context.route(/^https:\/\/www\.bankofcanada\.ca\/valet\//, route => {
+  await context.route(/^https:\/\/www\.bankofcanada\.ca\/valet\//, async route => {
     calls.boc += 1;
+    if (mode.fxHold) await mode.fxHold;
     if (mode.bocDown) return route.fulfill({ status: 503, headers: { "content-type": "text/html" }, body: "<html>Service unavailable</html>" });
-    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: bocBody(new URL(route.request().url())) });
+    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: bocBody(new URL(route.request().url()), mode.fxRates) });
   });
   await context.route(/^https:\/\/data-api\.ecb\.europa\.eu\//, route => {
     calls.ecb += 1;

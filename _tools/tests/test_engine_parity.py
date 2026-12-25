@@ -284,6 +284,38 @@ def test_rebalancer_browser_matches_desktop():
     assert checked >= 40
 
 
+def test_rebalancer_exchange_rates_match_and_follow_the_stated_rule():
+    """Both apps against the rule written out here: 1 for the reporting currency, else a rate typed
+    for exactly this pair, else the official cross rate through CAD, else none."""
+    codes = ["CAD", "USD", "EUR", "GBP", "JPY", "DKK"]
+    rng = random.Random(20261125)
+    cases, wanted = [], []
+    for _ in range(300):
+        official = {"CAD": {"cadPer": 1.0, "label": ""}}
+        for code in codes[1:]:
+            if rng.random() < 0.8:
+                official[code] = {"cadPer": round(rng.uniform(0.005, 2.5), 6), "label": rng.choice(["Bank of Canada, 2026-11-23", "European Central Bank, 2026-11-20"])}
+        typed = {f"{a}>{b}": {"rate": round(rng.uniform(0.005, 200), 6)} for a in codes for b in codes if rng.random() < 0.15}
+        pairs = [[a, b] for a in codes for b in codes]
+        cases.append({"official": official, "typed": typed, "pairs": pairs})
+        expected = []
+        for a, b in pairs:
+            if a == b:
+                expected.append((1.0, "same"))
+            elif f"{a}>{b}" in typed:
+                expected.append((typed[f"{a}>{b}"]["rate"], "manual"))
+            elif a in official and b in official:
+                expected.append((official[a]["cadPer"] / official[b]["cadPer"], "official"))
+            else:
+                expected.append(None)
+        wanted.append(expected)
+    web = run_js("rebalancer-fx", cases)
+    for case, expected, quotes in zip(cases, wanted, web):
+        desktop = [rb_core.fx_quote(case["official"], case["typed"], a, b) for a, b in case["pairs"]]
+        assert desktop == quotes
+        assert [q and (q["rate"], q["kind"]) for q in desktop] == expected
+
+
 def test_rebalancer_refactor_matches_legacy_browser_engine():
     git = shutil.which("git")
     if git is None:

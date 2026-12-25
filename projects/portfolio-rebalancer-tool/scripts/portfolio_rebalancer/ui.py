@@ -67,7 +67,8 @@ class RebalancerApp:
         self.root = root
         self.md = market or MarketData(RUNTIME)
         self.rows: list[Row] = [Row()]
-        self.fx: dict[str, dict] = {"CAD": {"cadPer": 1.0, "kind": "official", "label": "base"}}
+        self.fx: dict[str, dict] = {"CAD": {"cadPer": 1.0, "label": ""}}  # official rates only, CAD per unit
+        self.typed_fx: dict[str, dict] = {}  # rates the user entered, by pair (core.fx_pair)
         self.fx_note = ""
         self.run: dict | None = None
         self.plan_requested = False
@@ -468,10 +469,11 @@ class RebalancerApp:
             eff = r.effective()
             if not r.active:
                 continue
-            if not eff or eff["currency"] not in self.fx or rep not in self.fx:
+            fx = core.fx_quote(self.fx, self.typed_fx, eff["currency"], rep) if eff else None
+            if not fx:
                 complete = False
                 continue
-            total += (core.parse_number(r.shares) or 0) * eff["price"] * self.fx[eff["currency"]]["cadPer"] / self.fx[rep]["cadPer"]
+            total += (core.parse_number(r.shares) or 0) * eff["price"] * fx["rate"]
         parts = [f"{len(main)} holdings", f"{priced} priced"]
         if active - priced > 0:
             parts.append(f"{active - priced} without a usable price")
@@ -547,17 +549,22 @@ class RebalancerApp:
         self._status(f"{message}{' ' + notes if notes else ''} Prices fetched with that key were cleared; press Get prices to fetch them again.")
 
     # ------------------------------------------------------------------ exchange rates
-    def _load_fx(self, codes: list[str], reporting: str) -> None:
-        """Runs on a worker thread: must not touch Tk widgets or variables."""
-        wanted = sorted({c for c in codes + [reporting] if c and c != "CAD" and c not in self.fx})
+    def _load_fx(self, codes: list[str], reporting: str, replacing: dict[str, dict] | None = None) -> None:
+        """Loads official rates; the ones the user typed are kept apart. `replacing` (the rates typed
+        so far) asks for every rate again and gives those up for official ones, where there is one.
+        Runs on a worker thread: must not touch Tk widgets or variables."""
+        wanted = sorted({c for c in codes + [reporting] if c and c != "CAD" and (replacing is not None or c not in self.fx)})
         if not wanted:
             return
         try:
             fx = self.md.latest_fx(wanted)
             for code in wanted:
                 point = fx["cadPer"].get(code)
-                if point and self.fx.get(code, {}).get("kind") != "manual":
-                    self.fx[code] = {"cadPer": point["cadPer"], "kind": "official", "label": f"{fx['provider']}, {point['date']}", "date": point["date"]}
+                if point:
+                    self.fx[code] = {"cadPer": point["cadPer"], "label": f"{fx['provider']}, {point['date']}"}
+            for pair, typed in (replacing or {}).items():
+                if self.typed_fx.get(pair) is typed and core.fx_quote(self.fx, {}, *pair.split(">")):
+                    self.typed_fx.pop(pair, None)
             self.fx_note = fx["attribution"]
         except DataError as error:
             self.fx_note = f"Official exchange rates are unavailable right now ({error.message})."
@@ -568,35 +575,50 @@ class RebalancerApp:
         top.title("Exchange rates")
         rep = self.reporting.get()
         codes = sorted({(r.effective() or {}).get("currency") or (r.identity or {}).get("currency") for r in self.rows} - {None, rep})
-        ttk.Label(top, text=f"{rep} per 1 unit. Official daily averages (Bank of Canada; ECB fallback). Type a rate to use your own.", wraplength=460).pack(padx=10, pady=8, anchor="w")
+        ttk.Label(top, text=f"{rep} per 1 unit. Official daily averages (Bank of Canada; ECB fallback). Type a rate to use your own while reporting in {rep}; empty the box to go back to the official one.",
+                  wraplength=460).pack(padx=10, pady=8, anchor="w")
         entries = {}
         for code in codes:
             frame = ttk.Frame(top)
             frame.pack(fill="x", padx=10, pady=2)
             ttk.Label(frame, text=code, width=6).pack(side="left")
-            shown = f"{self.fx[code]['cadPer'] / self.fx[rep]['cadPer']:.6g}" if code in self.fx and rep in self.fx else ""
+            fx = core.fx_quote(self.fx, self.typed_fx, code, rep)
+            shown = f"{fx['rate']:.6g}" if fx else ""
             var = tk.StringVar(value=shown)
             ttk.Entry(frame, textvariable=var, width=14).pack(side="left", padx=6)
-            ttk.Label(frame, text=self.fx.get(code, {}).get("label", "not loaded")).pack(side="left")
-            entries[code] = (var, shown)
-        ttk.Label(top, text=self.fx_note, wraplength=460, foreground=COLORS[""]).pack(padx=10, pady=6, anchor="w")
+            ttk.Label(frame, text=fx["label"] if fx else "not loaded").pack(side="left")
+            entries[code] = (var, shown, fx)
+        elsewhere = sorted({pair.split(">")[1] for pair in self.typed_fx} - {rep})
+        kept = f"Rates you entered while reporting in {', '.join(elsewhere)} are kept for that currency and are not used here." if elsewhere else ""
+        ttk.Label(top, text=" ".join(filter(None, (self.fx_note, kept))), wraplength=460, foreground=COLORS[""]).pack(padx=10, pady=6, anchor="w")
+        error = ttk.Label(top, text="", wraplength=460, foreground=COLORS["error"])
+        error.pack(padx=10, anchor="w")
 
         def apply() -> None:
-            for code, (var, shown) in entries.items():
-                if var.get().strip() == shown:
+            changed: dict[str, float | None] = {}
+            for code, (var, shown, fx) in entries.items():
+                text = var.get().strip()
+                if text == shown:
                     continue  # not edited: keep the loaded rate (full precision, its source), as the web app does
-                value = core.parse_number(var.get())
-                current = self.fx[code]["cadPer"] / self.fx[rep]["cadPer"] if code in self.fx and rep in self.fx else None
-                if value and value > 0 and rep in self.fx and (current is None or abs(value - current) > 1e-12 * max(1, value)):
-                    self.fx[code] = {"cadPer": value * self.fx[rep]["cadPer"], "kind": "manual", "label": "Entered by you"}
+                value = core.parse_number(text)
+                if text and not (value and value > 0):
+                    error.configure(text=f"{code}: enter a number greater than 0, or empty the box for the official rate.")
+                    return
+                if value is None or not fx or abs(value - fx["rate"]) > 1e-12 * max(1, value):
+                    changed[code] = value
+            for code, value in changed.items():
+                if value is None:
+                    self.typed_fx.pop(core.fx_pair(code, rep), None)
+                else:
+                    self.typed_fx[core.fx_pair(code, rep)] = {"rate": value}
             top.destroy()
             self._paint_all()
             self._after_change()
         buttons = ttk.Frame(top)
         buttons.pack(fill="x", padx=10, pady=8)
         ttk.Button(buttons, text="Use these rates", command=apply).pack(side="left")
-        ttk.Button(buttons, text="Reload official rates", command=lambda: (self.fx.clear(), self.fx.update({"CAD": {"cadPer": 1.0, "kind": "official", "label": "base"}}),
-                                                                          self.pool.submit(self._load_fx, STARTUP_FX + codes, rep), top.destroy())).pack(side="left", padx=6)
+        ttk.Button(buttons, text="Reload official rates", command=lambda: (self.pool.submit(self._load_fx, STARTUP_FX + codes + list(self.fx), rep, dict(self.typed_fx)),
+                                                                          top.destroy())).pack(side="left", padx=6)
 
     # ------------------------------------------------------------------ manual price and keys
     def _manual_dialog(self, row: Row) -> None:
@@ -718,7 +740,7 @@ class RebalancerApp:
 
     def _calculate(self, quiet: bool = False) -> None:
         self.plan_requested = True
-        run = build_plan(self.rows, self._settings(), self.fx, now=self.md.now())  # the clock the quotes were dated with
+        run = build_plan(self.rows, self._settings(), self.fx, now=self.md.now(), typed_fx=self.typed_fx)  # the clock the quotes were dated with
         run["sourceOrder"] = plan_source_order(self.rows)
         self._clear_plan()
         v = run["valuation"]
@@ -789,7 +811,7 @@ class RebalancerApp:
             for t in describe_skipped(q.get("skippedSources") or []):
                 parts.append(f"Skipped: {t}")
         if r["currencyKey"] != rep:
-            parts.append(f"Exchange rate: 1 {r['currencyKey']} = {r['fxToReporting']:.6g} {rep} · {self.run['fx'][r['currencyKey']].get('label', '')}")
+            parts.append(f"Exchange rate: 1 {r['currencyKey']} = {r['fxToReporting']:.6g} {rep} · {self.run['fx'][r['currencyKey']]['label']}")
         parts += [f"Shares held: {qty(r['shares'])} · current value {money(r['currentValue'], rep)} · target value {money(r['targetValue'], rep)}",
                   f"Trade: {line['action']} {qty(abs(line['shares']))} shares · {money(line['value'], rep)} ({money(line['local'], r['currencyKey'])}) · shares after {qty(line['post'])}"]
         if self.run["settings"].show_accounts:

@@ -1,5 +1,5 @@
 // Runs the browser engines under Node for the Python parity tests.
-// stdin: {"tool": "monte-carlo" | "rebalancer" | "rebalancer-legacy" | "stock-analytics", "cases": [...]}
+// stdin: {"tool": "monte-carlo" | "rebalancer" | "rebalancer-fx" | "rebalancer-legacy" | "stock-analytics", "cases": [...]}
 // stdout: JSON array of results (or {"error": message} per case).
 import fs from "node:fs";
 import path from "node:path";
@@ -37,6 +37,10 @@ if (request.tool === "monte-carlo") {
       out.push({ error: error.message });
     }
   }
+} else if (request.tool === "rebalancer-fx") {
+  // cases: [{ official: { CODE: { cadPer, label } }, typed: { "CODE>REP": { rate } }, pairs: [[code, reporting], ...] }]
+  const E = await import(pathToFileURL(path.join(site, "assets/js/portfolio-rebalancer/engine.js")));
+  for (const c of request.cases) out.push(c.pairs.map(([code, reporting]) => E.fxQuote(c.official, c.typed, code, reporting)));
 } else if (request.tool === "rebalancer-legacy") {
   // The pre-refactor inline browser implementation, extracted from git history.
   const source = request.source;

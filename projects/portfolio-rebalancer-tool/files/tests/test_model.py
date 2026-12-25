@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 from market_data.instruments import InstrumentResolver  # noqa: E402
 from market_data.service import MarketData  # noqa: E402
 from portfolio_rebalancer.export import write_csv_export, write_excel_export  # noqa: E402
-from portfolio_rebalancer.model import Row, Settings, action_lines, build_plan, plan_source_order, rows_from_sample  # noqa: E402
+from portfolio_rebalancer.model import Row, Settings, action_lines, build_plan, export_fx, export_table, plan_source_order, rows_from_sample  # noqa: E402
 from portfolio_rebalancer.sample import SAMPLE_PORTFOLIO, target_total_basis_points  # noqa: E402
 
 AV_KEY, FH_KEY = "AVKEY1234567", "FHKEY1234567890ABCDEF"
@@ -332,6 +332,57 @@ def test_negative_shares_or_target_withhold_the_desktop_plan():
         run = build_plan([a, b], Settings(mode="rebalance"), fx, now=NOW)
         assert run["plan"] is None
         assert run["valuation"]["unpriced"] == [{"rowId": b.id, "ticker": "B", "reason": "shares and target must be numbers of 0 or more"}]
+
+
+OFFICIAL = {"CAD": {"cadPer": 1.0, "kind": "official", "label": ""}, "USD": {"cadPer": 1.40, "kind": "official", "label": "Bank of Canada, 2026-11-23"},
+            "EUR": {"cadPer": 1.62, "kind": "official", "label": "Bank of Canada, 2026-11-23"}}
+
+
+def _three_currencies():
+    rows = [Row("USX", "100", "35"), Row("EUX", "100", "40"), Row("CAX", "100", "25")]
+    for row, currency in zip(rows, ("USD", "EUR", "CAD")):
+        row.set_manual("100", currency)
+    return rows
+
+
+def test_a_typed_rate_belongs_to_the_reporting_currency_it_was_typed_for():
+    """RB-02: "USD per 1 CAD = 0.70", typed while reporting in USD, was stored on CAD itself, the
+    base of every rate. Back in CAD, USD became 1 / 0.98 x 1.40 = 1.428571 and EUR 1.653061, both
+    still labelled Bank of Canada. By hand: 14,000 + 16,200 + 10,000 = 40,200; of 41,200 the
+    targets are 14,420 / 16,480 / 10,300, so the buys are 420 / 280 / 300."""
+    typed = {"CAD>USD": {"rate": 0.70}}
+    before = {code: dict(v) for code, v in OFFICIAL.items()}
+    run = build_plan(_three_currencies(), Settings(reporting="CAD", budget="1000"), OFFICIAL, now=NOW, typed_fx=typed)
+    assert run["plan"]["summary"]["totalCurrent"] == pytest.approx(40200)
+    assert [r["currentValue"] for r in run["plan"]["results"]] == pytest.approx([14000, 16200, 10000])
+    assert [r["tradeValue"] for r in run["plan"]["results"]] == pytest.approx([420, 280, 300])
+    assert export_fx(run) == [["Currency", "CAD per unit", "Source"], ["EUR", 1.62, "Bank of Canada, 2026-11-23"], ["USD", 1.40, "Bank of Canada, 2026-11-23"]]
+    assert not any("you entered" in n for n in run["notes"]["attention"])
+
+    # In USD the typed rate is used, for CAD only, and says so: 7,000 + 10,000 + 11,571.43.
+    run = build_plan(_three_currencies(), Settings(reporting="USD", budget="1000"), OFFICIAL, now=NOW, typed_fx=typed)
+    assert run["plan"]["summary"]["totalCurrent"] == pytest.approx(7000 + 10000 + 16200 / 1.40)
+    assert export_fx(run) == [["Currency", "USD per unit", "Source"], ["CAD", 0.70, "Entered by you"], ["EUR", pytest.approx(1.62 / 1.40), "Bank of Canada, 2026-11-23"]]
+    header, *body = export_table(run)
+    assert [r[header.index("FX source")] for r in body] == ["reporting currency", "Bank of Canada, 2026-11-23", "Entered by you"]
+    assert "Exchange rates you entered: CAD." in run["notes"]["attention"]
+    assert OFFICIAL == before, "official rates are never rewritten"
+
+
+def test_no_official_rates_still_values_the_reporting_currency_and_typed_rates():
+    """RB-07: reporting in USD with no official rates, a USD holding was withheld ("no exchange
+    rate for USD") and a typed rate was thrown away. 10 x 229.87 needs no rate: 2,298.70."""
+    only_cad = {"CAD": {"cadPer": 1.0, "kind": "official", "label": ""}}
+    aapl, cax = Row("AAPL", "10", "50"), Row("CAX", "100", "50")
+    aapl.set_manual("229.87", "USD")
+    cax.set_manual("100", "CAD")
+    run = build_plan([aapl], Settings(reporting="USD", budget="1000"), only_cad, now=NOW)
+    assert run["plan"]["summary"]["totalCurrent"] == pytest.approx(2298.70)
+    missing = build_plan([aapl, cax], Settings(reporting="USD", budget="1000"), only_cad, now=NOW)
+    assert missing["plan"] is None and [u["reason"] for u in missing["valuation"]["unpriced"]] == ["no exchange rate for CAD"]
+    run = build_plan([aapl, cax], Settings(reporting="USD", budget="1000"), only_cad, now=NOW, typed_fx={"CAD>USD": {"rate": 0.71}})
+    assert run["plan"]["summary"]["totalCurrent"] == pytest.approx(2298.70 + 7100)
+    assert export_fx(run) == [["Currency", "USD per unit", "Source"], ["CAD", 0.71, "Entered by you"]]
 
 
 def test_a_price_too_small_to_count_whole_shares_withholds_the_desktop_plan():

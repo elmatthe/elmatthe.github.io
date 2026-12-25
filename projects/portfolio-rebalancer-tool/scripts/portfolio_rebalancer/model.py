@@ -190,18 +190,19 @@ def plan_source_order(rows: list[Row]) -> str:
     return " | then ".join(orders) or "not applicable (no price in this plan came from your source list)"
 
 
-def build_plan(rows: list[Row], settings: Settings, fx: dict[str, dict], now: float | None = None) -> dict:
-    """Readiness, and the plan when ready. fx: {CODE: {"cadPer", "kind", "label"}} with CAD = 1.
+def build_plan(rows: list[Row], settings: Settings, fx: dict[str, dict], now: float | None = None, typed_fx: dict[str, dict] | None = None) -> dict:
+    """Readiness, and the plan when ready. fx: official rates {CODE: {"cadPer", "label"}} with CAD = 1;
+    typed_fx: the user's own, {"CODE>REPORTING": {"rate"}} (core.fx_quote says which is used).
 
     Returns {"valuation", "plan" | None, "whole" | None, "notes" (attention, info), "error" | None}.
     """
     now = time.time() if now is None else now
     rep = settings.reporting
 
-    def fx_available(code: str | None) -> bool:
-        return bool(code and code in fx and rep in fx)
+    def fx_of(code: str | None) -> dict | None:
+        return core.fx_quote(fx, typed_fx or {}, code, rep)
 
-    valuation = core.assess_valuation([r.valuation_row(now, fx_available) for r in rows], settings.accept_stale)
+    valuation = core.assess_valuation([r.valuation_row(now, lambda code: fx_of(code) is not None) for r in rows], settings.accept_stale)
     out = {"valuation": valuation, "plan": None, "whole": None, "error": None, "notes": {"attention": [], "info": []}, "rows": [], "notValued": []}
     if not valuation["ready"]:
         return out
@@ -211,11 +212,12 @@ def build_plan(rows: list[Row], settings: Settings, fx: dict[str, dict], now: fl
         return out
     not_valued = {n["rowId"] for n in valuation["notValued"]}
     active = [r for r in rows if r.id not in not_valued]
-    cad_per = {code: v["cadPer"] for code, v in fx.items()}
+    used_fx = {}
     positions = []
     for i, r in enumerate(active):
         eff = r.effective()
-        fx_rate = cad_per[eff["currency"]] / cad_per[rep]
+        used_fx[eff["currency"]] = fx_of(eff["currency"])
+        fx_rate = used_fx[eff["currency"]]["rate"]
         shares = core.parse_number(r.shares)
         positions.append({"rowIndex": i, "ticker": r.ticker, "shares": shares, "price": eff["price"], "currencyKey": eff["currency"],
                           "currencyLabel": eff["currency"], "targetWeight": core.parse_number(r.target),
@@ -228,7 +230,7 @@ def build_plan(rows: list[Row], settings: Settings, fx: dict[str, dict], now: fl
         out["error"] = str(error)
         return out
     out.update(plan={"summary": summary, "results": results, "warnings": warnings}, whole=whole, rows=active,
-               notValued=[r for r in rows if r.id in not_valued], positions=positions, fx=fx, at=now, settings=settings)
+               notValued=[r for r in rows if r.id in not_valued], positions=positions, fx=used_fx, at=now, settings=settings)
     out["notes"] = plan_notes(out)
     return out
 
@@ -241,7 +243,7 @@ def plan_notes(run: dict) -> dict:
         attention.append(f"User-supplied prices (not verified by a provider): {', '.join(manual)}.")
     if run["valuation"]["stale"]:
         attention.append("Older prices accepted: " + ", ".join(f"{s['ticker']} ({s.get('tradingDate') or 'date unknown'})" for s in run["valuation"]["stale"]) + ".")
-    manual_fx = sorted({p["currencyKey"] for p in run["positions"] if p["currencyKey"] != rep and run["fx"].get(p["currencyKey"], {}).get("kind") == "manual"})
+    manual_fx = sorted(code for code, fx in run["fx"].items() if fx["kind"] == "manual")
     if manual_fx:
         attention.append(f"Exchange rates you entered: {', '.join(manual_fx)}.")
     for w in run["plan"]["warnings"]:
@@ -305,7 +307,7 @@ def export_table(run: dict) -> list[list]:
         tried = "; ".join(f"{f['provider']}: {short_failure(f)}" for f in (q or {}).get("fallbackFrom") or [])
         skipped = "; ".join(describe_skipped((q or {}).get("skippedSources") or []))
         retrieved = q["retrievedAt"] if q else dt.datetime.fromtimestamp(row.manual["at"], dt.timezone.utc).isoformat().replace("+00:00", "Z")
-        fx_source = "reporting currency" if r["currencyKey"] == rep else run["fx"][r["currencyKey"]].get("label", "")
+        fx_source = run["fx"][r["currencyKey"]]["label"]
         body.append([r["ticker"], (row.identity or {}).get("canonicalId", ""), (row.identity or {}).get("name") or "", r.get("accountType", ""),
                      r["currencyKey"], r["shares"], r["price"], source, q["providerSymbol"] if q else "",
                      PRICE_TYPE.get(q["priceType"], q["priceType"]) if q else "user-supplied", (q or {}).get("tradingDate") or "", retrieved,
@@ -338,6 +340,4 @@ def export_meta(run: dict) -> list[list]:
 
 def export_fx(run: dict) -> list[list]:
     rep = run["settings"].reporting
-    codes = sorted({p["currencyKey"] for p in run["positions"]} - {rep})
-    return [["Currency", f"{rep} per unit", "Source"]] + [[c, run["fx"][c]["cadPer"] / run["fx"][rep]["cadPer"],
-                                                         "Entered by you" if run["fx"][c].get("kind") == "manual" else run["fx"][c].get("label", "")] for c in codes]
+    return [["Currency", f"{rep} per unit", "Source"]] + [[code, run["fx"][code]["rate"], run["fx"][code]["label"]] for code in sorted(set(run["fx"]) - {rep})]

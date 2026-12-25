@@ -120,20 +120,9 @@ def test_exchange_rate_dialog_keeps_untouched_official_rates():
     app._render_rows()
     pump(root, 0.3)
 
-    def dialog_widgets():
-        top = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
-        everything, stack = [], [top]
-        while stack:
-            w = stack.pop(0)  # breadth first: rows in the order they are shown
-            everything.append(w)
-            stack.extend(w.winfo_children())
-        entries = [w for w in everything if isinstance(w, tk.ttk.Entry)]
-        use = next(w for w in everything if isinstance(w, tk.ttk.Button) and w.cget("text") == "Use these rates")
-        return entries, use
-
     app._fx_dialog()
     pump(root, 0.2)
-    entries, use = dialog_widgets()
+    entries, use = fx_dialog_widgets(root)[:2]
     assert [e.get() for e in entries] == ["0.71541", "1.14466"], "CAD then EUR, in USD per unit, 6 significant digits"
     use.invoke()
     pump(root, 0.2)
@@ -142,11 +131,158 @@ def test_exchange_rate_dialog_keeps_untouched_official_rates():
     # Editing one rate makes only that one user-entered: 1 EUR = 1.20 USD -> 1.20 x 1.3978 CAD.
     app._fx_dialog()
     pump(root, 0.2)
-    entries, use = dialog_widgets()
+    entries, use = fx_dialog_widgets(root)[:2]
     entries[1].delete(0, "end")
     entries[1].insert(0, "1.20")
     use.invoke()
     pump(root, 0.2)
-    assert app.fx["EUR"]["kind"] == "manual" and app.fx["EUR"]["cadPer"] == pytest.approx(1.20 * 1.3978)
-    assert app.fx["CAD"] == official["CAD"]
+    assert app.typed_fx == {"EUR>USD": {"rate": 1.20}}
+    assert {code: app.fx[code] for code in official} == official, "official rates are kept as published"
+    app._calculate()
+    assert app.run["fx"]["EUR"] == {"rate": 1.20, "kind": "manual", "label": "Entered by you"} and app.run["fx"]["CAD"]["kind"] == "official"
+    app._close()
+
+
+def fx_dialog_widgets(root):
+    """The open "Exchange rates" dialog: its boxes (in the order shown), its two buttons, all its text."""
+    top = [w for w in root.winfo_children() if isinstance(w, tk.Toplevel)][-1]
+    everything, stack = [], [top]
+    while stack:
+        w = stack.pop(0)  # breadth first: rows in the order they are shown
+        everything.append(w)
+        stack.extend(w.winfo_children())
+    entries = [w for w in everything if isinstance(w, tk.ttk.Entry)]
+    button = {w.cget("text"): w for w in everything if isinstance(w, tk.ttk.Button)}
+    text = " | ".join(str(w.cget("text")) for w in everything if isinstance(w, tk.ttk.Label))
+    return entries, button["Use these rates"], button["Reload official rates"], text
+
+
+def test_a_typed_rate_stays_with_its_reporting_currency():
+    """RB-02 and RB-07 in the window: type "USD per 1 CAD", go back to CAD, return to USD, empty
+    the box, type something that is no number, and reload the official rates (works, then fails)."""
+    from portfolio_rebalancer.model import Row
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(f"no display: {error}")
+    providers = FakeProviders()
+    offline = {"on": False}
+
+    def http(url, headers):
+        if offline["on"] and ("bankofcanada" in url or "ecb.europa" in url):
+            return 503, "unavailable"
+        return providers(url, headers)
+
+    md = MarketData(None, http=http, sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
+    app = RebalancerApp(root, market=md)
+    assert pump(root, 5, until=lambda: "EUR" in app.fx and "USD" in app.fx)
+    rows = [Row("USX", "100", "35"), Row("EUX", "100", "40"), Row("CAX", "100", "25")]
+    for row, currency in zip(rows, ("USD", "EUR", "CAD")):
+        row.set_manual("100", currency)
+    app.rows = rows
+    app._render_rows()
+    app.budget.set("1000")
+
+    def value():
+        app._calculate()
+        return app.run["plan"]["summary"]["totalCurrent"] if app.run else None
+
+    def type_rate(code, text):
+        app._fx_dialog()
+        pump(root, 0.1)
+        entries, use = fx_dialog_widgets(root)[:2]
+        codes = sorted({"USD", "EUR", "CAD"} - {app.reporting.get()})
+        entries[codes.index(code)].delete(0, "end")
+        entries[codes.index(code)].insert(0, text)
+        use.invoke()
+        pump(root, 0.1)
+
+    in_cad = 10000 * 1.3978 + 10000 * 1.6 + 10000  # the mocked Bank of Canada: USD 1.3978, EUR 1.6
+    in_usd = 10000 + 10000 * 1.6 / 1.3978 + 10000 / 1.3978
+    typed_usd = 10000 + 10000 * 1.6 / 1.3978 + 7000  # CAD at 0.70 USD, as typed
+    assert value() == pytest.approx(in_cad)
+    app.reporting.set("USD")
+    assert value() == pytest.approx(in_usd)
+    type_rate("CAD", "0.70")
+    assert value() == pytest.approx(typed_usd) and any("Exchange rates you entered: CAD." in n for n in app.run["notes"]["attention"])
+
+    app.reporting.set("CAD")
+    assert value() == pytest.approx(in_cad), "back in CAD: the official rates, unchanged"
+    assert {q["label"] for c, q in app.run["fx"].items() if c != "CAD"} == {"Bank of Canada, 2026-11-02"} and not any("you entered" in n for n in app.run["notes"]["attention"])
+    assert "value C$39,978.00" in app.summary.cget("text")
+    app._fx_dialog()
+    pump(root, 0.1)
+    entries, use, _, text = fx_dialog_widgets(root)
+    assert [e.get() for e in entries] == ["1.6", "1.3978"] and "while reporting in USD" in text, "the kept rate is mentioned, not used"
+    use.invoke()
+
+    app.reporting.set("USD")
+    assert value() == pytest.approx(typed_usd), "in USD again it is the user's rate, still labelled so"
+    type_rate("CAD", "")
+    assert value() == pytest.approx(in_usd) and app.typed_fx == {}, "an emptied box goes back to the official rate"
+
+    app._fx_dialog()
+    pump(root, 0.1)
+    entries, use, _, _ = fx_dialog_widgets(root)
+    entries[0].delete(0, "end")
+    entries[0].insert(0, "0,70")
+    use.invoke()
+    pump(root, 0.1)
+    assert "CAD: enter a number greater than 0" in fx_dialog_widgets(root)[3] and app.typed_fx == {}, "said, and the dialog stays open"
+    entries[0].delete(0, "end")
+    entries[0].insert(0, "0.70")
+    use.invoke()
+    assert value() == pytest.approx(typed_usd)
+
+    def reload_rates():
+        app.fx_note = "waiting"
+        app._fx_dialog()
+        pump(root, 0.1)
+        fx_dialog_widgets(root)[2].invoke()
+        assert pump(root, 5, until=lambda: app.fx_note != "waiting")
+        pump(root, 0.2)
+
+    offline["on"] = True
+    reload_rates()
+    assert "unavailable right now" in app.fx_note
+    assert value() == pytest.approx(typed_usd), "nothing official arrived: the rates in use stay"
+    offline["on"] = False
+    reload_rates()
+    assert app.typed_fx == {} and value() == pytest.approx(in_usd), "official rates replace the typed one"
+    app._close()
+
+
+def test_typed_rates_work_while_official_rates_are_unavailable():
+    from portfolio_rebalancer.model import Row
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(f"no display: {error}")
+    providers = FakeProviders()
+    md = MarketData(None, http=lambda url, headers: (503, "unavailable") if "bankofcanada" in url or "ecb.europa" in url else providers(url, headers),
+                    sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
+    app = RebalancerApp(root, market=md)
+    assert pump(root, 5, until=lambda: "unavailable" in app.fx_note)
+    aapl, cax = Row("AAPL", "10", "50"), Row("CAX", "100", "50")
+    aapl.set_manual("229.87", "USD")
+    cax.set_manual("100", "CAD")
+    app.rows = [aapl]
+    app._render_rows()
+    app.reporting.set("USD")
+    app._calculate()
+    assert app.run and app.run["plan"]["summary"]["totalCurrent"] == pytest.approx(2298.70), "a USD holding needs no rate in USD"
+    app.rows = [aapl, cax]
+    app._render_rows()
+    app._calculate(quiet=True)
+    assert app.run is None and "no exchange rate for CAD" in app.details.get("1.0", "end")
+    app._fx_dialog()
+    pump(root, 0.1)
+    entries, use, _, text = fx_dialog_widgets(root)
+    assert entries[0].get() == "" and "not loaded" in text
+    entries[0].insert(0, "0.71")
+    use.invoke()
+    app._calculate()
+    assert app.run["plan"]["summary"]["totalCurrent"] == pytest.approx(2298.70 + 7100)
     app._close()

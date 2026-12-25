@@ -133,6 +133,9 @@ jobs:
       - name: Portfolio Rebalancer web app
         working-directory: _tools/tests/browser
         run: node rebalancer.test.js
+      - name: Portfolio Rebalancer web app, the user's own rates, files and extreme prices
+        working-directory: _tools/tests/browser
+        run: node rebalancer-inputs.test.js
       - name: Monte Carlo web app
         working-directory: _tools/tests/browser
         run: node montecarlo.test.js

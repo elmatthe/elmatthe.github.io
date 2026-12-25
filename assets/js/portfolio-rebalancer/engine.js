@@ -226,6 +226,28 @@ export const fxToReporting = (currencyKey, reportingKey, fxToUsdMap) =>
   (has(fxToUsdMap, currencyKey) ? Number(fxToUsdMap[currencyKey]) : fallbackFxToUsd(currencyKey)) /
   (has(fxToUsdMap, reportingKey) ? Number(fxToUsdMap[reportingKey]) : fallbackFxToUsd(reportingKey));
 
+// Key of a rate the user typed: reporting units per 1 unit of `code`.
+export const fxPair = (code, reporting) => `${code}>${reporting}`;
+
+// The rate that values `code` in `reporting` and where it comes from, or null if there is none.
+//   official: { CODE: { cadPer, label } } with CAD = 1, as published; never rewritten.
+//   typed: { "CODE>REPORTING": { rate } }, used for that pair only: a rate typed while
+//   reporting in one currency must not change a plan in another.
+export function fxQuote(official, typed, code, reporting) {
+  const usable = v => typeof v === "number" && v > 0 && Number.isFinite(v);
+  if (!code || !reporting) return null;
+  if (code === reporting) return { rate: 1, kind: "same", label: "reporting currency" };
+  const own = typed[fxPair(code, reporting)];
+  if (usable(own?.rate)) return { rate: own.rate, kind: "manual", label: "Entered by you" };
+  const from = official[code];
+  const to = official[reporting];
+  if (!usable(from?.cadPer) || !usable(to?.cadPer)) return null;
+  // CAD is the base, not a source; a cross rate names both of its sources unless they are the same.
+  const sides = [[code, from.label || ""], [reporting, to.label || ""]].filter(([c]) => c !== "CAD");
+  const label = sides.every(([, l]) => l === sides[0][1]) ? sides[0][1] : sides.map(([c, l]) => `${c}: ${l}`).join("; ");
+  return { rate: from.cadPer / to.cadPer, kind: "official", label };
+}
+
 export function attachFxValues(positions, fxToUsdMap, reportingKey) {
   return positions.map(p => {
     if (p.price === null || !(p.price > 0)) throw new Error(`${p.ticker}: price must be greater than 0.`);
