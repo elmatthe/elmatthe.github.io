@@ -44,6 +44,11 @@ def weekdays(start: date, count: int, step_days: int = 1) -> list[str]:
     return out
 
 
+def month_ends(start: date, count: int) -> list[str]:
+    first = [date(start.year + (start.month - 1 + k) // 12, (start.month - 1 + k) % 12 + 1, 1) for k in range(1, count + 1)]
+    return [(d - timedelta(days=1)).isoformat() for d in first]
+
+
 def random_walk(rng, n: int, start: float, mu: float, sigma: float) -> list[float]:
     return list(start * np.exp(np.cumsum(rng.normal(mu, sigma, n))))
 
@@ -62,11 +67,11 @@ def reference_metrics(prices: list[float], periods: int, rf: float) -> dict:
     }
 
 
-@pytest.mark.parametrize("frequency,periods,step", [("daily", 252, 1), ("weekly", 52, 7)])
+@pytest.mark.parametrize("frequency,periods,step", [("daily", 252, 1), ("weekly", 52, 7), ("monthly", 12, None)])
 def test_metrics_correlation_regression_match_reference(frequency, periods, step):
     rng = np.random.default_rng(20261102)
     n = 260 if frequency == "daily" else 156
-    dates = weekdays(date(2023, 1, 6), n, step)
+    dates = weekdays(date(2023, 1, 6), n, step) if step else month_ends(date(2012, 1, 1), n)
     market = rng.normal(0.0004, 0.01, n - 1)
     a = 100 * np.exp(np.concatenate([[0], np.cumsum(market)]))
     b = 50 * np.exp(np.concatenate([[0], np.cumsum(0.8 * market + rng.normal(0.0001, 0.006, n - 1))]))

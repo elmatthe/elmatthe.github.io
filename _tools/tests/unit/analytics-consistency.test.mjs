@@ -232,3 +232,17 @@ test("exports state the currency and price basis actually used for every ticker"
   // Native mode with mixed currencies says so.
   assert.equal(currencySummary({ series: [spy, { ...xiu, currency: "CAD", nativeCurrency: undefined }] }), "native currencies, mixed (CAD, USD)");
 });
+
+/* ---------------- charts: the series drawn, not only the figures in the table ---------------- */
+test("the drawdown and index charts plot the hand-calculated values", () => {
+  const observations = [["2026-01-05", 100], ["2026-01-06", 110], ["2026-01-07", 99], ["2026-01-08", 108.9], ["2026-01-09", 121]].map(([day, price]) => ({ date: d(day), price }));
+  const values = list => list.map(p => [p.date, Number(p.value.toFixed(12))]);
+  // 99 / 110 - 1 = -0.1 and 108.9 / 110 - 1 = -0.01: always from the highest price so far.
+  assert.deepEqual(values(A.drawdownSeries(observations)), [["2026-01-05", 0], ["2026-01-06", 0], ["2026-01-07", -0.1], ["2026-01-08", -0.01], ["2026-01-09", 0]]);
+  assert.deepEqual(values(A.indexedSeries(observations)), [["2026-01-05", 100], ["2026-01-06", 110], ["2026-01-07", 99], ["2026-01-08", 108.9], ["2026-01-09", 121]]);
+  const other = observations.map(o => ({ ...o, price: o.price * 2.5 }));
+  assert.deepEqual(values(A.indexedSeries(other)), values(A.indexedSeries(observations)), "both start at 100 whatever the price");
+  const lowest = Math.min(...A.drawdownSeries(observations).map(p => p.value));
+  assert.ok(Math.abs(lowest - A.runComparison({ X: series("X", observations, "daily") }).metrics[0].maxDrawdown) < 1e-15, "the chart's lowest point is the table's max drawdown");
+  assert.deepEqual([A.drawdownSeries([]), A.indexedSeries([])], [[], []]);
+});
