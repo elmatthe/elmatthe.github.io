@@ -7,8 +7,9 @@ are candidates.
 - P00, P01 and P01-R1 are accepted (Decisions, 2026-12-25). P02 is implemented and awaits independent
   planning review; do not count it as accepted before that.
 - Implemented with regression tests: MDW-01, MDW-02, TSTB-06, SW-01, SW-02, SW-04, WSW-02, CPI-02,
-  CPI-03, WEB-01, RB-01, RB-02, RB-04, and TST-01, 02, 03, 05. Directly related: RB-07, RB-09, WRB-09.
-  In part: MDD-09, MDW-03, MDD-04. CSV exports of the Rebalancer and of the web apps follow the
+  CPI-03, WEB-01, RB-01, RB-02, RB-04, and TST-01, 02, 03, 05. Directly related: RB-07, RB-09, WRB-09,
+  WEB-03 and a test for TSTB-01 (TSTB-05 was covered already). Documents: MDW-08, CPI-07. In part:
+  MDD-09, MDW-03, MDD-04, DSK-07. CSV exports of the Rebalancer and of the web apps follow the
   accepted Stock rule.
 - CPI: the source of truth is `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`,
   revision `d4fcf51`; the copy here is identical except for the root `config.toml` and the public
@@ -21,9 +22,9 @@ are candidates.
   and ambiguous numbers are refused.
 - No gateway, provider, provider order or hosting changed. No live provider was contacted. macOS not
   exercised.
-- Last verification (HOME-PC, Windows 11): JavaScript 458, shared Python 350, Stock 287, Rebalancer 42,
+- Last verification (HOME-PC, Windows 11): JavaScript 458, shared Python 351, Stock 287, Rebalancer 42,
   Monte Carlo 48, CPI 266 (canonical and copy) plus 6 real-Excel tests on each, Workers runtime 53; 11
-  browser suites with 883 checks on the strict Jekyll build; the Stock, Rebalancer and CPI windows
+  browser suites with 884 checks on the strict Jekyll build; the Stock, Rebalancer and CPI windows
   driven with real mouse and keyboard. CI runs on this branch by hand (`gh workflow run ci.yml`).
 - Remaining after P02: launcher fixes, Monte Carlo edge cases, gateway findings, presentation and
   documentation findings (later phases).

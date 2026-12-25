@@ -95,7 +95,9 @@ const tableRows = page => page.$$eval("#cpiPanel tbody tr", rows => rows.map(r =
   /* ---------- 3. a second fetch replaces the one that is running ---------- */
   {
     let release;
-    const { context, page } = await open(browser, { statcanHold: new Promise(r => { release = r; }) });
+    const hold = () => new Promise(r => { release = r; });
+    const mode = { statcanHold: hold() };
+    const { context, page } = await open(browser, mode);
     await range(page, 2024, 1, 2024, 6);
     await page.click("#cpiFetch");
     await page.waitForFunction(() => document.querySelector("#cpi-app").getAttribute("aria-busy") === "true");
@@ -107,6 +109,16 @@ const tableRows = page => page.$$eval("#cpiPanel tbody tr", rows => rows.map(r =
     release();
     await idle(page);
     check(/Fetched 18 months \(2023-01 to 2024-06\)/.test(await page.locator("#cpiStatus").innerText()) && (await page.locator("#cpiPageText").innerText()).includes("18 months"), "only the second fetch is shown");
+    // Clear stops a running fetch, which then has nothing more to say.
+    mode.statcanHold = hold();
+    await range(page, 2022, 1, 2022, 6);
+    await page.click("#cpiFetch");
+    await page.waitForFunction(() => document.querySelector("#cpi-app").getAttribute("aria-busy") === "true");
+    await page.click("#cpiClear");
+    release();
+    await page.waitForTimeout(300);
+    const cleared = await page.locator("#cpiStatus").innerText();
+    check(/^Cleared\./.test(cleared) && await page.locator("#cpi-app").getAttribute("aria-busy") !== "true" && await page.locator("#cpiResults").isHidden(), `a fetch stopped by Clear does not say "Cancelled" over it (${cleared})`);
     await context.close();
   }
 

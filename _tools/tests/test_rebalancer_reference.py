@@ -403,3 +403,19 @@ def test_negative_shares_or_target_withhold_the_plan_in_both_apps():
         assert web == desktop
         assert desktop["ready"] is False and desktop["blockedReason"].startswith("1 of ")
         assert [u["reason"] for u in desktop["unpriced"]] == ["shares and target must be numbers of 0 or more"]
+
+
+def test_the_ecb_fallback_gives_canadian_dollars_per_unit():
+    """The ECB states units per euro. By hand: 1 EUR = 1.25 USD = 1.75 CAD = 175 JPY, so 1 USD = 1.40 CAD,
+    1 EUR = 1.75 CAD and 1 JPY = 0.01 CAD; a plan in EUR values 1 USD at 0.80."""
+    from market_data.fx import latest_cad_rates
+
+    days = {"2026-12-22": {"USD": 2, "CAD": 2, "JPY": 2}, "2026-12-23": {"USD": 1.25, "CAD": 1.75, "JPY": 175}}
+    table = "\r\n".join(["KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE",
+                         *(f"EXR.D.{c}.EUR.SP00.A,D,{c},EUR,SP00,A,{day},{v}" for day, row in days.items() for c, v in row.items())])
+    fx = latest_cad_rates(["USD", "EUR", "JPY"], lambda url, headers: (503, "") if "bankofcanada" in url else (200, table))
+    assert fx["provider"] == "European Central Bank" and {v["date"] for c, v in fx["cadPer"].items() if c != "CAD"} == {"2026-12-23"}
+    assert {c: v["cadPer"] for c, v in fx["cadPer"].items()} == pytest.approx({"CAD": 1, "USD": 1.40, "EUR": 1.75, "JPY": 0.01})
+    official = {c: {"cadPer": v["cadPer"], "label": f"{fx['provider']}, {v['date']}"} for c, v in fx["cadPer"].items()}
+    assert core.fx_quote(official, {}, "USD", "EUR") == {"rate": pytest.approx(0.80), "kind": "official", "label": "European Central Bank, 2026-12-23"}
+    assert core.fx_quote(official, {}, "CAD", "USD")["rate"] == pytest.approx(1 / 1.40)

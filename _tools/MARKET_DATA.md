@@ -437,7 +437,7 @@ bring-your-own-key provider.
 
 | Data | Storage | Fresh | Used if refresh fails |
 |---|---|---|---|
-| Alpha Vantage listing (name/region/currency) | localStorage, per key | 30 days | – (misses kept 1 day) |
+| Alpha Vantage listing (name/region/currency) | localStorage, per key | 180 days | – (misses kept 1 day) |
 | Alpha Vantage quote | localStorage, per key | 15 min | up to 24 h, labelled |
 | Alpha Vantage "no data" answer | localStorage, per key | 1 h | – |
 | Alpha Vantage history | localStorage, per key, 6 years kept | 12 h | up to 7 days, labelled |
