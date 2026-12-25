@@ -103,7 +103,7 @@ Quotes are never presented as real time.
 | Capability | Web | Desktop | Verdict / test |
 |---|---|---|---|
 | Text that could start a formula in a workbook cell | Marked at its first character | Same | Same rule |
-| ... and in a CSV file, whichever separator the spreadsheet uses | Marked inside the text too (`toCsv`: Stock, Rebalancer, Monte Carlo) | Same (`market_data/spreadsheet_text.py`: Stock, Rebalancer) | Identical — `test_spreadsheet_text.py`, `export-files.test.mjs`. The Monte Carlo and CPI desktop files hold no free text (their inputs are validated numbers and dates) |
+| ... and in a CSV file split at commas, semicolons, tabs or line breaks | Marked inside the text too (`toCsv`: Stock, Rebalancer, Monte Carlo) | Same (`market_data/spreadsheet_text.py`: Stock, Rebalancer) | Identical — `test_spreadsheet_text.py`, `export-files.test.mjs`. The Monte Carlo and CPI desktop files hold no free text (their inputs are validated numbers and dates) |
 
 ## Not verified here (owner acceptance)
 

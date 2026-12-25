@@ -182,8 +182,9 @@ is the same module or function on both platforms, compared by `test_market_data_
   once official ones have arrived. The app asks for the currencies it does not have yet, so after a
   passing failure one rate can combine a Bank of Canada and an ECB value; its label then names
   both banks.
-- **CSV exports:** no text starts a formula, whichever separator the spreadsheet uses (`toCsv`;
-  `market_data/spreadsheet_text.py` on the desktop).
+- **CSV exports:** no text starts a formula when the file is split at commas, semicolons, tabs or
+  line breaks (`toCsv`; `market_data/spreadsheet_text.py` on the desktop). What was checked and what
+  was not: `CALCULATION_METHODOLOGY.md`, section 5.
 
 ## 0.1 Yahoo Finance through the site's market-data gateway (2026-11-03; updated 2026-11-04)
 

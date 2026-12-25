@@ -40,7 +40,8 @@ they had the same defect (their changelogs; candidate ZIPs rebuilt, no version, 
   retry failing for 30 minutes.
 
 ### All CSV downloads
-- No text starts a formula in a spreadsheet, whichever separator it uses. Checked in desktop Excel.
+- No text starts a formula when the file is split at commas, semicolons, tabs or line breaks.
+  Checked in desktop Excel; another separator chosen by hand and other spreadsheet programs were not.
 
 ## 2026-11-04 (latest, candidate on PR 46): Yahoo Finance with no key, and your own source order
 

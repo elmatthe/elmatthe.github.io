@@ -25,7 +25,8 @@
   (12 | 50) is recognised in files with three prices or more.
 - Marketstack: a unit that changes within a series is refused; a currency the source does not state
   stays unknown.
-- Website: CSV exports start no formula, whichever separator the spreadsheet uses, as on the desktop.
+- Website: CSV exports start no formula when the file is split at commas, semicolons, tabs or line
+  breaks, as on the desktop.
 
 ## Unreleased — 2026-12-25 (CSV export)
 - The CSV files are also safe to open with another separator. Text was checked at its first
