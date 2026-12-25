@@ -857,10 +857,11 @@ function init() {
     });
     const cadPer = Object.fromEntries(Object.entries(state.fx).map(([k, v]) => [k, v.cadPer]));
     let plan;
+    let whole;
     try {
       plan = E.calculateRebalancePlan(E.attachFxValues(positions, cadPer, rep()), mode, budget || 0, { money });
+      whole = els.rounding.value === "whole" ? E.applyWholeShares(plan) : null;
     } catch (error) { renderWithheld(valuation, error.message); return; }
-    const whole = els.rounding.value === "whole" ? E.applyWholeShares(plan) : null;
     const snapshot = active.map(r => ({ ...r }));
     state.plan = { plan, whole, valuation, positions, rows: snapshot, notValued: state.rows.filter(r => valuation.notValued.some(n => n.rowId === r.id)).map(r => ({ ...r })), reporting: rep(), mode, budget: budget || 0, at: new Date(now), fx: Object.fromEntries(Object.entries(state.fx).map(([k, v]) => [k, { ...v }])), showAccount };
     renderPlan(quiet);

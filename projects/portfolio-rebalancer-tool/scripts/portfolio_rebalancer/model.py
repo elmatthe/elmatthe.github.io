@@ -223,10 +223,10 @@ def build_plan(rows: list[Row], settings: Settings, fx: dict[str, dict], now: fl
                           "currentValue": shares * eff["price"] * fx_rate})
     try:
         summary, results, warnings = core.calculate_rebalance_plan(positions, settings.mode, budget or 0.0, money=lambda v: money(v, rep))
+        whole = core.apply_whole_shares(summary, results) if settings.whole_shares else None
     except ValueError as error:
         out["error"] = str(error)
         return out
-    whole = core.apply_whole_shares(summary, results) if settings.whole_shares else None
     out.update(plan={"summary": summary, "results": results, "warnings": warnings}, whole=whole, rows=active,
                notValued=[r for r in rows if r.id in not_valued], positions=positions, fx=fx, at=now, settings=settings)
     out["notes"] = plan_notes(out)

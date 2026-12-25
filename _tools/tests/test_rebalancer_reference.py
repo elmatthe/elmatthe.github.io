@@ -9,11 +9,15 @@ cadPer[X] / cadPer[reporting].
 """
 from __future__ import annotations
 
+import heapq
 import json
 import math
+import random
 import shutil
 import subprocess
 import sys
+import time
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -210,6 +214,144 @@ def test_fractional_holding_sold_in_whole_shares_never_oversells_or_overspends()
         _, w = by_ticker(plan)
         assert (w["A"]["wholeShares"], w["B"]["wholeShares"]) == (-10, 20), name
         assert near(plan["whole"]["cashLeft"], 0) and near(w["A"]["wholePostTradeShares"], 0.5)
+
+
+def whole_result(plan):
+    return [r["wholeShares"] for r in plan["whole"]["results"]], plan["whole"]["totalBuys"], plan["whole"]["totalSells"], plan["whole"]["cashLeft"]
+
+
+# Whole shares, step by step by hand. Before 2026-12 both programs stopped after 100,000 one-share steps.
+WHOLE_BY_HAND = [
+    # 10 @ 4,000 = 40,000. X keeps 62.5% = 25,000 and sells 15,000 = 3.75 -> 3 shares = 12,000. PENNY's
+    # 15,000 = 750,000 shares @ 0.02 must come down to 12,000 = 600,000 (150,000 one-share steps).
+    ("a cheap buy next to an expensive sell", [pos("X", 10, 4000, 62.5), pos("PENNY", 0, 0.02, 37.5)], "rebalance", 0, [-3, 600000], 12000, 12000, 0),
+    # 1,490,000 + 290,000 = 1,780,000. BRKA sells 600,000 = 0.805 -> 0 shares, so nothing pays for
+    # VTI's 534 shares and LOWP's 111,250 (111,784 one-share steps).
+    ("no whole share can be sold", [pos("BRKA", 2, 745000, 50), pos("VTI", 1000, 290, 25), pos("LOWP", 0, 4, 25)], "rebalance", 0, [0, 0, 0], 0, 0, 0),
+    ("the same with fewer steps", [pos("BRKA", 2, 745000, 50), pos("VTI", 1000, 290, 25), pos("LOWP", 0, 40, 25)], "rebalance", 0, [0, 0, 0], 0, 0, 0),
+    # 375 each = 1.5 -> 1 share each; 250 is left and one more share costs exactly 250. Equal shortfalls: the first row.
+    ("the last share fits exactly", [pos("A", 0, 250, 50), pos("B", 0, 250, 50)], "new_money", 750, [2, 1], 750, 0, 0),
+    # X 500 = 5.26 -> 5 (475), Y 500 = 9.09 -> 9 (495); 30 left. X is 25 short but costs 95, Y 5 short but 55.
+    ("nothing that is short fits", [pos("X", 0, 95, 50), pos("Y", 0, 55, 50)], "new_money", 1000, [5, 9], 970, 0, 30),
+    # Reporting USD, W in CAD at 1/1.40: 42 CAD = 30 USD. V 500 = 7.14 -> 7 (490); W 500 = 16.67 -> 16 (480).
+    # 30 left: V is 10 short but costs 70, W is 20 short and costs exactly 30.
+    ("an exact fit after conversion", [pos("V", 0, 70, 50), pos("W", 0, 42, 50, "CAD")], "new_money", 1000, [7, 17], 1000, 0, 0),
+    # 352,450 x 280.85 = 98,985,582.50 exactly.
+    ("an exact fit of a very large budget", [pos("A", 0, 280.85, 100)], "new_money", 98985582.5, [352450], 98985582.5, 0, 0),
+    # Pool 1,010,000: BIG and PENNY want 505,000 each, scaled to 500,000. BIG 0.67 -> 0 shares, PENNY
+    # 25,000,000. Of the 500,000 left BIG's 745,000 does not fit; PENNY is 5,000 short = 250,000 more shares.
+    ("a long top-up", [pos("OLD", 100, 100, 0), pos("BIG", 0, 745000, 50), pos("PENNY", 0, 0.02, 50)], "new_money", 1000000, [0, 0, 25250000], 505000, 0, 495000),
+]
+
+
+@pytest.mark.parametrize("name,positions,mode,budget,shares,buys,sells,cash", WHOLE_BY_HAND, ids=[c[0] for c in WHOLE_BY_HAND])
+def test_whole_shares_by_hand(name, positions, mode, budget, shares, buys, sells, cash):
+    for engine, plan in both(positions, mode, budget):
+        got = whole_result(plan)
+        assert got[0] == shares, engine
+        assert all(near(a, b, 1e-6) for a, b in zip(got[1:], (buys, sells, cash))), (engine, got)
+
+
+def exact_whole_shares(positions, mode, budget, reporting="USD"):
+    """The rule as it is written, one share at a time, in exact fractions: independent of both engines."""
+    f = lambda x: Fraction(str(x))  # noqa: E731 - the decimal number itself, not its binary neighbour
+    unit = [f(p["price"]) * f(CAD_PER[p["currencyKey"]]) / f(CAD_PER[reporting]) for p in positions]
+    held = [f(p["shares"]) for p in positions]
+    value = [h * u for h, u in zip(held, unit)]
+    weight = sum(f(p["targetWeight"]) for p in positions)
+    pool = sum(value) + (f(budget) if mode == "new_money" else 0)
+    target = [f(p["targetWeight"]) / weight * pool for p in positions]
+    trade = [t - v for t, v in zip(target, value)]
+    trade = [Fraction(0) if abs(d) <= pool / 10000 and not (mode == "new_money" and d <= 0) else d for d in trade]
+    if mode == "new_money":
+        trade = [max(d, Fraction(0)) for d in trade]
+    buys, sells = sum(d for d in trade if d > 0), -sum(d for d in trade if d < 0)
+    cap = f(budget) if mode == "new_money" else sells
+    if buys > cap:
+        trade = [d * cap / buys if d > 0 else d for d in trade]
+    buyer = [d > 0 for d in trade]
+    n = [math.floor(d / u) if d > 0 else -min(math.floor(-d / u), math.floor(h)) for d, u, h in zip(trade, unit, held)]
+    cash = f(budget) if mode == "new_money" else sum(-k * u for k, u in zip(n, unit) if k < 0)
+    spent = sum(k * u for k, u in zip(n, unit) if k > 0)
+    largest = [(-k * u, i) for i, (k, u) in enumerate(zip(n, unit)) if k > 0]
+    heapq.heapify(largest)
+    while spent > cash:  # one share off the largest buy, the first row if equal
+        _, i = heapq.heappop(largest)
+        n[i] -= 1
+        spent -= unit[i]
+        if n[i]:
+            heapq.heappush(largest, (-n[i] * unit[i], i))
+    short = [(-(target[i] - value[i] - max(n[i], 0) * unit[i]), i) for i in range(len(n)) if buyer[i]]
+    heapq.heapify(short)
+    while short:  # one share more of the holding furthest below its target, while one fits
+        gap, i = heapq.heappop(short)
+        if gap >= 0 or unit[i] > cash - spent:
+            continue  # at its target, or it will not fit again: cash only gets less
+        n[i] += 1
+        spent += unit[i]
+        heapq.heappush(short, (gap + unit[i], i))
+    return n, spent, cash - spent
+
+
+def test_whole_shares_match_the_written_rule_in_exact_arithmetic():
+    rng = random.Random(20261225)
+    cases = []
+    while len(cases) < 240:
+        rows = [pos(f"T{i}", rng.choice([0, 0, 3, 12.5, 40, 305, 1000]), rng.choice([round(rng.uniform(0.02, 1), 2), round(rng.uniform(1, 60), 2), round(rng.uniform(60, 6000), 2)]),
+                    rng.choice([0, 1, 2, 5, 10, 30, 62.5]), rng.choice(["USD", "USD", "CAD", "EUR"])) for i in range(rng.randint(1, 8))]
+        mode = rng.choice(["new_money", "rebalance"])
+        if sum(r["targetWeight"] for r in rows) and (mode == "new_money" or any(r["shares"] for r in rows)):
+            cases.append((rows, mode, rng.choice([750, 3000, 12345.67, 25000])))
+    payload = [{"op": "whole", "positions": [{**p, "rowIndex": i} for i, p in enumerate(rows)], "fxToUsd": CAD_PER, "reportingKey": "USD", "mode": mode, "budget": budget} for rows, mode, budget in cases]
+    trimmed = topped = 0
+    for (rows, mode, budget), js in zip(cases, run_js("rebalancer-extras", payload), strict=True):
+        enriched = [{**p, "rowIndex": i, "currencyLabel": p["currencyKey"], "fxToReporting": CAD_PER[p["currencyKey"]] / CAD_PER["USD"],
+                     "currentValue": p["shares"] * p["price"] * (CAD_PER[p["currencyKey"]] / CAD_PER["USD"])} for i, p in enumerate(rows)]
+        summary, results, _ = core.calculate_rebalance_plan(enriched, mode, budget)
+        desktop = core.apply_whole_shares(summary, results)
+        shares, spent, left = exact_whole_shares(rows, mode, budget)
+        for engine, whole in (("web", js["whole"]), ("desktop", desktop)):
+            got = [r["wholeShares"] for r in whole["results"]]
+            assert got == shares, (engine, mode, budget, rows)
+            assert near(whole["totalBuys"], float(spent), 1e-6) and near(whole["cashLeft"], float(left), 1e-6), engine
+        floored = [math.floor(r["tradeShares"] + 1e-9) if r["action"] == "Buy" else 0 for r in results]
+        trimmed += any(n < k for n, k in zip(shares, floored))
+        topped += any(n > k for n, k in zip(shares, floored))
+    assert trimmed > 40 and topped > 40, (trimmed, topped)
+
+
+def test_extreme_price_spreads_keep_the_budget_and_finish_at_once():
+    """Prices from a hundredth of a cent to a million: far too many one-share steps to follow one by one."""
+    rng = random.Random(777001)
+    price = lambda: round(10 ** rng.uniform(-4, 6), 4)  # noqa: E731
+    cases = []
+    for k in range(120):
+        rows = [pos(f"T{i}", rng.choice([0, 1, 2, 10.5, 100, 5000]), price(), rng.choice([0, 1, 5, 10, 40]), rng.choice(["USD", "CAD", "GBP"])) for i in range(rng.randint(2, 50 if k % 10 == 0 else 6))]
+        rows[0].update(shares=rng.choice([1, 2, 7]), targetWeight=rng.choice([1, 20]))
+        cases.append((rows, "rebalance" if k % 2 else "new_money", rng.choice([5000, 1e6, 2.5e8])))
+    payload = [{"op": "whole", "positions": [{**p, "rowIndex": i} for i, p in enumerate(rows)], "fxToUsd": CAD_PER, "reportingKey": "USD", "mode": mode, "budget": budget} for rows, mode, budget in cases]
+    started = time.perf_counter()
+    web = run_js("rebalancer-extras", payload)
+    assert time.perf_counter() - started < 20
+    for (rows, mode, budget), js in zip(cases, web, strict=True):
+        enriched = [{**p, "rowIndex": i, "currencyLabel": p["currencyKey"], "fxToReporting": CAD_PER[p["currencyKey"]] / CAD_PER["USD"],
+                     "currentValue": p["shares"] * p["price"] * (CAD_PER[p["currencyKey"]] / CAD_PER["USD"])} for i, p in enumerate(rows)]
+        summary, results, _ = core.calculate_rebalance_plan(enriched, mode, budget)
+        started = time.perf_counter()
+        desktop = core.apply_whole_shares(summary, results)
+        assert time.perf_counter() - started < 5
+        assert [r["wholeShares"] for r in js["whole"]["results"]] == [r["wholeShares"] for r in desktop["results"]]
+        unit = [Fraction(p["price"]) * Fraction(CAD_PER[p["currencyKey"]] / CAD_PER["USD"]) for p in rows]
+        n = [int(r["wholeShares"]) for r in desktop["results"]]
+        cash = Fraction(budget) if mode == "new_money" else sum(-k * u for k, u in zip(n, unit) if k < 0)
+        spent = sum(k * u for k, u in zip(n, unit) if k > 0)
+        slack = Fraction(max(1.0, float(cash))) / 10**10  # rounding of the sums, not a cent of overspending
+        assert spent <= cash + slack, (mode, budget, rows)
+        assert all(-k <= math.floor(p["shares"]) for k, p in zip(n, rows)), "never sells more than is held"
+        assert all(k == 0 or r["action"] == ("Buy" if k > 0 else "Sell") for k, r in zip(n, results))
+        for k, u, r in zip(n, unit, results):  # nothing that is still short of its target fits in what is left
+            if r["action"] == "Buy" and Fraction(r["targetValue"]) - Fraction(r["currentValue"]) - k * u > slack:
+                assert u > cash - spent - slack, (mode, budget, r["ticker"])
 
 
 PARITY_CASES = [

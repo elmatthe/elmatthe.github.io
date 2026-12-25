@@ -270,7 +270,19 @@ def _check_cross_account(results: list[dict], mode: str, warnings: list[str], mo
                                 f"— make sure each account has the cash for its part.")
 
 
-def apply_whole_shares(summary: dict, results: list[dict], max_steps: int = 100000) -> dict:
+def _lowest_level(low: float, high: float, ok: Callable[[float], bool]) -> float:
+    """The smallest level above `low` for which ok(level) holds. It must hold for `high` and not for `low`."""
+    while True:
+        mid = low + (high - low) / 2
+        if not low < mid < high:
+            return high
+        if ok(mid):
+            high = mid
+        else:
+            low = mid
+
+
+def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
     """Whole-share alternative to a fractional plan (identical to engine.applyWholeShares).
 
     1. Sells and buys are rounded DOWN to whole shares.
@@ -279,10 +291,15 @@ def apply_whole_shares(summary: dict, results: list[dict], max_steps: int = 1000
        the largest buy until they fit.
     3. Leftover cash buys one more share at a time of the Buy row furthest below its
        target, while a share fits.
+
+    A cheap share beside an expensive one can take millions of such steps, so most of them
+    are made together, with the same result. Rules 2 and 3 always take the largest size that is
+    left (what a buy is worth; how far a holding is below its target), so every step above some
+    size comes before every step below it. Rule 2 goes straight to the smallest size at which the
+    buys still cost too much, rule 3 to the smallest at which all its candidates still fit; steps
+    of one share finish from there.
     Returns {"results", "totalBuys", "totalSells", "cashLeft"}.
     """
-    mode = summary["mode"]
-    budget = summary["budget"]
     eps = 1e-9
     rows = []
     for r in results:
@@ -299,32 +316,80 @@ def apply_whole_shares(summary: dict, results: list[dict], max_steps: int = 1000
             return _plain_sum(x["wholeShares"] * x["_unit"] for x in rows if x["wholeShares"] > 0)
         return _plain_sum(-x["wholeShares"] * x["_unit"] for x in rows if x["wholeShares"] < 0)
 
-    def available() -> float:
-        return budget if mode == "new_money" else total("sell")
+    cash = summary["budget"] if summary["mode"] == "new_money" else total("sell")
+    slack = max(eps, 1e-12 * cash)  # rounding of the sums: far below a cent, also for very large amounts
 
-    steps = 0
-    while total("buy") > available() + eps and steps < max_steps:
-        buys = [x for x in rows if x["wholeShares"] > 0]
-        if not buys:
-            break
-        largest = sorted(buys, key=lambda x: (-(x["wholeShares"] * x["_unit"]), x["rowIndex"]))[0]
-        largest["wholeShares"] -= 1
-        steps += 1
-    while steps < max_steps:
-        left = available() - total("buy")
-        candidates = []
-        for x in rows:
-            if x["action"] == "Buy" and x["_unit"] <= left + eps:
-                shortfall = x["targetValue"] - (x["currentValue"] + x["wholeShares"] * x["_unit"])
-                if shortfall > eps:
-                    candidates.append((shortfall, x))
-        if not candidates:
-            break
-        candidates.sort(key=lambda c: (-c[0], c[1]["rowIndex"]))
-        candidates[0][1]["wholeShares"] += 1
-        steps += 1
+    def left() -> float:
+        return cash - total("buy")
 
-    buys, sells, cash = total("buy"), total("sell"), max(0.0, available() - total("buy"))
+    if any(x["action"] == "Buy" and not max(x["wholeShares"], cash / x["_unit"]) < 2**53 - 1 for x in rows):
+        raise ValueError("A price is too small to count whole shares; choose fractional shares.")
+
+    def largest(items: list[dict], size: Callable[[dict], float]) -> dict | None:
+        return min(items, key=lambda x: (-size(x), x["rowIndex"]), default=None)
+
+    # Rule 2.
+    buys = [x for x in rows if x["wholeShares"] > 0]
+    worth = lambda x: x["wholeShares"] * x["_unit"]  # noqa: E731
+    if left() < -slack:
+        start = [x["wholeShares"] for x in buys]
+
+        def cut_to(level: float) -> None:
+            """Each buy as it is once every share is gone that was removed from a buy worth more than `level`."""
+            for x, held in zip(buys, start):
+                n = min(held, math.floor(level / x["_unit"]))
+                while n > 0 and n * x["_unit"] > level:
+                    n -= 1
+                while n < held and (n + 1) * x["_unit"] <= level:
+                    n += 1
+                x["wholeShares"] = n
+
+        def too_much(level: float) -> bool:
+            cut_to(level)
+            return left() < -slack
+
+        cut_to(_lowest_level(0.0, max(worth(x) for x in buys), too_much))
+        while left() < -slack:
+            largest([x for x in buys if x["wholeShares"] > 0], worth)["wholeShares"] -= 1
+
+    # Rule 3.
+    short_of = lambda x, n: x["targetValue"] - (x["currentValue"] + n * x["_unit"])  # noqa: E731
+    short = lambda x: short_of(x, x["wholeShares"])  # noqa: E731
+
+    def candidates() -> list[dict]:
+        room = left() + slack
+        return [x for x in rows if x["action"] == "Buy" and x["_unit"] <= room and short(x) > slack]
+
+    while candidates():
+        opened = candidates()
+        start = [x["wholeShares"] for x in opened]
+        most = [x["wholeShares"] + math.floor(left() / x["_unit"]) + 1 for x in opened]  # one more than can fit
+        widest = max(x["_unit"] for x in opened)
+
+        def fill_to(level: float) -> None:
+            """Each candidate as it is once it is no more than `level` below its target."""
+            for x, held, top in zip(opened, start, most):
+                n = min(top, max(held, math.ceil((x["targetValue"] - x["currentValue"] - level) / x["_unit"])))
+                while n < top and short_of(x, n) > level:
+                    n += 1
+                while n > held and short_of(x, n - 1) <= level:
+                    n -= 1
+                x["wholeShares"] = n
+
+        def all_fit(level: float) -> bool:
+            fill_to(level)
+            return widest <= left() + slack
+
+        fill_to(slack if all_fit(slack) else _lowest_level(slack, max(short_of(x, n) for x, n in zip(opened, start)), all_fit))
+        for _ in range(len(opened) + 1):
+            following = largest(candidates(), short)
+            if following is None:
+                break
+            following["wholeShares"] += 1
+    if left() < -slack:
+        raise ValueError("The whole-share plan would cost more than the cash available; choose fractional shares.")
+
+    totals = {"totalBuys": total("buy"), "totalSells": total("sell"), "cashLeft": max(0.0, left())}
     out = []
     for x in rows:
         unit = x.pop("_unit")
@@ -336,7 +401,7 @@ def apply_whole_shares(summary: dict, results: list[dict], max_steps: int = 1000
             "wholeTradeValue": w * unit,
             "wholePostTradeShares": x["shares"] + w,
         })
-    return {"results": out, "totalBuys": buys, "totalSells": sells, "cashLeft": cash}
+    return {"results": out, **totals}
 
 
 def assess_valuation(rows: list[dict], accept_stale: bool = False) -> dict:

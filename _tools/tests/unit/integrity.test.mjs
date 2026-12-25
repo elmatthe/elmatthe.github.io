@@ -313,6 +313,12 @@ test("rebalance with no sell proceeds holds the buys instead of 'Buy $0.00' (RB-
   assert.match(plan.warnings[0], /cannot be funded in Rebalance mode/);
 });
 
+test("whole shares: a count that cannot be exact is refused, not guessed", () => {
+  // 1,000 at 1e-14 a share is 1e17 shares, more than can be counted exactly (2^53).
+  const plan = E.calculateRebalancePlan(E.attachFxValues([{ rowIndex: 0, ticker: "TINY", shares: 0, price: 1e-14, currencyKey: "USD", targetWeight: 100, accountType: "" }], { USD: 1 }, "USD"), "new_money", 1000);
+  assert.throws(() => E.applyWholeShares(plan), /^Error: A price is too small to count whole shares; choose fractional shares\.$/);
+});
+
 test("whole shares: never more than the budget, top-up buys the most underweight, leftover reported", () => {
   const rows = [
     { rowIndex: 0, ticker: "A", shares: 10, price: 33, currencyKey: "USD", targetWeight: 50, accountType: "" },

@@ -370,6 +370,15 @@ export function calculateRebalancePlan(enriched, mode, budget, { money = usd } =
   };
 }
 
+// The smallest level above `low` for which ok(level) holds. It must hold for `high` and not for `low`.
+function lowestLevel(low, high, ok) {
+  for (;;) {
+    const mid = low + (high - low) / 2;
+    if (!(mid > low && mid < high)) return high;
+    if (ok(mid)) high = mid; else low = mid;
+  }
+}
+
 // Whole-share alternative to a fractional plan (identical in core.apply_whole_shares):
 //   1. Sells and buys are rounded DOWN to whole shares (never sell or buy more than
 //      the fractional plan says).
@@ -378,8 +387,14 @@ export function calculateRebalancePlan(enriched, mode, budget, { money = usd } =
 //      from the largest buy until they fit.
 //   3. Leftover cash then buys one more share at a time of the holding that is
 //      furthest below its target, among the plan's Buy rows, while a share fits.
+// A cheap share beside an expensive one can take millions of such steps, so most of them are
+// made together, with the same result. Rules 2 and 3 always take the largest size that is left
+// (what a buy is worth; how far a holding is below its target), so every step above some size
+// comes before every step below it. Rule 2 goes straight to the smallest size at which the buys
+// still cost too much, rule 3 to the smallest at which all its candidates still fit; steps of
+// one share finish from there.
 // Returns new result rows (whole* fields added) and { totalBuys, totalSells, cashLeft }.
-export function applyWholeShares(plan, { maxSteps = 100000 } = {}) {
+export function applyWholeShares(plan) {
   const { mode, budget } = plan.summary;
   const EPS = 1e-9;
   const rows = plan.results.map(r => {
@@ -390,26 +405,55 @@ export function applyWholeShares(plan, { maxSteps = 100000 } = {}) {
     return { ...r, unitReporting, wholeShares: whole };
   });
   const sum = side => rows.reduce((s, r) => s + (side === "buy" ? (r.wholeShares > 0 ? r.wholeShares * r.unitReporting : 0) : (r.wholeShares < 0 ? -r.wholeShares * r.unitReporting : 0)), 0);
-  const available = () => (mode === "new_money" ? budget : sum("sell"));
-  let steps = 0;
-  while (sum("buy") > available() + EPS && steps < maxSteps) {
-    const largest = rows.filter(r => r.wholeShares > 0).sort((a, b) => b.wholeShares * b.unitReporting - a.wholeShares * a.unitReporting || a.rowIndex - b.rowIndex)[0];
-    if (!largest) break;
-    largest.wholeShares -= 1;
-    steps += 1;
+  const cash = mode === "new_money" ? budget : sum("sell");
+  const slack = Math.max(EPS, 1e-12 * cash); // rounding of the sums: far below a cent, also for very large amounts
+  const left = () => cash - sum("buy");
+  if (rows.some(r => r.action === "Buy" && !(Math.max(r.wholeShares, cash / r.unitReporting) < Number.MAX_SAFE_INTEGER))) {
+    throw new Error("A price is too small to count whole shares; choose fractional shares.");
   }
-  for (;;) {
-    if (steps >= maxSteps) break;
-    const left = available() - sum("buy");
-    const candidates = rows
-      .filter(r => r.action === "Buy" && r.unitReporting <= left + EPS)
-      .map(r => ({ r, shortfall: r.targetValue - (r.currentValue + r.wholeShares * r.unitReporting) }))
-      .filter(c => c.shortfall > EPS);
-    if (!candidates.length) break;
-    candidates.sort((a, b) => b.shortfall - a.shortfall || a.r.rowIndex - b.r.rowIndex);
-    candidates[0].r.wholeShares += 1;
-    steps += 1;
+  const largest = (list, size) => list.sort((x, y) => size(y) - size(x) || x.rowIndex - y.rowIndex)[0];
+
+  // Rule 2.
+  const buys = rows.filter(r => r.wholeShares > 0);
+  const worth = r => r.wholeShares * r.unitReporting;
+  if (left() < -slack) {
+    const start = buys.map(r => r.wholeShares);
+    // Each buy as it is once every share is gone that was removed from a buy worth more than `level`.
+    const cutTo = level => buys.forEach((r, i) => {
+      let n = Math.min(start[i], Math.floor(level / r.unitReporting));
+      while (n > 0 && n * r.unitReporting > level) n -= 1;
+      while (n < start[i] && (n + 1) * r.unitReporting <= level) n += 1;
+      r.wholeShares = n;
+    });
+    cutTo(lowestLevel(0, Math.max(...buys.map(worth)), level => { cutTo(level); return left() < -slack; }));
+    while (left() < -slack) largest(buys.filter(r => r.wholeShares > 0), worth).wholeShares -= 1;
   }
+
+  // Rule 3.
+  const shortOf = (r, n) => r.targetValue - (r.currentValue + n * r.unitReporting);
+  const short = r => shortOf(r, r.wholeShares);
+  const candidates = () => { const room = left() + slack; return rows.filter(r => r.action === "Buy" && r.unitReporting <= room && short(r) > slack); };
+  for (let open = candidates(); open.length; open = candidates()) {
+    const start = open.map(r => r.wholeShares);
+    const most = open.map(r => r.wholeShares + Math.floor(left() / r.unitReporting) + 1); // one more than can fit
+    const widest = Math.max(...open.map(r => r.unitReporting));
+    // Each candidate as it is once it is no more than `level` below its target.
+    const fillTo = level => open.forEach((r, i) => {
+      let n = Math.min(most[i], Math.max(start[i], Math.ceil((r.targetValue - r.currentValue - level) / r.unitReporting)));
+      while (n < most[i] && shortOf(r, n) > level) n += 1;
+      while (n > start[i] && shortOf(r, n - 1) <= level) n -= 1;
+      r.wholeShares = n;
+    });
+    const allFit = level => { fillTo(level); return widest <= left() + slack; };
+    fillTo(allFit(slack) ? slack : lowestLevel(slack, Math.max(...open.map((r, i) => shortOf(r, start[i]))), allFit));
+    for (let i = 0; i <= open.length; i += 1) {
+      const next = largest(candidates(), short);
+      if (!next) break;
+      next.wholeShares += 1;
+    }
+  }
+  if (left() < -slack) throw new Error("The whole-share plan would cost more than the cash available; choose fractional shares.");
+
   const results = rows.map(({ unitReporting, ...r }) => ({
     ...r,
     wholeAction: r.wholeShares > 0 ? "Buy" : r.wholeShares < 0 ? "Sell" : "Hold",
@@ -418,8 +462,7 @@ export function applyWholeShares(plan, { maxSteps = 100000 } = {}) {
     wholePostTradeShares: r.shares + r.wholeShares,
   }));
   const totalBuys = sum("buy");
-  const totalSells = sum("sell");
-  return { results, totalBuys, totalSells, cashLeft: Math.max(0, available() - totalBuys) };
+  return { results, totalBuys, totalSells: sum("sell"), cashLeft: Math.max(0, cash - totalBuys) };
 }
 
 // ---------------------------------------------------------------- valuation readiness

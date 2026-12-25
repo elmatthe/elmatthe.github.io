@@ -334,6 +334,19 @@ def test_negative_shares_or_target_withhold_the_desktop_plan():
         assert run["valuation"]["unpriced"] == [{"rowId": b.id, "ticker": "B", "reason": "shares and target must be numbers of 0 or more"}]
 
 
+def test_a_price_too_small_to_count_whole_shares_withholds_the_desktop_plan():
+    # 1,000 CAD at 1e-14 CAD a share is 1e17 shares, more than can be counted exactly (2^53).
+    # The plan says so; it neither fails with an unexpected error nor names a wrong number.
+    fx = {"CAD": {"cadPer": 1.0, "kind": "official", "label": "base"}}
+    tiny = Row("TINY", "0", "100")
+    tiny.set_manual("1e-14", "CAD")
+    run = build_plan([tiny], Settings(budget="1000", whole_shares=True), fx, now=NOW)
+    assert run["plan"] is None and run["whole"] is None
+    assert run["error"] == "A price is too small to count whole shares; choose fractional shares."
+    fractional = build_plan([tiny], Settings(budget="1000"), fx, now=NOW)
+    assert fractional["plan"]["summary"]["totalBuys"] == pytest.approx(1000)
+
+
 def test_formula_like_text_is_neutralized():
     from portfolio_rebalancer.export import safe_text
     for bad in ["=HYPERLINK(\"x\")", "+1", "-2", "@SUM", "\t=1", "＝1"]:
