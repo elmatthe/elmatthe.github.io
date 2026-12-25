@@ -110,7 +110,7 @@ test("where a series has both, its adjusted closes prove a split or rule it out"
   assert.deepEqual(A.provenSplits(h).map(s => [s.previousDate, s.date, s.split]), [["2026-05-29", "2026-06-01", "2-for-1 split"]]);
   let r = compare({ X: fromHistory(h, "close") });
   assert.deepEqual(excluded(r), ["X"]);
-  assert.equal(r.excluded[0].reason, 'its closes are not adjusted for the 2-for-1 split of 2026-06-01, which its adjusted closes show; its return, volatility and drawdown would be misstated. Choose "Adjusted close" as the price basis.');
+  assert.equal(r.excluded[0].reason, 'its adjusted closes show a 2-for-1 split on 2026-06-01 (or a payout of that size), for which its closes are not adjusted; its return, volatility and drawdown would be misstated. Choose "Adjusted close" as the price basis.');
   assert.deepEqual(excluded(compare({ X: fromHistory(h, "adjusted") })), [], "adjusted closes account for it");
   // The same halving in both columns is a fall in price, not a split.
   const fall = both(SESSIONS, { close: drop(105, 0.5), adjusted: i => drop(105, 0.5)(i) * 0.97 });
@@ -120,12 +120,28 @@ test("where a series has both, its adjusted closes prove a split or rule it out"
   assert.deepEqual(A.provenSplits(reverse).map(s => s.split), ["1-for-10 reverse split"]);
 });
 
+test("a large special dividend is not a split where the source says its closes are adjusted for splits", () => {
+  // The price falls by the 20 paid out of 100, and only the adjusted closes make up for it: between
+  // the two columns this looks exactly like a 5-for-4 split.
+  const close = drop(105, 0.8);
+  const paid = { ...both(SESSIONS, { close, adjusted: i => close(i) * (i >= 105 ? 1 : 0.8) }), adjustment: ADJUSTMENT };
+  const r = compare({ X: fromHistory(paid, "close") });
+  assert.deepEqual(excluded(r), [], "Yahoo Finance, in the gateway's own words");
+  assert.ok(Math.abs(r.metrics.find(m => m.ticker === "X").totalReturn - (close(SESSIONS.length - 1) / close(0) - 1)) < 1e-12, "the price return, as the basis says");
+  // As traded, or nothing known: a split and a payout look the same, so the text names both.
+  for (const words of [AV_ADJUSTMENT.daily, "Close as supplied in your file."]) {
+    const unknown = compare({ X: fromHistory({ ...paid, adjustment: { close: words } }, "close") });
+    assert.deepEqual(excluded(unknown), ["X"]);
+    assert.match(unknown.excluded[0].reason, /^its adjusted closes show a 5-for-4 split on 2026-06-01 \(or a payout of that size\), for which its closes are not adjusted;/);
+  }
+});
+
 test("a weekly series with a real split is still left out, on the evidence of its adjusted closes", () => {
   const fridays = SESSIONS.filter(day => d(day).getUTCDay() === 5);
   const h = both(fridays, split(20, 10), "weekly");
   const r = A.runComparison({ X: fromHistory(h, "close"), REF: series("REF", fridays, undefined, { frequency: "weekly" }) });
   assert.deepEqual(excluded(r), ["X"]);
-  assert.match(r.excluded[0].reason, /10-for-1 split of 2026-05-29/);
+  assert.match(r.excluded[0].reason, /a 10-for-1 split on 2026-05-29/);
 });
 
 test("a split outside the period compared does not matter; missing adjusted closes prove nothing", () => {

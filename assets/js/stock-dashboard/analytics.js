@@ -199,18 +199,19 @@ export function provenSplits(history, since = null) {
 
 // Why a series of plain closes is left out of a comparison: a split it is not adjusted for would
 // misstate its return, volatility and drawdown by the split ratio. null when it can stay.
-// Its own adjusted closes decide where it has them (`splits`, from provenSplits). Otherwise the
-// move alone is taken as a split only in daily closes that are, or may be, as traded: 20% in a
-// week or a month, or in closes already adjusted for splits (`splitAdjusted`), is a price move.
+// Closes the source has adjusted for splits (`splitAdjusted`) always stay: a jump between them
+// and the adjusted closes is a payout, such as a large special dividend. Otherwise a series' own
+// adjusted closes decide where it has them (`splits`, from provenSplits), and without them the
+// move alone is taken as a split only in daily closes: 20% in a week or a month is a price move.
 function splitReason(history, rows) {
-  if ((history.priceBasis || "close") !== "close") return null;
+  if ((history.priceBasis || "close") !== "close" || history.splitAdjusted === true) return null;
   if (history.splits) {
     const [first, last] = [rows[0]?.previousDate, rows[rows.length - 1]?.currentDate];
     const within = history.splits.filter(s => s.previousDate >= first && s.date <= last);
     if (!within.length) return null;
-    return `its closes are not adjusted for the ${within.slice(0, 2).map(s => `${s.split} of ${s.date}`).join(" and the ")}, which its adjusted closes show; its return, volatility and drawdown would be misstated. Choose "Adjusted close" as the price basis.`;
+    return `its adjusted closes show ${within.slice(0, 2).map(s => `a ${s.split} on ${s.date}`).join(" and ")} (or a payout of that size), for which its closes are not adjusted; its return, volatility and drawdown would be misstated. Choose "Adjusted close" as the price basis.`;
   }
-  if ((history.frequency || "daily") !== "daily" || history.splitAdjusted === true) return null;
+  if ((history.frequency || "daily") !== "daily") return null;
   const moves = splitLikeMoves(rows.filter(r => !spacingOf([[r.previousDate, r.currentDate]], "daily", history.mic).gaps.length));
   if (!moves.length) return null;
   const shown = `move by a split-like ratio (${moves.slice(0, 2).map(m => `${(m.change * 100).toFixed(1)}% on ${m.date}, like a ${m.split}`).join("; ")})`;

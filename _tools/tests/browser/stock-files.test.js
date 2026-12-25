@@ -99,7 +99,7 @@ const DAY = 86400000;
   check(/HALF was left out: /.test(await notice()) && /HALF2 was left out: /.test(await notice()), "with every reason");
   const crash = i => (100 + i % 3) * (i >= 200 ? 0.8 : 1);
   shown = await compareFiles({ NEW1: file("NEW1", YEAR), FALL: file("FALL", YEAR, crash, i => crash(i) * 0.99), SPLIT2: file("SPLIT2", YEAR, i => (100 + i % 3) * (i >= 200 ? 0.5 : 1), i => (100 + i % 3) * 0.5) }, "1Y", "close");
-  check(Boolean(shown.FALL) && !shown.SPLIT2 && (await notice()).includes(`SPLIT2 was left out: its closes are not adjusted for the 2-for-1 split of ${YEAR[200]}, which its adjusted closes show`), "with both columns, a 20% fall stays and a real split is recognised");
+  check(Boolean(shown.FALL) && !shown.SPLIT2 && (await notice()).includes(`SPLIT2 was left out: its adjusted closes show a 2-for-1 split on ${YEAR[200]} (or a payout of that size), for which its closes are not adjusted`), "with both columns, a 20% fall stays and a real split is recognised");
 
   const disallowed = disallowedRequests(net.external);
   check(disallowed.length === 0 && calls.blocked.length === 0 && calls.av.length === 0, `no market-data request${disallowed.length ? ": " + disallowed.slice(0, 3).join(" ") : ""}`);

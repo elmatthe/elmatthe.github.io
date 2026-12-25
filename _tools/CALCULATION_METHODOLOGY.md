@@ -68,10 +68,12 @@ sum to match JavaScript bit for bit.
   when either series has a standard deviation below 1e-9 (constant series).
 - A close that moves by a common split ratio (5:4, 4:3, 3:2, 2, 2.5, 3, 4, 5, 8, 10, 20, or
   their reverses, within 2.5%) excludes the series, by default (`excludeSplitLike`), only when
-  there is evidence that the closes are as traded. The series' own adjusted closes prove a
-  split or rule it out, at any frequency; without them only daily closes that are, or may be,
-  as traded are checked. Weekly and monthly moves, closes the source says are adjusted for
-  splits (Yahoo Finance) and moves across a hole are price moves. No synthetic adjustment
+  there is evidence that the closes are as traded. Closes the source says are adjusted for
+  splits (Yahoo Finance) are never checked: a jump between them and the adjusted closes is a
+  payout, such as a large special dividend. Elsewhere the series' own adjusted closes show a
+  split (or a payout of that size, which looks the same; the text names both) or rule it out,
+  at any frequency; without them only daily closes that are, or may be, as traded are checked.
+  Weekly and monthly moves and moves across a hole are price moves. No synthetic adjustment
   factors are applied. The desktop has no such check.
 - A security that is left out is listed with its reason; the others keep their results.
 - Spans under 182 days mark annualized figures with ≈ and a caveat. A 1-day horizon compares

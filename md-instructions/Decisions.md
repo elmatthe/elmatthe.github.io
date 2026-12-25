@@ -263,9 +263,10 @@ P02 is reviewed. The wider CSV-export gaps found in P01-R1 were assigned to P02.
   Switching such a series to plain closes was rejected: it would turn a total return into a price
   return because of a hole.
 - **1D, exclusions, splits (WSW-02, SW-01, SW-02).** 1D means the two latest sessions. An excluded
-  security never ends a comparison. A price move alone never proves a split: the series' own
-  adjusted closes do, or, without them, the move is checked only on daily closes that are or may be
-  as traded.
+  security never ends a comparison. A price move alone never proves a split. What the source says
+  about its closes comes first: adjusted for splits means no check, because a jump between them and
+  the adjusted closes is then a payout. Otherwise the series' own adjusted closes decide, or, without
+  them, the move is checked only on daily closes that are or may be as traded.
 - **Month ends (CPI-02).** A month is final when FRED has a value for its last expected day or a
   later one. A grace period was rejected: a fixed number of days is wrong whenever FRED is late.
   Corrected first in `elmatthe/CPI-Webscraper` (Decisions #010 and #011 there).
