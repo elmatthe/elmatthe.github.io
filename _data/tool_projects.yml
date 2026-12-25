@@ -31,7 +31,7 @@ cpi:
   guide: /projects/cpi-downloader-user-guide/
   zip: /projects/cpi-web-scraper.zip
   zip_name: cpi-web-scraper.zip
-  zip_size: 221 KB
+  zip_size: 223 KB
   launcher_windows: Setup_and_Run-cpi-webscraper.bat
 rebalancer:
   name: Portfolio Rebalancer
@@ -44,7 +44,7 @@ rebalancer:
   guide: /projects/portfolio-rebalancer-guide/
   zip: /projects/portfolio-rebalancer.zip
   zip_name: portfolio-rebalancer.zip
-  zip_size: 108 KB
+  zip_size: 118 KB
   launcher_windows: Setup_and_Run-portfolio-rebalancer.bat
   launcher_macos: Setup_and_Run-portfolio-rebalancer.command
 stock:
@@ -58,6 +58,6 @@ stock:
   guide: /projects/stock-data-dashboard-guide/
   zip: /projects/stock-data-dashboard-tool.zip
   zip_name: stock-data-dashboard-tool.zip
-  zip_size: 116 KB
+  zip_size: 124 KB
   launcher_windows: Setup_and_Run-stock-data-dashboard-tool.bat
   launcher_macos: Setup_and_Run-stock-data-dashboard-tool.command
