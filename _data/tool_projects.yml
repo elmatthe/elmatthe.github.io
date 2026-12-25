@@ -31,7 +31,7 @@ cpi:
   guide: /projects/cpi-downloader-user-guide/
   zip: /projects/cpi-web-scraper.zip
   zip_name: cpi-web-scraper.zip
-  zip_size: 220 KB
+  zip_size: 221 KB
   launcher_windows: Setup_and_Run-cpi-webscraper.bat
 rebalancer:
   name: Portfolio Rebalancer

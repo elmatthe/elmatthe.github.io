@@ -221,3 +221,20 @@ earlier could clear an incident the owner never reviewed. Single use alone did n
   the website) and gaps inside offline files; an intraday price kept as a final close after
   midnight (the website has the same defect); adjusted and plain closes mixed by two files of
   one ticker.
+
+## 2026-12-25 — Text in the CPI workbook and in Stock's CSV files (P01-R1)
+
+- **CPI workbook (R1-01).** A merge writes kept cells back through `Value2`, and Excel reads assigned
+  text as if it were typed: stored text `=1+1` became a live formula, `2024` a number. Text is now
+  written with Excel's own text mark, so it stays exactly the same text; refusing such workbooks was
+  rejected, because the merge promises to keep every stored value and Excel can do so. Corrected
+  first in `elmatthe/CPI-Webscraper` (Decisions #009 there), copied here from an exact revision.
+- **Stock desktop CSV files (R1-02).** This replaces "the first character of a cell only" above for
+  these files. The reader chooses the separator, so a text is marked wherever a cell of its own could
+  start: after `,` `;` a tab or a line break, with or without quotes in between. The comma belongs to
+  it because Excel's text import ends a row at a line break inside quotes. Checked in desktop Excel.
+- Text after a separator **and a space** is left alone (`Down; -5% in March`): Excel keeps it as text.
+  Not covered: a space, `|` or another character chosen by hand as the separator. Covering the space
+  would put marks into ordinary sentences.
+- The workbook export is unchanged: it has no separators. The website's CSV files and the Rebalancer's
+  exports are not changed here.

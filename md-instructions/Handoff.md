@@ -1,3 +1,25 @@
+# Handoff - P01-R1: desktop spreadsheet integrity and export security (2026-12-25)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P01
+`850a64f`. Resolve this commit's SHA with Git. Not merged, not released, not deployed; the ZIPs here
+are candidates.
+
+- P00 is accepted. P01 is implemented, pending final planning acceptance; its review asked for two
+  corrections, both implemented here and awaiting independent planning review (Decisions, 2026-12-25):
+  - R1-01: text in the CPI raw sheet, and configured headers, stay exactly the same text;
+  - R1-02: Stock's desktop CSV files start no formula with `;`, tab or text-import reading either.
+- CPI: the source of truth is `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`,
+  revision `995e6b2`; the copy here is identical except for the root `config.toml` and the public
+  workbook. Its `main` is still v0.3.0.
+- Desktop only: no change to the web applications, the gateways, the providers or any formula of the
+  calculation engines. macOS not exercised. No live provider was contacted.
+
+Next action: independent planning review of P01-R1 and P01. Do not merge, release or start P02
+before it.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - Pre-UI remediation P01: desktop data integrity and security (2026-12-24)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P00

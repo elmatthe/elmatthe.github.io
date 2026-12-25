@@ -85,8 +85,9 @@ sum to match JavaScript bit for bit.
 - CSV input: dates only as YYYY-MM-DD; prices and exchange rates only as unambiguous numbers
   above 0; anything else, a duplicate (ticker, date) row or two currencies in one ticker is
   refused with its place. Empty prices are left out and counted. Pence, cents and agorot are
-  converted by the unit each row names. Exports neutralise formula injection and include
-  Prices, Returns and Settings.
+  converted by the unit each row names. Exports neutralise formula injection (the
+  CSV files also for a spreadsheet that separates at `;` or tabs) and include Prices, Returns
+  and Settings.
 
 ## 3. Monte Carlo Retirement Simulator (engine 2.0.0, web and desktop)
 
