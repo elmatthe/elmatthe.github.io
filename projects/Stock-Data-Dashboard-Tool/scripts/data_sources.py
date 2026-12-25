@@ -20,8 +20,10 @@ from typing import Optional
 import pandas as pd
 
 from config import get_files_dir
+from market_data.adapters import date_in
 from market_data.errors import DataError
 from market_data.history import FX_HISTORY_SOURCES, history_by_sources, official_fx_history
+from market_data.sessions import unfinished_note
 from market_data.sources import describe_skipped, short_failure
 
 MARKET_SOURCE = "Market data (your source list)"
@@ -648,8 +650,13 @@ class SourceListHistorySource(BaseDataSource):
         if price_column == "Adj Close" and not h["hasAdjusted"]:
             frame["Adj Close"] = frame["Close"]
             warnings.append(f"{identity['displayTicker']}: adjusted closes are not available from {h['provider']} for this window; plain closes (price return) are used.")
-        # A week or month ends on its last day with the price that is used.
-        frame = _resample_prices(frame[frame[price_column].notna()], frequency)
+        left_out = unfinished_note(identity["displayTicker"], h["provider"], h.get("unfinishedSession"), h.get("retrievedAt"))
+        if left_out:
+            warnings.append(left_out)
+        # A week or month ends on its last day with the price that is used. It is over on the
+        # exchange's calendar, and not before a session this answer was taken too early for.
+        final_until = h.get("unfinishedSession") or date_in(self.md.now() * 1000, identity.get("timeZone"))
+        frame = _resample_prices(frame[frame[price_column].notna()], frequency, dt.date.fromisoformat(final_until))
         # history_by_sources has already removed prices from before the listing's date.
         if (h.get("listing") or {}).get("note"):
             warnings.append(h["listing"]["note"])

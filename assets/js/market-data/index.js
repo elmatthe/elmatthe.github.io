@@ -621,7 +621,7 @@ export function createMarketData({
       provenance: {
         provider: KEYLESS_PROVIDER, via: KEYLESS_VIA, sourceTier: "free", retrievedAt: k.retrievedAt,
         cached: k.browserCacheAgeMs !== null || k.gatewayCache.status === "hit", cacheWhere: k.browserCacheAgeMs !== null ? "browser" : k.gatewayCache.status === "hit" ? "gateway" : null,
-        stale: false, ageMs: k.browserCacheAgeMs ?? gatewayAge, symbol: h.symbol, range: k.range, missing: k.missing, droppedRunningSession: k.droppedRunningSession, attribution: k.attribution,
+        stale: false, ageMs: k.browserCacheAgeMs ?? gatewayAge, symbol: h.symbol, range: k.range, missing: k.missing, droppedRunningSession: k.droppedRunningSession, unfinishedSession: k.unfinishedSession, attribution: k.attribution,
       },
     };
   }

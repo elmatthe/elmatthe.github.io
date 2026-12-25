@@ -6,7 +6,8 @@ error.v1), the same symbol mapping, the same checks on every answer and the same
 "slow is better than blocked" rules:
 
 * requests go one at a time, at least 0.35 s apart (all threads of the program);
-* answers are reused for 10 minutes (quotes) and 12 hours (history);
+* answers are reused for 10 minutes (quotes) and 12 hours (history, counted from the time
+  Yahoo Finance was asked, wherever the copy was kept);
 * after any "slow down" answer (rate limit, busy, Yahoo refusing the gateway), and
   after an outage when the gateway's own circuit breaker is open, nothing more is sent
   until the time the gateway gives has passed; that pause is saved in
@@ -36,6 +37,7 @@ from typing import Callable
 from urllib.parse import urlencode, urlsplit
 
 from .errors import DataError
+from .sessions import unfinished_from
 
 DEFAULT_GATEWAY_URL = "https://market-data-gateway.elmatthe.workers.dev"
 GATEWAY_ID = "yahoo"
@@ -51,6 +53,9 @@ _US_FAMILY = ["US", "XNYS", "XNAS", "ARCX", "BATS", "XASE"]
 HISTORY_BUCKETS = [("1mo", 31), ("3mo", 92), ("6mo", 184), ("1y", 366), ("2y", 731), ("5y", 1827)]
 QUOTE_FRESH_S = 600
 HISTORY_FRESH_S = 12 * 3600
+# A saved history that ends with an unfinished price is asked for again once that session's day is
+# over, but no more often than this (the gateway may still have only the same copy).
+UNFINISHED_RECHECK_S = 600
 REQUEST_SPACING_S = 0.35
 MIN_PAUSE_S = {"rate_limited": 60, "unavailable": 30, "timeout": 30}
 # The longest pause kept here: the gateway's own maximum (MAX_COOLDOWN_SECONDS). A longer
@@ -406,49 +411,75 @@ class GatewayClient:
         self.quotes[symbol] = (self.now(), raw)
         return {**raw, "cacheAgeS": None}
 
+    @staticmethod
+    def _asked_at(packed: dict, arrived_at: float) -> float:
+        """When Yahoo Finance was asked for the data in a copy (epoch seconds): never later than
+        the moment the copy arrived here, whatever it says."""
+        when = dt.datetime.fromisoformat(packed["retrievedAt"].replace("Z", "+00:00"))
+        return min(when.timestamp(), arrived_at)
+
+    def _request_history(self, identity: dict, symbol: str, bucket: str, cancelled: Callable[[], bool]) -> dict:
+        body = self._get("/v1/history", {"symbol": symbol, "range": bucket, "interval": "1d"}, cancelled)
+        gateway_cache = self._check_listing(body, SCHEMAS["history"], symbol, identity)
+        obs = body.get("observations")
+        if body.get("frequency") != "daily" or body.get("interval") != "1d" or body.get("range") != bucket or not isinstance(obs, list) or len(obs) > 2000:
+            raise _invalid("history shape")
+        previous = ""
+        for o in obs:
+            if not isinstance(o, list) or len(o) != 3 or not _DAY.match(str(o[0])) or o[0] <= previous:
+                raise _invalid("dates")
+            if (o[1] is not None and not _positive(o[1])) or (o[2] is not None and not _positive(o[2])) or (o[1] is None and o[2] is None):
+                raise _invalid("prices")
+            previous = o[0]
+        adjustment = body.get("adjustment") or {}
+        packed = {"symbol": symbol, "currency": body["currency"], "rawCurrency": body["rawCurrency"], "unitScale": float(body["unitScale"]),
+                  "observations": [tuple(o) for o in obs], "timeZone": _short((body.get("listing") or {}).get("timeZone"), 40) or identity.get("timeZone") or "UTC",
+                  "adjCloseAvailable": adjustment.get("adjCloseAvailable") is True, "retrievedAt": str(body["retrievedAt"]), "gatewayCache": gateway_cache}
+        self.histories[f"{symbol}|{bucket}"] = (self.now(), packed)
+        return packed
+
     def history(self, identity: dict, start: str, end: str, cancelled: Callable[[], bool] = lambda: False) -> dict:
         """Daily close and adjusted close for [start, end] in the same shape as history.fetch_history,
-        plus "availableFrom": the first date of the whole answer, before the window is applied."""
+        plus "availableFrom": the first date of the whole answer, before the window is applied.
+
+        Only closes are returned: never a price of today at the exchange, and never one that was
+        retrieved before its session was over (sessions.py), however old the copy is by now. Such
+        a session, once over, is named in "unfinishedSession" when it lies in the window."""
         symbol = gateway_symbol(identity)
         if not self.enabled():
             raise self._unavailable()
         if not symbol:
             raise DataError(f"Yahoo Finance data here does not cover {identity.get('venueName') or identity.get('mic') or 'this listing'}.", kind="not_covered", definitive=True, provider=GATEWAY_NAME)
         bucket = history_bucket(start, _local_day(self.now(), identity.get("timeZone")))
-        key = f"{symbol}|{bucket}"
-        hit = self.histories.get(key)
-        if hit and self.now() - hit[0] <= HISTORY_FRESH_S:
-            packed, age = hit[1], self.now() - hit[0]
-        else:
-            body = self._get("/v1/history", {"symbol": symbol, "range": bucket, "interval": "1d"}, cancelled)
-            gateway_cache = self._check_listing(body, SCHEMAS["history"], symbol, identity)
-            obs = body.get("observations")
-            if body.get("frequency") != "daily" or body.get("interval") != "1d" or body.get("range") != bucket or not isinstance(obs, list) or len(obs) > 2000:
-                raise _invalid("history shape")
-            previous = ""
-            for o in obs:
-                if not isinstance(o, list) or len(o) != 3 or not _DAY.match(str(o[0])) or o[0] <= previous:
-                    raise _invalid("dates")
-                if (o[1] is not None and not _positive(o[1])) or (o[2] is not None and not _positive(o[2])) or (o[1] is None and o[2] is None):
-                    raise _invalid("prices")
-                previous = o[0]
-            adjustment = body.get("adjustment") or {}
-            packed = {"symbol": symbol, "currency": body["currency"], "rawCurrency": body["rawCurrency"], "unitScale": float(body["unitScale"]),
-                      "observations": [tuple(o) for o in obs], "timeZone": _short((body.get("listing") or {}).get("timeZone"), 40) or identity.get("timeZone") or "UTC",
-                      "adjCloseAvailable": adjustment.get("adjCloseAvailable") is True, "retrievedAt": str(body["retrievedAt"]), "gatewayCache": gateway_cache}
-            self.histories[key] = (self.now(), packed)
-            age = None
-        today = _local_day(self.now(), packed["timeZone"])
-        rows = [o for o in packed["observations"] if o[0] < today and start <= o[0] <= end]
+
+        def closes(packed: dict, arrived_at: float) -> tuple[list[tuple], str | None]:
+            today = _local_day(self.now(), packed["timeZone"])
+            unfinished = unfinished_from(identity.get("mic"), packed["timeZone"], self._asked_at(packed, arrived_at))
+            last = packed["observations"][-1][0] if packed["observations"] else ""
+            return [o for o in packed["observations"] if o[0] < today and o[0] < unfinished], last if unfinished <= last < today else None
+
+        saved_at, packed = self.histories.get(f"{symbol}|{bucket}") or (0.0, None)
+        if packed and not (0 <= self.now() - saved_at and self.now() - self._asked_at(packed, saved_at) <= HISTORY_FRESH_S):
+            packed = None
+        saved = packed is not None
+        rows, left_out = closes(packed, saved_at) if packed else ([], None)
+        if not packed or (left_out and self.now() - saved_at >= UNFINISHED_RECHECK_S):
+            try:
+                packed = self._request_history(identity, symbol, bucket, cancelled)
+                saved = False
+                rows, left_out = closes(packed, self.now())
+            except DataError as error:
+                if not saved or error.kind == "aborted":
+                    raise  # otherwise the saved closes are still right
         if identity.get("currencyEvidence") == "curated_reference" and packed["currency"] != identity.get("currency"):
             raise DataError(f"Yahoo Finance reports {identity['displayTicker']} in {packed['rawCurrency'] or packed['currency']}, but this listing trades in {identity['currency']}. The prices were not used.",
                             kind="currency_mismatch", definitive=True, provider=GATEWAY_NAME)
         note = ("Yahoo Finance daily close (adjusted for splits, not dividends) and adjusted close (also dividends and capital-gain distributions, "
                 "as Yahoo Finance calculates them); may be delayed; the session still trading is left out.")
-        return {"observations": rows, "availableFrom": packed["observations"][0][0] if packed["observations"] else None,
+        return {"observations": [o for o in rows if start <= o[0] <= end], "availableFrom": packed["observations"][0][0] if packed["observations"] else None,
                 "currency": packed["currency"], "basisNote": note, "frequency": "daily", "provider": GATEWAY_NAME,
-                "symbol": symbol, "hasAdjusted": packed["adjCloseAvailable"], "currencyVerified": True, "retrievedAt": packed["retrievedAt"],
-                "cache": "local" if age is not None else ("gateway" if packed["gatewayCache"]["status"] == "hit" else None), "via": GATEWAY_VIA}
+                "symbol": symbol, "hasAdjusted": packed["adjCloseAvailable"], "currencyVerified": True, "retrievedAt": packed["retrievedAt"], "unfinishedSession": left_out if left_out and start <= left_out <= end else None,
+                "cache": "local" if saved else ("gateway" if packed["gatewayCache"]["status"] == "hit" else None), "via": GATEWAY_VIA}
 
     def requests_sent(self) -> int:
         return self.requests

@@ -120,6 +120,56 @@ def test_weekly_and_monthly_bars_of_a_past_year(frequency, bars):
     assert metrics(result, "2024-01-01", "2024-12-31", frequency)["Data Completeness"] == "Complete"
 
 
+# ------------------------------------------------ the week and month that are over (MDW-01)
+class Clock:
+    """Yahoo Finance as it answers at `now`; the gateway keeps that answer for 12 hours."""
+    def __init__(self, now):
+        self.now, self.saved = now, None
+        md = MarketData(None, http=self.http, now=lambda: self.now.timestamp(), sleep=lambda s: None, pacing_override_ms=0, gateway_url="http://127.0.0.1:9")
+        md.gateway.check()
+        self.source = get_data_source(MARKET_SOURCE, None, md)
+
+    def http(self, url, headers):
+        status, text = http(url, headers)
+        if "/v1/history" in url:
+            if not self.saved or self.now - self.saved > dt.timedelta(hours=12):
+                self.saved = self.now
+            body = json.loads(text)
+            body.update(retrievedAt=self.saved.isoformat(), observations=[o for o in body["observations"] if o[0] <= self.saved.date().isoformat()])
+            text = json.dumps(body)
+        return status, text
+
+    def bars(self, frequency, end):
+        return self.source.fetch_prices("AAPL", "2026-08-03", end, "Adjusted Close", frequency)
+
+
+FRIDAY_NOON = dt.datetime(2026, 11, 20, 17, 30, tzinfo=dt.timezone.utc)  # 12:30 in New York; already Saturday in Tokyo and Sydney
+
+
+def test_a_week_ends_on_the_exchanges_calendar_not_on_this_computers():
+    """The date of the computer running this test is later than 2026-11-20, as it is on a
+    Saturday morning in Asia while New York still trades on Friday."""
+    result = Clock(FRIDAY_NOON).bars("Weekly", "2026-11-20")
+    assert result.prices.index[-1].date() == dt.date(2026, 11, 13), "Thursday is not the close of a week that is still trading"
+    assert Clock(FRIDAY_NOON).bars("Monthly", "2026-11-20").prices.index[-1].date() == dt.date(2026, 10, 30)
+
+
+def test_a_copy_taken_during_the_last_session_does_not_end_the_week_a_day_early():
+    clock = Clock(FRIDAY_NOON)
+    daily = clock.bars("Daily", "2026-11-23")
+    assert daily.prices.index[-1].date() == dt.date(2026, 11, 19) and not any("still trading when" in w for w in daily.warnings)
+    clock.now = dt.datetime(2026, 11, 21, 5, 10, tzinfo=dt.timezone.utc)  # Saturday 00:10 in New York, the same copy
+    daily = clock.bars("Daily", "2026-11-23")
+    assert daily.prices.index[-1].date() == dt.date(2026, 11, 19)
+    assert sum("the 2026-11-20 session was still trading when Yahoo Finance was asked (2026-11-20 17:30 UTC)" in w for w in daily.warnings) == 1
+    assert clock.bars("Weekly", "2026-11-23").prices.index[-1].date() == dt.date(2026, 11, 13)
+    clock.now = dt.datetime(2026, 11, 21, 6, 0, tzinfo=dt.timezone.utc)  # more than 12 hours later: asked again
+    daily, weekly = clock.bars("Daily", "2026-11-23"), clock.bars("Weekly", "2026-11-23")
+    assert daily.prices.index[-1].date() == weekly.prices.index[-1].date() == dt.date(2026, 11, 20)
+    assert not any("still trading when" in w for w in daily.warnings + weekly.warnings)
+    assert weekly.prices["Adj Close"].iloc[-1] / weekly.prices["Adj Close"].iloc[-2] - 1 == pytest.approx(1.001 ** 5 - 1, rel=1e-12)
+
+
 # ------------------------------------------------ completeness is judged against the request
 def table_for(first, last, window, periods=252, **kw):
     index = pd.bdate_range(first, last)

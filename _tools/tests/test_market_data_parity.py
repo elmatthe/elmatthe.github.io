@@ -7,6 +7,7 @@ the curated instrument reference. Results must be identical, including message t
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import math
 import random
@@ -105,6 +106,22 @@ def test_source_list_tables_gateway_symbols_and_errors_identical():
     resolver = InstrumentResolver(REFERENCE)
     assert js["symbols"] == [gw.gateway_symbol(resolver.resolve(t)) for t in TICKERS]
     assert gw.gateway_symbol(resolver.resolve("YNVD.TO")) == "YNVD.NE"
+
+
+def test_when_a_daily_price_is_final_is_the_same_rule_on_both_platforms():
+    from market_data import sessions
+    zones = {"US": "America/New_York", "XNAS": "America/New_York", "XTSE": "America/Toronto", "XTSX": "America/Toronto", "NEOE": "America/Toronto", "XLON": "Europe/London", "XETR": "Europe/Berlin",
+             "XPAR": "Europe/Paris", "XAMS": "Europe/Amsterdam", "XSWX": "Europe/Zurich", "XTKS": "Asia/Tokyo", "XSHG": "Asia/Shanghai", "XSHE": "Asia/Shanghai", "XHKG": "Asia/Hong_Kong",
+             "XASX": "Australia/Sydney", "XFRA": "Europe/Berlin"}
+    # Every 97 minutes over the two weeks in which Europe, North America and Australia change their clocks, and over a year's end.
+    starts = [dt.datetime(2026, 10, 24, tzinfo=dt.timezone.utc), dt.datetime(2026, 12, 30, tzinfo=dt.timezone.utc), dt.datetime(2027, 3, 13, tzinfo=dt.timezone.utc)]
+    moments = [int((s + dt.timedelta(minutes=97 * k)).timestamp() * 1000) for s in starts for k in range(140)]
+    cases = [[mic, zone, t] for mic, zone in [*zones.items(), ("US", "Not/AZone"), ("XTKS", None)] for t in moments]
+    notes = [["AAPL", "Yahoo Finance", "2026-11-17", "2026-11-17T17:30:00.000Z"], ["AAPL", "Yahoo Finance", None, "2026-11-17T17:30:00.000Z"]]
+    (js,) = run_js("market-data", [{"op": "sources", "fn": "sessions", "args": {"cases": cases, "notes": notes}}])
+    assert js["close"] == sessions.SESSION_CLOSE and js["settle"] == sessions.SETTLE_MINUTES
+    assert js["from"] == [sessions.unfinished_from(mic, zone, t / 1000) for mic, zone, t in cases]
+    assert js["notes"] == [sessions.unfinished_note(*n) for n in notes] and js["notes"][1] is None
 
 
 def _priorities():

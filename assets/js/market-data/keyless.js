@@ -17,7 +17,8 @@
 //
 // Requests are gentle on purpose (slow is better than blocked): one at a time across
 // every open tab of this site, at least 350 ms apart, answers reused from this browser
-// (10 minutes for quotes, 12 hours for history), and after any "slow down" answer
+// (10 minutes for quotes; 12 hours for history, counted from the time Yahoo Finance was
+// asked, wherever the copy was kept), and after any "slow down" answer
 // (rate limit, busy, Yahoo refusing the gateway) nothing more is sent until the time the
 // gateway gives has passed. That pause is remembered across page loads. No request is
 // ever retried in a loop; only a network error or timeout is retried, once.
@@ -30,6 +31,7 @@ import { DataError, fetchText, validateBaseUrl, parseRetryAfter, withRetry } fro
 import { createScheduler } from "./scheduler.js";
 import { createCache, memoryStorage } from "./cache.js";
 import { isIsoDay, parseIsoDay, validateHistory } from "./contract.js";
+import { unfinishedFrom } from "./sessions.js";
 
 export const KEYLESS_ID = "yahoo";
 export const KEYLESS_NAME = "Yahoo Finance";
@@ -53,6 +55,9 @@ export function historyBucket(range) {
 
 const QUOTE_FRESH_MS = 10 * 60000;
 const HISTORY_FRESH_MS = 12 * 3600000;
+// A saved history that ends with an unfinished bar is asked for again once that session's day
+// is over, but no more often than this (the gateway may still have only the same copy).
+const UNFINISHED_RECHECK_MS = 10 * 60000;
 export const REQUEST_SPACING_MS = 350;
 // The shortest pause after a "slow down" answer, whatever Retry-After says.
 const MIN_PAUSE_MS = { rate_limited: 60000, unavailable: 30000, timeout: 30000 };
@@ -301,8 +306,40 @@ export function createKeylessSource({ baseUrl = "", fetchImpl = (...a) => global
     return true;
   }
 
+  // When Yahoo Finance was asked for the data in a copy (ms), or null when the copy does not
+  // say: never later than the moment the copy arrived here, whatever it says.
+  function askedAt(packed, arrivedAt) {
+    const at = typeof packed?.retrievedAt === "string" ? Date.parse(packed.retrievedAt) : NaN;
+    return Number.isFinite(at) ? Math.min(at, arrivedAt) : null;
+  }
+
+  async function requestHistory(identity, symbol, bucket, key, signal) {
+    const body = await get("/v1/history", { symbol, range: bucket, interval: "1d" }, signal);
+    const gatewayCache = checkListing(body, SCHEMAS.history, symbol, identity);
+    if (body.frequency !== "daily" || body.interval !== "1d" || body.range !== bucket || !Array.isArray(body.observations) || body.observations.length > 2000) throw invalid("history shape");
+    let previous = "";
+    for (const o of body.observations) {
+      if (!Array.isArray(o) || o.length !== 3 || !isIsoDay(o[0]) || o[0] <= previous) throw invalid("dates");
+      if (!validRows([o])) throw invalid("prices");
+      previous = o[0];
+    }
+    const packed = {
+      symbol, currency: body.currency, rawCurrency: body.rawCurrency, unitScale: body.unitScale, observations: body.observations,
+      name: short(body.listing.name, 120) || null, exchangeName: short(body.listing.exchangeName, 60) || short(body.listing.venueName, 60) || null,
+      instrumentType: short(body.listing.instrumentType, 20) || null, timeZone: short(body.listing.timeZone, 40) || identity.timeZone || "UTC",
+      adjustment: { adjCloseAvailable: body.adjustment?.adjCloseAvailable === true, close: short(body.adjustment?.close) || null, adjClose: short(body.adjustment?.adjClose) || null },
+      missing: body.missing && typeof body.missing === "object" ? { rowsWithoutPrices: Number(body.missing.rowsWithoutPrices) || 0, closes: Number(body.missing.closes) || 0, adjCloses: Number(body.missing.adjCloses) || 0, duplicateDates: Number(body.missing.duplicateDates) || 0 } : null,
+      retrievedAt: new Date(Date.parse(body.retrievedAt)).toISOString(), gatewayCache, range: bucket,
+      attribution: short(body.source?.attribution) || status.attribution || null,
+    };
+    histories.set(key, packed);
+    return packed;
+  }
+
   // Daily history covering `range` ({ start, end }), as md.history.v1 with both bases
-  // kept separately. The latest bar is dropped while its session may still be trading.
+  // kept separately. Only closes are returned: never a bar of today at the exchange, and
+  // never one that was retrieved before its session was over (./sessions.js), however old the
+  // copy is by now.
   async function history(identity, range, { signal } = {}) {
     const symbol = keylessSymbol(identity);
     if (!enabled()) throw unavailable();
@@ -310,39 +347,34 @@ export function createKeylessSource({ baseUrl = "", fetchImpl = (...a) => global
     const bucket = historyBucket(range);
     const key = `${symbol}|${bucket}`;
     const hit = histories.get(key, { freshMs: HISTORY_FRESH_MS });
-    let packed;
-    let browserCacheAgeMs = null;
-    if (hit?.fresh && validRows(hit.value?.observations)) { packed = hit.value; browserCacheAgeMs = hit.ageMs; }
-    else {
-      const body = await get("/v1/history", { symbol, range: bucket, interval: "1d" }, signal);
-      const gatewayCache = checkListing(body, SCHEMAS.history, symbol, identity);
-      if (body.frequency !== "daily" || body.interval !== "1d" || body.range !== bucket || !Array.isArray(body.observations) || body.observations.length > 2000) throw invalid("history shape");
-      let previous = "";
-      for (const o of body.observations) {
-        if (!Array.isArray(o) || o.length !== 3 || !isIsoDay(o[0]) || o[0] <= previous) throw invalid("dates");
-        if (!validRows([o])) throw invalid("prices");
-        previous = o[0];
+    const asked = hit?.fresh && validRows(hit.value?.observations) ? askedAt(hit.value, hit.savedAt) : null;
+    // What a copy shows: its closes, and the session that was not over when it was taken.
+    const finals = (packed, at) => {
+      const today = localDay(now(), packed.timeZone);
+      const unfinished = unfinishedFrom(identity.mic, packed.timeZone, at);
+      const last = packed.observations[packed.observations.length - 1]?.[0];
+      return { rows: packed.observations.filter(o => o[0] < today && o[0] < unfinished), unfinishedSession: last >= unfinished && last < today ? last : null };
+    };
+    const saved = asked !== null && now() - asked <= HISTORY_FRESH_MS ? hit : null;
+    let packed = saved?.value;
+    let browserCacheAgeMs = saved ? saved.ageMs : null;
+    let shown = saved ? finals(packed, asked) : null;
+    if (!saved || (shown.unfinishedSession && saved.ageMs >= UNFINISHED_RECHECK_MS)) {
+      try {
+        packed = await requestHistory(identity, symbol, bucket, key, signal);
+        browserCacheAgeMs = null;
+        shown = finals(packed, askedAt(packed, now()));
+      } catch (error) {
+        if (!saved || error?.kind === "aborted") throw error; // else: the saved closes are still right
       }
-      packed = {
-        symbol, currency: body.currency, rawCurrency: body.rawCurrency, unitScale: body.unitScale, observations: body.observations,
-        name: short(body.listing.name, 120) || null, exchangeName: short(body.listing.exchangeName, 60) || short(body.listing.venueName, 60) || null,
-        instrumentType: short(body.listing.instrumentType, 20) || null, timeZone: short(body.listing.timeZone, 40) || identity.timeZone || "UTC",
-        adjustment: { adjCloseAvailable: body.adjustment?.adjCloseAvailable === true, close: short(body.adjustment?.close) || null, adjClose: short(body.adjustment?.adjClose) || null },
-        missing: body.missing && typeof body.missing === "object" ? { rowsWithoutPrices: Number(body.missing.rowsWithoutPrices) || 0, closes: Number(body.missing.closes) || 0, adjCloses: Number(body.missing.adjCloses) || 0, duplicateDates: Number(body.missing.duplicateDates) || 0 } : null,
-        retrievedAt: new Date(Date.parse(body.retrievedAt)).toISOString(), gatewayCache, range: bucket,
-        attribution: short(body.source?.attribution) || status.attribution || null,
-      };
-      histories.set(key, packed);
     }
-    const today = localDay(now(), packed.timeZone);
-    const rows = packed.observations.filter(o => o[0] < today);
     const h = validateHistory({
       requestedSymbol: identity.displayTicker, symbol, name: packed.name, instrumentType: packed.instrumentType, exchange: packed.exchangeName,
       currency: packed.currency, rawCurrency: packed.rawCurrency, unitScale: packed.unitScale, frequency: "daily",
-      observations: rows.map(([d, c, a]) => ({ date: parseIsoDay(d), close: c, adjClose: a })),
+      observations: shown.rows.map(([d, c, a]) => ({ date: parseIsoDay(d), close: c, adjClose: a })),
       adjustment: packed.adjustment, provider: KEYLESS_PROVIDER, market: {},
     }, KEYLESS_NAME);
-    return { ...h, keyless: { retrievedAt: packed.retrievedAt, gatewayCache: packed.gatewayCache, browserCacheAgeMs, range: packed.range, missing: packed.missing, droppedRunningSession: rows.length < packed.observations.length, attribution: packed.attribution } };
+    return { ...h, keyless: { retrievedAt: packed.retrievedAt, gatewayCache: packed.gatewayCache, browserCacheAgeMs, range: packed.range, missing: packed.missing, droppedRunningSession: shown.rows.length < packed.observations.length, unfinishedSession: shown.unfinishedSession, attribution: packed.attribution } };
   }
 
   return {

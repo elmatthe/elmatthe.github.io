@@ -17,6 +17,7 @@
 
 import { createMarketData, DataError, selectBasis, describeAge, FRESHNESS_LABEL, fxSupported, KEY_STORAGE_TEXT, KEYLESS_ID, KEYLESS_PROVIDER, KEYLESS_VIA, resolveMarketGateway, sourceName, describeSkipped } from "../market-data/index.js";
 import { createSourceList } from "../market-data/sources-ui.js";
+import { unfinishedNote } from "../market-data/sessions.js";
 import { normalizeSymbol, normalizeSymbolList, MAX_TICKERS, MIN_COMPARE_TICKERS, SymbolError } from "../market-data/symbols.js";
 import { buildFxAligner, normalizeSeries } from "../market-data/fx-align.js";
 import { parsePriceCsv } from "../market-data/price-import.js";
@@ -484,6 +485,7 @@ function init() {
               source: free ? FREE_SOURCE_LABEL : AV_SOURCE_LABEL, sourceId: prov.sourceId, via: prov.via, retrievedAt: prov.retrievedAt, cached: prov.cached,
               cacheWhere: prov.cacheWhere || (prov.cached ? "browser" : null), stale: Boolean(prov.stale), ageMs: prov.ageMs, sourceTier: free ? "free" : "key",
               providerSymbol: prov.symbol || null,
+              unfinishedNote: unfinishedNote(symbol, prov.provider, prov.unfinishedSession, prov.retrievedAt),
               triedFirst: (prov.attempts || []).map(a => `${a.provider}: ${a.message}`),
               skipped: describeSkipped(prov.skipped || []),
               sourceOrder: prov.sourceOrder || requestOrder,
@@ -492,7 +494,7 @@ function init() {
           const chosen = selectBasis(history, basis);
           seriesByTicker[symbol] = {
             ticker: symbol, currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis,
-            frequency: history.frequency || "daily", basisWarning: chosen.warning, listingNote: history.listing?.note || null,
+            frequency: history.frequency || "daily", basisWarning: chosen.warning, listingNote: history.listing?.note || null, unfinishedNote: prov.unfinishedNote || null,
             identity: { name: history.name, instrumentType: history.instrumentType, exchange: history.exchange, unitScale: history.unitScale, rawCurrency: history.rawCurrency },
             adjustmentNote: chosen.priceBasis === "adjusted_close" ? history.adjustment?.adjClose : history.adjustment?.close,
             currencyVerified: history.currencyVerified !== false,
@@ -523,6 +525,7 @@ function init() {
         warnings.push(...prepared.warnings);
         if (series.basisWarning) warnings.push(series.basisWarning);
         if (series.listingNote) warnings.push(series.listingNote);
+        if (series.unfinishedNote) warnings.push(series.unfinishedNote);
         if (series.identity?.unitScale && series.identity.unitScale !== 1) warnings.push(`${symbol}: prices quoted in ${series.identity.rawCurrency} (minor units) were converted to ${series.currency}.`);
         if (!series.currencyVerified) warnings.push(`${symbol}: the provider did not confirm the listing currency; it is treated as unknown.`);
         if (prepared.observations.length >= 2) histories[symbol] = prepared;

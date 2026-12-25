@@ -15,7 +15,8 @@ strict YYYY-MM-DD trading dates. Prices from before a listing's date belong to a
 security that used the same ticker and are removed (cut_to_listing). A source whose prices
 do not cover the window is not accepted as an answer while another source can be asked; when
 none covers it, the longest series is returned with the dates it covers (history_by_sources,
-coverage_of). Nothing is filled in and two sources are never joined. Exchange-rate history
+coverage_of). A price of a session that was still trading when its source was asked is not a close
+and is left out (sessions.py). Nothing is filled in and two sources are never joined. Exchange-rate history
 comes from the Bank of Canada, with the ECB as the fallback (official_fx_history).
 """
 from __future__ import annotations
@@ -35,6 +36,7 @@ from . import sources as src
 from .errors import DataError
 from .fx import BOC_BASE, BOC_CURRENCIES, BOC_PROVIDER, ECB_BASE, ECB_CURRENCIES, ECB_PROVIDER
 from .gateway import GATEWAY_ID, HISTORY_BUCKETS
+from .sessions import closes_only
 
 DAILY_WINDOW_DAYS = 135
 HISTORY_PROVIDERS = ["yahoo", "alphavantage", "marketstack", "alpaca"]
@@ -202,9 +204,12 @@ def cut_to_listing(h: dict, identity: dict | None, start: str) -> dict:
 
 def fetch_history(md, pid: str, identity: dict, start: str, end: str, cancelled=lambda: False) -> dict:
     """{"observations": [(date, close, adjClose)], "currency", "basisNote", "frequency", "provider", "symbol"},
-    without any price from outside the window or from before the listing's date."""
+    without any price from outside the window, from before the listing's date or from a session
+    (for weekly prices, a week) that was still trading when the source was asked."""
     h = _fetch_history(md, pid, identity, start, end, cancelled)
     rows = _within(h["observations"], start, end)
+    if pid != GATEWAY_ID:  # asked just now; the gateway client knows when its copy was taken
+        rows = closes_only(rows, h["frequency"], identity.get("mic"), identity.get("timeZone"), md.now())
     return cut_to_listing({**h, "observations": rows, "hasAdjusted": h["hasAdjusted"] and any(r[2] is not None for r in rows)}, identity, start)
 
 

@@ -124,6 +124,9 @@ if (request.tool === "monte-carlo") {
         else if (c.fn === "info") {
           const K = await import(pathToFileURL(path.join(site, "assets/js/market-data/keyless.js")));
           out.push({ info: SRC.SOURCE_INFO, defaultOrder: SRC.DEFAULT_ORDER, offered: { browser: SRC.offeredSources("browser"), desktop: SRC.offeredSources("desktop") }, version: SRC.SOURCES_VERSION, venues: K.KEYLESS_VENUES, errors: K.GATEWAY_ERRORS, symbols: (a.tickers || []).map(t => K.keylessSymbol(resolver.resolve(t))) });
+        } else if (c.fn === "sessions") {
+          const S = await import(pathToFileURL(path.join(site, "assets/js/market-data/sessions.js")));
+          out.push({ close: S.SESSION_CLOSE, settle: S.SETTLE_MINUTES, from: a.cases.map(([mic, zone, at]) => S.unfinishedFrom(mic, zone, at)), notes: a.notes.map(n => S.unfinishedNote(...n)) });
         } else throw new Error(`unknown sources fn ${c.fn}`);
       }
       else if (c.op === "catalog") out.push({ catalog, version: C.CATALOG_VERSION });
