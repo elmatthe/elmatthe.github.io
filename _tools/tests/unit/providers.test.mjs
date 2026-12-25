@@ -12,6 +12,7 @@ import { planSources, normalizePriority } from "../../../assets/js/market-data/s
 import { ADAPTERS, normalizeCurrency } from "../../../assets/js/market-data/providers/quote-adapters.js";
 import { createInstrumentResolver } from "../../../assets/js/market-data/instruments.js";
 import { SAMPLE_PORTFOLIO } from "../../../assets/js/portfolio-rebalancer/sample.js";
+import { assessValuation } from "../../../assets/js/portfolio-rebalancer/engine.js";
 import * as F from "./fixtures.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -241,5 +242,44 @@ test("a provider currency in pence is never taken for pounds", () => {
     const n = normalizeCurrency(raw);
     assert.equal(n.currency, currency, raw);
     assert.equal(n.unitScale, unitScale, raw);
+  }
+});
+
+/* ---------------- a currency the provider does not state (TSTB-06) ---------------- */
+// ../test_provider_currency.py checks the desktop package with the same cells and quotes.
+const UNSTATED = [undefined, null, "", "  ", "XX", "DOLLAR", "US$", "$", "840", 840, "U S", "n/a", "€"];
+const withoutCurrency = raw => url => F.response(200, JSON.stringify({ data: [{ symbol: url.searchParams.get("symbols"), exchange: withoutCurrency.exchange, close: 72.4, date: "2026-11-02T00:00:00+0000", ...(raw === undefined ? {} : { price_currency: raw }) }] }));
+
+test("a missing or invalid provider currency stays unknown: it never becomes US dollars or any other currency", () => {
+  const identity = resolver.resolve("RY.TO");
+  for (const raw of UNSTATED) {
+    const n = normalizeCurrency(raw);
+    assert.equal(n.currency, null, String(raw));
+    assert.equal(n.unitScale, 1, String(raw));
+    const row = { symbol: "RY.XTSE", exchange: "XTSE", close: 190.5, date: "2026-11-02T00:00:00+0000", price_currency: raw };
+    const q = ADAPTERS.marketstack.parse(JSON.stringify({ data: [row] }), { symbol: "RY.XTSE", identity });
+    assert.deepEqual([q.currency, q.currencySource, q.unitScale, q.rawPrice], [null, null, 1, 190.5], String(raw));
+  }
+});
+
+test("a price whose currency nobody stated is marked unconfirmed and holds the plan back; only a curated listing supplies it", async () => {
+  for (const raw of [undefined, "XX", "US$"]) {
+    for (const [ticker, exchange, venueDefault] of [["RY.TO", "XTSE", "CAD"], ["ZZTOP", "XNAS", "USD"]]) {
+      withoutCurrency.exchange = exchange;
+      const { md } = make(withoutCurrency(raw));
+      const q = await md.priceWith("marketstack", resolver.resolve(ticker));
+      assert.equal(q.currencyVerified, false, `${ticker} ${raw}`);
+      assert.equal(q.currencyEvidence, "venue_default_unconfirmed");
+      assert.equal(q.nativeCurrency, venueDefault, "what the exchange suffix suggests, shown as unconfirmed");
+      assert.deepEqual(q.notes, ["Marketstack did not state the currency."]);
+      const v = assessValuation([{ rowId: "r", ticker, shares: 10, targetWeight: 100, price: q.nativePriceMajorUnits, currency: q.nativeCurrency, fxAvailable: true, source: { kind: "provider", currencyVerified: q.currencyVerified, freshness: "current" } }]);
+      assert.equal(v.ready, false);
+      assert.match(JSON.stringify(v), /did not confirm the quote currency/);
+    }
+    withoutCurrency.exchange = "XLON"; // quoted in pence, according to the curated listing
+    const { md } = make(withoutCurrency(raw));
+    const q = await md.priceWith("marketstack", resolver.resolve("VOD.L"));
+    assert.deepEqual([q.nativeCurrency, q.currencyVerified, q.currencyEvidence, q.quoteUnit], ["GBP", true, "curated_reference", "minor"]);
+    assert.ok(Math.abs(q.nativePriceMajorUnits - 0.724) < 1e-12);
   }
 });

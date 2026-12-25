@@ -139,6 +139,17 @@ test("a bar fetched after its session is that day's close and is kept", async ()
   assert.equal(w.calls.gateway, 1, "from the saved copy, without a request");
 });
 
+test("a copy taken before the session opened does not hide that session's close for a day", async () => {
+  const w = world(NEW_YORK, "2026-11-17T13:00:00Z"); // another visitor, Tuesday 08:00: no bar of Tuesday yet
+  await w.browser().last();
+  w.at("2026-11-18T00:50:00Z"); // 19:50: this browser receives the copy, 11 hours 50 minutes old
+  const b = w.browser();
+  assert.deepEqual(await b.last(), ["2026-11-16", 185]);
+  assert.equal(w.calls.yahoo, 1);
+  w.at("2026-11-18T12:40:00Z"); // Wednesday 07:40: saved here less than 12 hours ago, but asked for almost 24
+  assert.deepEqual(await b.last(), ["2026-11-17", 190]);
+});
+
 test("each exchange's own clock and unit: London in pence, Tokyo", async () => {
   const london = world(LONDON, "2026-11-17T13:00:00Z");
   const l = london.browser();
@@ -175,10 +186,9 @@ test("a saved copy without a usable retrieval time is not trusted; a time after 
     const saved = JSON.parse(b.local.getItem(key));
     damage(saved.value);
     b.local.setItem(key, JSON.stringify(saved));
-    w.emptyGateway();
-    w.at("2026-11-18T05:10:00Z");
-    assert.deepEqual(await b.last(), ["2026-11-17", 190]);
-    assert.equal(w.calls.yahoo, 2, "asked again");
+    w.at("2026-11-17T17:35:00Z");
+    await b.last();
+    assert.equal(w.calls.gateway, 2, "asked again, although the copy is five minutes old");
   }
   const w = world(NEW_YORK, "2026-11-17T17:30:00Z");
   const b = w.browser();

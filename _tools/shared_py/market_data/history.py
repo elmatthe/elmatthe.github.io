@@ -30,7 +30,7 @@ import re
 from urllib.parse import quote as urlquote, urlencode
 
 from . import alphavantage as av
-from .adapters import date_in, normalize_currency
+from .adapters import _MINOR, date_in, normalize_currency
 from .catalog import PROVIDERS, venue_matches
 from . import sources as src
 from .errors import DataError
@@ -254,9 +254,7 @@ def _alpha_vantage(md, s, identity, symbol, start, end, cancelled) -> dict:
 
 
 def _marketstack(md, s, identity, symbol, start, end, cancelled) -> dict:
-    rows: list[tuple] = []
-    currency = None
-    scale = 1.0
+    rows: list[tuple] = []  # (day, close, adjusted close, what the row says of its currency)
     offset = 0
     adapter_name = "Marketstack"
     for _page in range(10):  # at most 10,000 rows
@@ -278,26 +276,43 @@ def _marketstack(md, s, identity, symbol, start, end, cancelled) -> dict:
                 continue
             if not venue_matches(identity["mic"], row.get("exchange")):
                 raise DataError(f"Marketstack's {symbol} is listed on {row.get('exchange')}, not {identity.get('venueName')}; not used.", kind="ambiguous", definitive=True, provider=adapter_name)
-            c, sc, _raw = normalize_currency(row.get("price_currency"))
-            if c:
-                currency, scale = c, sc
             day = str(row.get("date") or "")[:10]
             close, adj = row.get("close"), row.get("adj_close")
             if _DAY.match(day):
-                rows.append((day, float(close) * sc if isinstance(close, (int, float)) and close > 0 else None,
-                             float(adj) * sc if isinstance(adj, (int, float)) and adj > 0 else None))
+                rows.append((day, float(close) if isinstance(close, (int, float)) and close > 0 else None,
+                             float(adj) if isinstance(adj, (int, float)) and adj > 0 else None, normalize_currency(row.get("price_currency"))))
         total = (body.get("pagination") or {}).get("total", len(data))
         offset += len(data)
         if not data or offset >= total:
             break
     if not rows:
         raise DataError(f"Marketstack returned no end-of-day prices for {symbol} in this window.", kind="not_found", definitive=True, provider=adapter_name)
-    if identity.get("currencyEvidence") == "curated_reference" and currency and currency != identity.get("currency"):
+    currency, scale = _series_unit([unit for *_prices, unit in rows], symbol, adapter_name)
+    curated = identity.get("currencyEvidence") == "curated_reference"
+    if curated and currency and currency != identity.get("currency"):
         raise DataError(f"Marketstack reports {symbol} in {currency}, but this listing trades in {identity['currency']}; not used.", kind="currency_mismatch", definitive=True, provider=adapter_name)
-    rows = sorted({r[0]: r for r in rows}.values())
-    return {"observations": rows, "currency": currency or (identity.get("currency") if identity.get("currencyEvidence") == "curated_reference" else None),
+    if curated and not currency:  # as for a quote: the listing on file says in which unit it is quoted
+        currency, scale = identity.get("currency"), identity.get("unitScale", 1.0)
+    rows = [(day, *(None if v is None else v * scale for v in prices)) for day, *prices in sorted({r[0]: r[:3] for r in rows}.values())]
+    return {"observations": rows, "currency": currency,
             "basisNote": "Marketstack daily close (as traded) and adjusted close (splits and dividends, provider definition).", "frequency": "daily",
-            "provider": adapter_name, "symbol": symbol, "hasAdjusted": True, "currencyVerified": bool(currency) or identity.get("currencyEvidence") == "curated_reference"}
+            "provider": adapter_name, "symbol": symbol, "hasAdjusted": True, "currencyVerified": bool(currency)}
+
+
+def _series_unit(units: list[tuple], symbol: str, provider: str) -> tuple[str | None, float]:
+    """The one currency and unit scale of a series, from what each row states (normalize_currency);
+    (None, 1.0) when no row states one. A row that states none takes the series' own, except
+    beside a currency quoted in both units (pence and pounds): its unit is unknown then."""
+    stated = {(code, scale): raw for code, scale, raw in units if code}
+    if not stated:
+        return None, 1.0
+    if len(stated) > 1:
+        raise DataError(f"{provider} gives {symbol} in more than one currency or unit ({', '.join(sorted(stated.values()))}); the prices were not used.", kind="invalid", provider=provider)
+    (code, scale), raw = next(iter(stated.items()))
+    unknown = sum(1 for c, _scale, _raw in units if not c)
+    if unknown and any(code == major for major, _factor in _MINOR.values()):
+        raise DataError(f"{provider} does not state the currency of {unknown} of {len(units)} prices of {symbol}, and the others are in {raw}; the prices were not used.", kind="invalid", provider=provider)
+    return code, scale
 
 
 def _alpaca(md, s, identity, symbol, start, end, cancelled) -> dict:

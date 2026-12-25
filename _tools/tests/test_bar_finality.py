@@ -130,6 +130,16 @@ def test_a_fresh_program_that_receives_the_gateways_copy_gets_the_close_once_the
     assert got[-1][1] / got[0][1] - 1 == pytest.approx(190 / 180 - 1, abs=1e-12)  # +5.5556 %
 
 
+def test_a_copy_taken_before_the_session_opened_does_not_hide_that_sessions_close_for_a_day():
+    m = Market("2026-11-17T13:00")  # another client, Tuesday 08:00: no price of Tuesday yet
+    rows(client(m))
+    m.t = at("2026-11-18T00:50")  # this program receives the copy, 11 hours 50 minutes old
+    md = client(m)
+    assert rows(md)[-1] == ("2026-11-16", 185.0) and m.source_requests == 1
+    m.t = at("2026-11-18T12:40")  # received less than 12 hours ago, but asked for almost 24
+    assert rows(md)[-1] == ("2026-11-17", 190.0)
+
+
 def test_the_close_replaces_the_running_price_as_soon_as_the_gateway_has_it_and_asking_stays_gentle():
     m = Market("2026-11-17T17:30")
     md = client(m)
@@ -222,7 +232,14 @@ def test_a_source_with_a_key_never_gives_the_running_price_as_a_close(source):
         assert rows(md)[-1] == ("2026-11-17", 190.0), "a completed close is not lost"
 
 
-def test_the_week_still_trading_is_not_a_weekly_price():
-    m = Market("2026-11-17T17:30")
-    got = rows(client(m, "alphavantage"), start="2026-01-01", frequency="Weekly")
-    assert got[-1] == ("2026-11-13", 184.0), "Tuesday 12:30 is not the week's close"
+@pytest.mark.parametrize("when", ["2026-11-17T17:30", "2026-11-18T13:00"])
+def test_the_week_still_trading_is_not_a_weekly_price(when):
+    """Tuesday 12:30, and Wednesday 08:00, when Tuesday is final and the week is not."""
+    got = rows(client(Market(when), "alphavantage"), start="2026-01-01", frequency="Weekly")
+    assert got[-1] == ("2026-11-13", 184.0)
+
+
+@pytest.mark.parametrize("when, last", [("2026-11-13T20:30", "2026-11-06"), ("2026-11-13T23:30", "2026-11-13"), ("2026-11-14T15:00", "2026-11-13")])
+def test_a_week_is_final_after_its_last_session(when, last):
+    got = rows(client(Market(when), "alphavantage"), start="2026-01-01", end="2026-11-20", frequency="Weekly")
+    assert got[-1][0] == last
