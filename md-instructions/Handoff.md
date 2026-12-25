@@ -21,6 +21,12 @@ are candidates.
   and ambiguous numbers are refused.
 - No gateway, provider, provider order or hosting changed. No live provider was contacted. macOS not
   exercised.
+- Last verification (HOME-PC, Windows 11): JavaScript 458, shared Python 350, Stock 287, Rebalancer 42,
+  Monte Carlo 48, CPI 266 (canonical and copy) plus 6 real-Excel tests on each, Workers runtime 53; 11
+  browser suites with 883 checks on the strict Jekyll build; the Stock, Rebalancer and CPI windows
+  driven with real mouse and keyboard. CI runs on this branch by hand (`gh workflow run ci.yml`).
+- Remaining after P02: launcher fixes, Monte Carlo edge cases, gateway findings, presentation and
+  documentation findings (later phases).
 
 Next action: independent planning review of P02. Do not merge, release, deploy or start P03 or UI
 work before it.
