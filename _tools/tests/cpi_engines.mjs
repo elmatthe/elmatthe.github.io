@@ -2,7 +2,7 @@
 // dates, engine, the Statistics Canada client, the FRED client AND the real data
 // gateway module) against the deterministic source fixture, with no network.
 //
-// stdin:  { "op": "schema" | "gateway" | "dates" | "reduce" | "monthends" | "eastern" | "csv", ... }
+// stdin:  { "op": "schema" | "gateway" | "dates" | "reduce" | "monthends" | "eastern" | "gaps" | "csv", ... }
 // stdout: JSON
 import fs from "node:fs";
 import path from "node:path";
@@ -63,6 +63,8 @@ else if (request.op === "dates") {
 } else if (request.op === "monthends") {
   const column = id => S.SERIES.find(c => c.sourceId === id);
   out = { ends: request.months.map(([id, ym]) => E.lastExpectedDay(column(id), ym)), values: request.cases.map(c => E.monthEndValues(c.rows, column(c.series), c.end)) };
+} else if (request.op === "gaps") {
+  out = request.cases.map(c => { const r = E.flagEmptyHistory(E.seriesResult({ values: c.values }), S.byId[c.id], c.start, c.end, { today: request.today }); return { status: r.status, gaps: r.failedRanges.map(g => [g.start, g.end]) }; });
 } else if (request.op === "eastern") {
   out = request.instants.map(ms => D.easternDate(new Date(ms)));
 } else if (request.op === "csv") {

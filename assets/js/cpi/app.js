@@ -70,6 +70,7 @@ function init() {
   }
   const mode = () => document.querySelector('input[name="cpiMode"]:checked').value;
   const count = n => n.toLocaleString("en-CA");
+  const values = n => `${count(n)} value${n === 1 ? "" : "s"}`;
   const localTime = iso => (iso ? new Date(iso).toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 
   /* ---------------- months ---------------- */
@@ -183,12 +184,13 @@ function init() {
     const signal = controller.signal;
     busy(true);
     const parts = [{ name: "Statistics Canada", done: 0, total: 1 }, useFred ? { name: "FRED", done: 0, total: 1 } : null];
+    const show = (part, p) => { Object.assign(part, p); if (state.controller === controller) progress(parts); };
     progress(parts);
     setStatus(`Fetching ${range.start === range.end ? range.start : `${range.start} to ${range.end}`}…`, null);
     try {
       const [sc, fr] = await Promise.all([
-        statcan.fetchRange(range.start, range.end, { signal, onProgress: p => { Object.assign(parts[0], p); progress(parts); } }),
-        useFred ? fred.fetchRange(range.start, range.end, key, { signal, today, onProgress: p => { Object.assign(parts[1], p); progress(parts); } }) : Promise.resolve(null),
+        statcan.fetchRange(range.start, range.end, { signal, onProgress: p => show(parts[0], p) }),
+        useFred ? fred.fetchRange(range.start, range.end, key, { signal, today, onProgress: p => show(parts[1], p) }) : Promise.resolve(null),
       ]);
       if (signal.aborted) return;
       const seriesById = { ...sc.series };
@@ -201,14 +203,13 @@ function init() {
       state.page = 1;
       renderResults();
       els.csv.disabled = false;
-      const label = { canadian_only: "Canadian-only dataset", us_only: "US-only dataset", complete: "complete dataset", partial: "partially populated dataset", empty: "no data" }[E.coverageLabel(state.stats)];
-      const tone = state.stats.populatedSeries.length === SERIES.length ? "ok" : "warn";
-      setStatus(`Fetched ${count(state.stats.months)} month${state.stats.months === 1 ? "" : "s"} (${range.start === range.end ? range.start : `${range.start} to ${range.end}`}): ${state.stats.populatedSeries.length} of ${SERIES.length} series have data, ${label}. Download CSV saves every month.`, tone);
+      const coverage = E.coverageLabel(state.stats);
+      const label = { canadian_only: "Canadian-only dataset", us_only: "US-only dataset", complete: "complete dataset", partial: "partially populated dataset", empty: "no data" }[coverage];
+      const { failures, failedCells } = state.stats;
+      const missing = failedCells ? ` ${values(failedCells)} could not be fetched: ${E.describeFailures(failures)}.` : "";
+      setStatus(`Fetched ${count(state.stats.months)} month${state.stats.months === 1 ? "" : "s"} (${range.start === range.end ? range.start : `${range.start} to ${range.end}`}): ${state.stats.populatedSeries.length} of ${SERIES.length} series have data, ${label}.${missing} Download CSV saves every month.`, coverage === "complete" ? "ok" : "warn");
     } catch (error) {
-      if (error?.kind === "aborted" || signal.aborted) {
-        setStatus(`Cancelled. Nothing from this fetch was kept${state.dataset ? "; the results below are from the previous fetch" : ""}.`, "warn");
-        return;
-      }
+      if (error?.kind === "aborted" || signal.aborted) return; // Cancel, Clear or a newer fetch stopped this one and has said so
       setStatus(`Fetch failed: ${error?.message || "unexpected error"}`, "error");
     } finally {
       if (state.controller === controller) { state.controller = null; busy(false); }
@@ -227,6 +228,7 @@ function init() {
     tile("Months retrieved", count(st.months));
     tile("Series with data", `${st.populatedSeries.length} of ${SERIES.length}`, st.populatedSeries.length === SERIES.length ? "good" : "warn");
     tile("Series unavailable", String(st.unavailableSeries.length), st.unavailableSeries.length ? "warn" : "good");
+    if (st.failedCells) tile("Values not fetched", count(st.failedCells), "warn");
     tile("Dataset", { canadian_only: "Canadian only", us_only: "US only", complete: "Complete", partial: "Partially populated", empty: "Empty" }[E.coverageLabel(st)]);
     tile("Retrieved", localTime(ds.retrievedAt));
     renderSourceStatus();
@@ -241,13 +243,18 @@ function init() {
     list.replaceChildren();
     const { sc, fr, fredReason } = state.run;
     const add = (text, tone) => { const li = el("li", text); li.dataset.tone = tone; list.append(li); };
+    const problems = columns => {
+      for (const c of columns) {
+        const s = state.dataset.series[c.id];
+        if (s.status === "ok" || !s.message) continue;
+        const months = state.stats.failures.filter(f => f.id === c.id).map(f => (f.start === f.end ? f.start : `${f.start} to ${f.end}`)).join(", ");
+        add(`${c.col} ${c.header}: ${months ? `${months} not fetched. ` : ""}${s.message}`, s.status === "partial" ? "warn" : "error");
+      }
+    };
     const scOk = STATCAN_SERIES.filter(c => state.dataset.series[c.id].status === "ok").length;
     const latest = STATCAN_SERIES.map(c => sc.series[c.id].source?.latestRelease).filter(Boolean).sort().at(-1);
     add(`Statistics Canada (Web Data Service, direct): ${scOk} of ${STATCAN_SERIES.length} series complete · ${sc.requests} request${sc.requests === 1 ? "" : "s"}${sc.cached ? ` and ${sc.cached} answer${sc.cached === 1 ? "" : "s"} reused from this page (under 30 minutes old)` : ""}${latest ? ` · latest release in range ${latest.replace("T", " ")} ET` : ""} · retrieved ${localTime(sc.retrievedAt)}.`, scOk === STATCAN_SERIES.length ? "ok" : "warn");
-    for (const c of STATCAN_SERIES) {
-      const s = state.dataset.series[c.id];
-      if (s.status !== "ok" && s.message) add(`${c.col} ${c.header}: ${s.message}`, s.status === "partial" ? "warn" : "error");
-    }
+    problems(STATCAN_SERIES);
     if (!fr) {
       add(fredReason === "gateway_not_configured" ? "FRED: not fetched. This site has no data gateway configured yet, so columns G–S are blank." : "FRED: not fetched, no key entered. Columns G–S are blank; enter your FRED key and fetch again to fill them.", "warn");
       return;
@@ -255,10 +262,7 @@ function init() {
     if (fr.stopped) { add(`FRED: ${fr.stopped.message} Columns G–S are blank; the Canadian columns were kept.`, "error"); return; }
     const frOk = FRED_SERIES.filter(c => state.dataset.series[c.id].status === "ok").length;
     add(`FRED (through the data gateway, with your key): ${frOk} of ${FRED_SERIES.length} series complete · ${fr.requests} request${fr.requests === 1 ? "" : "s"} · retrieved ${localTime(fr.retrievedAt)}.`, frOk === FRED_SERIES.length ? "ok" : "warn");
-    for (const c of FRED_SERIES) {
-      const s = state.dataset.series[c.id];
-      if (s.status !== "ok" && s.message) add(`${c.col} ${c.header}: ${s.message}`, s.status === "partial" ? "warn" : "error");
-    }
+    problems(FRED_SERIES);
   }
 
   function renderQuality() {
@@ -268,6 +272,7 @@ function init() {
     const { range } = state.run;
     const cov = E.coverageLabel(state.stats);
     if (cov === "canadian_only") items.push(["warn", "Canadian-only / partially populated: columns G–S (US) are blank in the preview and the CSV. All nineteen headers are kept."]);
+    if (state.stats.failedCells) items.push(["warn", `${values(state.stats.failedCells)} ${state.stats.failedCells === 1 ? "is" : "are"} blank because a request failed, not because the source has none: ${E.describeFailures(state.stats.failures)}. The cells are empty in the CSV too. Fetch again to fill them.`]);
     for (const n of range.notes) items.push(["info", n]);
     for (const [flag, word] of [["revised", "revised"], ["preliminary", "preliminary"]]) {
       const cols = STATCAN_SERIES.filter(c => state.dataset.series[c.id].source?.[flag]);
@@ -429,7 +434,8 @@ function init() {
     if (!state.dataset) return;
     const name = E.csvFileName(state.dataset);
     downloadBlob(new Blob([E.toCsv(state.dataset)], { type: "text/csv;charset=utf-8" }), name);
-    setStatus(`Downloaded ${name}: ${count(state.dataset.rows.length)} month${state.dataset.rows.length === 1 ? "" : "s"}, 19 columns (A–S).`, "ok");
+    const { failedCells } = state.stats;
+    setStatus(`Downloaded ${name}: ${count(state.dataset.rows.length)} month${state.dataset.rows.length === 1 ? "" : "s"}, 19 columns (A–S).${failedCells ? ` ${count(failedCells)} of its values are blank because a request failed.` : ""}`, failedCells ? "warn" : "ok");
   });
   els.cancel.addEventListener("click", () => {
     if (!state.controller) return;

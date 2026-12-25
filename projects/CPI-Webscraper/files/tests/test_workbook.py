@@ -641,6 +641,7 @@ def test_download_uses_one_today_for_the_sources_and_the_merge(stored, config, m
     assert book.row(date(2015, 2, 1))[SP500] is None and book.row(date(2016, 12, 1))[SP500] == 7.0
     assert book.row(date(2026, 11, 1))[SP500] is None  # November had not ended when the download began
     assert (stats['updated'], stats['preserved'], stats['rows']) == (2, 1, 143)
+    assert stats['gaps'] == []
     assert stats['unfinished'] is True  # and the closing message says so
 
 

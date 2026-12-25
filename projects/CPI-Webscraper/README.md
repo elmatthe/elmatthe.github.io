@@ -39,6 +39,7 @@ Production writing uses a private Excel COM instance through pywin32. It checks 
 - A downloaded value, zero included, replaces the stored one. Where the download has no value, the stored value is kept: FRED's S&P 500 window rolls forward, so older months come back blank and could not be downloaded again. The completion message says how many values were kept this way.
 - One exception: for the current, unfinished month the end-of-month columns M/N/O are cleared, so a mid-month value is never left as a month-end value.
 - For a month that is over but whose end FRED has not published yet, M/N/O come back blank and a stored value is kept, as anywhere else. The completion message names it, because what is stored may be an earlier, not final value; the next download that has the final value replaces it.
+- If a source answers but leaves out a year or more of a series it publishes, those cells come back blank as well; the completion message names the column and the months.
 - Every month that was not downloaded is kept as it is. Months are matched by year and month, so a stored row dated 2023-12-31 is December 2023; it then takes the downloaded first-of-month date.
 - A merge therefore never blanks a stored value a source has since withdrawn; clear that cell yourself, or use **Replace all rows**.
 - The write stops with a message, and the file is unchanged, when a row has values but no valid date, two rows are for the same month, a header is unknown, missing or ambiguous, or a cell that would be kept holds an Excel error such as `#N/A`.

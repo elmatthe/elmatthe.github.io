@@ -5,8 +5,8 @@ import webbrowser
 from pathlib import Path
 from tkinter import messagebox, filedialog
 from cpi_config import load_config, ensure_config, save_api_key
-from data_sources import (INCOMPLETE_MONTH_NOTE, Cancelled, build_rows, current_month, eastern_today, normalize_range,
-                          pending_note, request_count)
+from data_sources import (INCOMPLETE_MONTH_NOTE, Cancelled, build_rows, current_month, eastern_today, gap_note, long_gaps,
+                          normalize_range, pending_note, request_count)
 from workbook_io import RECALCULATE_NOTE, write_to_workbook, write_to_csv
 
 VERSION = "0.4.0"
@@ -38,7 +38,7 @@ def download(start, end, api_key, workbook_path, csv_path=None, replace=False, p
             write_to_csv(rows, csv_path, config)
         except OSError:
             raise ValueError('Excel was saved successfully, but CSV export failed. Check the CSV destination and permissions.') from None
-    return rows, config, {**stats, 'unfinished': end >= current_month(today), 'pending': pending}
+    return rows, config, {**stats, 'unfinished': end >= current_month(today), 'pending': pending, 'gaps': long_gaps(rows, today)}
 
 
 def parse_months(mode, y, m, y2, m2, today=None):
@@ -221,6 +221,8 @@ class App:
                 if preserved:
                     msg += (f"\n\n{preserved} value{' already stored was' if preserved == 1 else 's already stored were'} kept because the download had none for "
                             f"{'it' if preserved == 1 else 'them'} (for example S&P 500 months older than FRED's ten-year window).")
+                if stats.get('gaps'):
+                    msg += "\n\n" + gap_note(stats['gaps'], {c.id: c.header for c in config.columns})
                 if stats.get('unfinished'):
                     msg += "\n\n" + INCOMPLETE_MONTH_NOTE
                 if stats.get('pending'):

@@ -30,6 +30,10 @@ export const REASONS = Object.freeze({
   cancelled: "Not fetched (cancelled)",
 });
 
+// The reasons that mean a request failed. The others are blanks the source or the visitor's
+// own choice explains: a dataset with only those is as complete as it can be.
+const FAILED = new Set(["source_unavailable", "provider_error", "key_rejected", "gateway_unavailable", "cancelled"]);
+
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const isoDate = text => {
   const m = DATE.exec(String(text || ""));
@@ -165,18 +169,38 @@ export function normalizeStatcanResponse(body, { vectors, start, end }) {
   return out;
 }
 
-// data_sources.validate_sources: a series with no observation at all in an established
-// historical interval (after it began and more than three months ago) is a source
-// problem, not a gap; the column is then blank with a provider error (the desktop stops
-// the whole download; the browser keeps every other column).
+// data_sources.LONG_GAP_MONTHS: in the real histories no gap is longer than one month (October
+// 2025). A year without a single observation is a fault of the source, not its coverage.
+export const LONG_GAP_MONTHS = 12;
+
+// Observations missing without a word where a series is certainly published (after it began
+// and more than three months ago) are a source problem, not a gap. With none at all the
+// column is blank with a provider error (data_sources.validate_sources: the desktop stops the
+// whole download; the browser keeps every other column). A year or more left out of an
+// otherwise good answer makes those months a failed part (data_sources.long_gaps).
 export function flagEmptyHistory(result, column, start, end, { today = new Date(), provider = column.source === "fred" ? "FRED" : "Statistics Canada" } = {}) {
-  if (!result || result.status !== "ok" || result.firstObserved || Object.keys(result.flags).length) return result;
+  if (!result || !["ok", "partial"].includes(result.status)) return result;
   const lag = addMonths(currentMonth(today), -3);
   const first = column.sourceId === "SP500" ? addMonths(currentMonth(today), -(10 * 12 - 1)) : column.firstMonth;
   const from = first && first > start ? first : start;
   const to = end < lag ? end : lag;
   if (!first || from > to) return result;
-  return { ...result, status: "provider_error", message: `${provider} returned no observations for ${column.header} between ${from} and ${to}, where the series is published; the column is left blank.` };
+  const nothing = (a, b) => `${provider} returned no observations for ${column.header} between ${a} and ${b}, where the series is published`;
+  if (result.status === "ok" && !result.firstObserved && !Object.keys(result.flags).length) {
+    return { ...result, status: "provider_error", message: `${nothing(from, to)}; the column is left blank.` };
+  }
+  const explained = ym => ym in result.values || result.flags[ym] || result.failedRanges.some(r => ym >= r.start && ym <= r.end);
+  const gaps = [];
+  let gap = null;
+  for (const ym of monthRange(from, to)) {
+    if (explained(ym)) { gap = null; continue; }
+    if (!gap) gaps.push(gap = { start: ym, end: ym, months: 0 });
+    gap.end = ym;
+    gap.months += 1;
+  }
+  const failed = gaps.filter(g => g.months >= LONG_GAP_MONTHS).map(g => ({ start: g.start, end: g.end, reason: "provider_error", message: `${nothing(g.start, g.end)}.` }));
+  if (!failed.length) return result;
+  return { ...result, status: "partial", message: result.message || failed[0].message, failedRanges: [...result.failedRanges, ...failed] };
 }
 
 // The months a request for one series can return, after its first published month.
@@ -190,16 +214,17 @@ export function requestWindow(column, start, end, { today = new Date() } = {}) {
   return from > end ? null : { start: from, end };
 }
 
-// The reason a cell is blank, or null when it has a value.
-function cellReason(col, series, ym, current) {
+// The reason a cell is blank, or null when it has a value. `from` is the first month that
+// can be asked for: what is blank in any case is not blamed on a failed request.
+function cellReason(col, series, ym, current, from) {
   if (!series) return "cancelled";
+  if (col.kind === "daily_eom" && ym === current) return "incomplete_month";
+  if (ym in series.values) return null;
+  if (!from || ym < from) return "before_start";
   if (series.status !== "ok" && series.status !== "partial") return series.status;
   const failed = series.failedRanges.find(r => ym >= r.start && ym <= r.end);
   if (failed) return failed.reason;
-  if (col.kind === "daily_eom" && ym === current) return "incomplete_month";
-  if (ym in series.values) return null;
   if (series.flags[ym]) return series.flags[ym];
-  if (col.firstMonth && ym < col.firstMonth) return "before_start";
   if (!col.firstMonth && (!series.firstObserved || ym < series.firstObserved)) return "before_start";
   if (!series.lastObserved || ym > series.lastObserved) return "not_published";
   return "missing";
@@ -211,18 +236,54 @@ function cellReason(col, series, ym, current) {
 export function buildDataset({ start, end, seriesById, today = new Date(), retrievedAt = null }) {
   const months = monthRange(start, end);
   const current = currentMonth(today);
+  const from = SERIES.map(col => requestWindow(col, start, end, { today })?.start);
   const rows = months.map(ym => {
     const values = new Array(SERIES.length);
     const reasons = new Array(SERIES.length);
     SERIES.forEach((col, i) => {
       const s = seriesById[col.id];
-      const reason = cellReason(col, s, ym, current);
+      const reason = cellReason(col, s, ym, current, from[i]);
       values[i] = reason ? null : s.values[ym];
       reasons[i] = reason;
     });
     return { date: `${ym}-01`, values, reasons };
   });
   return { schema: "cpi.dataset.v1", start, end, months: months.length, rows, series: seriesById, today: current, retrievedAt };
+}
+
+// The blanks a failed request left: [{ col, id, reason, start, end, months }], one entry per
+// series and run of months.
+export function fetchFailures(dataset) {
+  const out = [];
+  SERIES.forEach((col, i) => {
+    let run = null;
+    for (const row of dataset.rows) {
+      const reason = FAILED.has(row.reasons[i]) ? row.reasons[i] : null;
+      if (!reason) { run = null; continue; }
+      const ym = row.date.slice(0, 7);
+      if (run?.reason !== reason) out.push(run = { col: col.col, id: col.id, reason, start: ym, end: ym, months: 0 });
+      run.end = ym;
+      run.months += 1;
+    }
+  });
+  return out;
+}
+
+// "columns B–F for 1993-01 to 2002-12 (Source temporarily unavailable)", for at most `limit` periods.
+export function describeFailures(failures, limit = 3) {
+  const groups = new Map();
+  for (const f of failures) {
+    const key = [f.start, f.end, f.reason].join();
+    if (!groups.has(key)) groups.set(key, { ...f, cols: [] });
+    groups.get(key).cols.push(f.col);
+  }
+  const letters = cols => {
+    const last = cols.at(-1);
+    const inARow = last.charCodeAt(0) - cols[0].charCodeAt(0) === cols.length - 1;
+    return cols.length > 2 && inARow ? `${cols[0]}–${last}` : cols.join(", ");
+  };
+  const text = [...groups.values()].map(g => `column${g.cols.length === 1 ? "" : "s"} ${letters(g.cols)} for ${g.start === g.end ? g.start : `${g.start} to ${g.end}`} (${REASONS[g.reason]})`);
+  return [...text.slice(0, limit), ...(text.length > limit ? [`and ${text.length - limit} more`] : [])].join("; ");
 }
 
 // Counts for the results header.
@@ -236,6 +297,7 @@ export function datasetStats(dataset) {
     });
   }
   const populatedSeries = SERIES.filter((_, i) => populated[i] > 0).map(c => c.id);
+  const failures = fetchFailures(dataset);
   return {
     months: dataset.rows.length,
     populatedSeries,
@@ -243,18 +305,21 @@ export function datasetStats(dataset) {
     populatedCells: populated.reduce((a, b) => a + b, 0),
     blankCells: Object.values(reasons).reduce((a, b) => a + b, 0),
     blankByReason: reasons,
+    failures,
+    failedCells: failures.reduce((n, f) => n + f.months, 0),
     perSeries: Object.fromEntries(SERIES.map((c, i) => [c.id, populated[i]])),
   };
 }
 
-// Canadian-only, US-only, complete or partial.
+// Canadian-only, US-only, complete or partial. Complete means that every series has data and
+// nothing that was asked for failed.
 export function coverageLabel(stats) {
   const canada = SERIES.filter(c => c.source === "statcan").some(c => stats.perSeries[c.id] > 0);
   const us = SERIES.filter(c => c.source === "fred").some(c => stats.perSeries[c.id] > 0);
   if (canada && !us) return "canadian_only";
   if (!canada && us) return "us_only";
   if (!canada && !us) return "empty";
-  return stats.unavailableSeries.length ? "partial" : "complete";
+  return stats.unavailableSeries.length || stats.failures.length ? "partial" : "complete";
 }
 
 /* ---------------------------------------------------------------- CSV */

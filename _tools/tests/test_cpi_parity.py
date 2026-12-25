@@ -157,6 +157,38 @@ def test_which_month_ends_are_final_is_one_rule_on_both_platforms():
     assert 60 < waiting < 190, waiting
 
 
+def test_years_left_out_by_a_source_are_found_by_one_rule():
+    rng = random.Random(1993)
+    cases = []
+    for _ in range(150):
+        key = rng.choice(list(ds.EXPECTED_STARTS))
+        start = f"{rng.randint(1913, 2024)}-{rng.randint(1, 12):02d}"
+        end = max(start, rng.choice([f"{rng.randint(1913, 2026)}-{rng.randint(1, 11):02d}", "2026-11"]))
+        months = list(ds.month_range(start, end))
+        missing = set()
+        for _ in range(rng.randint(0, 3)):
+            a = rng.randrange(len(months))
+            missing |= set(months[a:a + rng.choice([1, 11, 12, 13, 40, 120, 2000])])
+        first = ds.EXPECTED_STARTS[key] or "2016-12"
+        cases.append({"id": key, "start": start, "end": end, "values": {m: 1.0 for m in months if m >= first and m not in missing}})
+    browser = js({"op": "gaps", "today": TODAY.isoformat(), "cases": cases})
+    kinds = {"ok": 0, "partial": 0, "provider_error": 0}
+    for case, b in zip(cases, browser):
+        months = list(ds.month_range(case["start"], case["end"]))
+        rows = [{"date": ds.ym_to_date(m), **{k: 1.0 for k in cpi_config.SUPPORTED_IDS[1:]}, case["id"]: case["values"].get(m)} for m in months]
+        data = {k: {months[0]: 1.0} for k in cpi_config.SUPPORTED_IDS[1:]}
+        data[case["id"]] = case["values"]
+        kinds[b["status"]] += 1
+        if b["status"] == "provider_error":  # nothing at all: the desktop stops the download
+            with pytest.raises(ds.SourceError, match="no observations in an established historical interval"):
+                ds.validate_sources(data, case["start"], case["end"], TODAY)
+            continue
+        ds.validate_sources(data, case["start"], case["end"], TODAY)
+        assert [[a, z] for key, a, z in ds.long_gaps(rows, TODAY)] == b["gaps"], case
+        assert (b["status"] == "partial") is bool(b["gaps"])
+    assert min(kinds.values()) > 10, kinds
+
+
 def test_new_yorks_date_identical():
     rng = random.Random(7)
     base = datetime(2024, 1, 1, tzinfo=timezone.utc)

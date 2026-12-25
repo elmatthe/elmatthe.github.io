@@ -288,7 +288,10 @@ async function mockMarketData(context, mode = {}) {
 // deterministic data in the exact response shapes; every other external host is
 // aborted and recorded. `mode` flags (mutable): statcan409 (always HTTP 409),
 // statcanHold (Promise delaying every answer), gatewayDown, keyRejected,
-// fredFail ([FRED ids] answered 502), fredDisabled ([FRED ids]), gatewayHold.
+// fredFail ([FRED ids, or "ID first-day" for one window] answered 502), fredDisabled ([FRED
+// ids]), gatewayHold, statcanLocked ([first months of chunks answered 409]), statcanUnusable (how many
+// answers of an unexpected shape to give first), fredDailyTo ({ id: last published day }), now
+// (a clock function, for a test that also sets the browser's clock).
 const CPI_KEY = "cpitestkey0123456789cpitestkey01";
 const CPI_GATEWAY = "https://cpi-data-gateway.gateway.test";
 const STATCAN_FIRST = { 41690973: "1914-01", 41690914: "1992-01", 41691233: "1961-01", 41690924: "1992-01", 41692327: "1978-09" };
@@ -299,11 +302,11 @@ const ymAdd = (ym, n) => { const [y, m] = ym.split("-").map(Number); const t = y
 function monthsIn(from, to) { const out = []; for (let ym = from; ym <= to; ym = ymAdd(ym, 1)) out.push(ym); return out; }
 const cpiValue = (seed, ym, scale, decimals) => Number((scale * (1 + 0.002 * monthsIn("1913-01", ym).length + 0.01 * Math.sin(hash(seed + ym) % 100))).toFixed(decimals));
 
-function statcanBody(url) {
+function statcanBody(url, now) {
   const vectors = url.searchParams.get("vectorIds").split(",");
   const from = url.searchParams.get("startRefPeriod").slice(0, 7);
   const to = url.searchParams.get("endReferencePeriod").slice(0, 7);
-  const published = ymAdd(ymOf(Date.now()), -2); // CPI for month M is released in M+1
+  const published = ymAdd(ymOf(now), -2); // CPI for month M is released in M+1
   return JSON.stringify(vectors.map(v => ({
     status: "SUCCESS",
     object: { responseStatusCode: 0, productId: 18100004, coordinate: "2.2.0.0.0.0.0.0.0.0", vectorId: Number(v),
@@ -314,16 +317,16 @@ function statcanBody(url) {
   })));
 }
 
-function gatewayObservations(body) {
+function gatewayObservations(body, now, dailyTo = {}) {
   const { series_id: id, observation_start: start, observation_end: end } = body;
-  const published = ymAdd(ymOf(Date.now()), -1);
-  const first = FRED_FIRST[id] || ymAdd(ymOf(Date.now()), -120);
+  const published = ymAdd(ymOf(now), -1);
+  const first = FRED_FIRST[id] || ymAdd(ymOf(now), -120);
   const obs = [];
   if (FRED_DAILY.has(id)) {
-    for (let t = Date.parse(`${start}T00:00:00Z`); t <= Math.min(Date.parse(`${end}T00:00:00Z`), Date.now() - DAY); t += DAY) {
+    for (let t = Date.parse(`${start}T00:00:00Z`); t <= Math.min(Date.parse(`${end}T00:00:00Z`), now - DAY); t += DAY) {
       const d = new Date(t);
       const date = d.toISOString().slice(0, 10);
-      if (date.slice(0, 7) < first || ([0, 6].includes(d.getUTCDay()) && id !== "DFF")) continue;
+      if (date.slice(0, 7) < first || date > (dailyTo[id] || "9999") || ([0, 6].includes(d.getUTCDay()) && id !== "DFF")) continue;
       obs.push({ date, value: date.endsWith("-25") ? "." : (id === "SP500" ? 4000 + (t / DAY % 900) : id === "T10Y2Y" ? -0.4 + (t / DAY % 9) / 10 : 4 + (t / DAY % 7) / 10).toFixed(2) });
     }
   } else {
@@ -336,12 +339,14 @@ function gatewayObservations(body) {
 
 async function mockCpiSources(context, mode = {}) {
   const calls = { statcan: [], gateway: [], blocked: [] };
+  const now = () => (mode.now ? mode.now() : Date.now());
   await context.route(/^https:\/\/www150\.statcan\.gc\.ca\//, async route => {
     const url = new URL(route.request().url());
     calls.statcan.push(url.search);
     if (mode.statcanHold) await mode.statcanHold;
-    if (mode.statcan409) return route.fulfill({ status: 409, headers: CORS, body: "Conflict" });
-    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: statcanBody(url) });
+    if (mode.statcan409 || mode.statcanLocked?.includes(url.searchParams.get("startRefPeriod").slice(0, 7))) return route.fulfill({ status: 409, headers: CORS, body: "Conflict" });
+    if (mode.statcanUnusable > 0) { mode.statcanUnusable -= 1; return route.fulfill({ status: 200, headers: JSON_HEADERS, body: JSON.stringify({ message: "maintenance" }) }); }
+    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: statcanBody(url, now()) });
   });
   await context.route(/^https:\/\/[a-z0-9-]+\.gateway\.test\//, async route => {
     const req = route.request();
@@ -355,9 +360,9 @@ async function mockCpiSources(context, mode = {}) {
     const json = (status, payload) => route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(payload) });
     if (url.pathname === "/v1/health") return json(200, { status: "ok", service: "cpi-data-gateway", version: "test" });
     if (body?.api_key !== CPI_KEY || mode.keyRejected) return json(401, { error: { code: "key_rejected", message: "FRED rejected the key.", retryable: false } });
-    if (mode.fredFail?.includes(body.series_id)) return json(502, { error: { code: "upstream_unavailable", message: "FRED is temporarily unavailable.", retryable: true } });
+    if (mode.fredFail?.includes(body.series_id) || mode.fredFail?.includes(`${body.series_id} ${body.observation_start}`)) return json(502, { error: { code: "upstream_unavailable", message: "FRED is temporarily unavailable.", retryable: true } });
     if (mode.fredDisabled?.includes(body.series_id)) return json(403, { error: { code: "series_disabled", message: "This series is disabled by the gateway operator.", retryable: false } });
-    return json(200, gatewayObservations(body));
+    return json(200, gatewayObservations(body, now(), mode.fredDailyTo));
   });
   await context.route(url => {
     const u = new URL(url);

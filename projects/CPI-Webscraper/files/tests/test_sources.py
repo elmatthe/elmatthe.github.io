@@ -237,3 +237,38 @@ def test_yahoo_backfill_is_disabled_before_any_request(monkeypatch):
     with pytest.raises(ValueError, match='Yahoo Finance S&P 500 backfill'):
         app.download('2024-01', '2024-02', 'placeholder', 'model.xlsx')
     build.assert_not_called()
+
+
+def _rows(monkeypatch, start, end, missing, today=date(2026, 11, 3)):
+    """build_rows with every source complete, except the months in `missing` ({column id: (first, last)})."""
+    def values(key, a, b):
+        gap = missing.get(key, ('9999-99', '0000-00'))
+        return {m: 1.0 for m in ds.month_range(a, b) if m >= (ds.EXPECTED_STARTS[key] or '2016-11') and not gap[0] <= m <= gap[1]}
+    keys = {sid: key for source in (ds.STATCAN_VECTORS, ds.FRED_MONTHLY_SERIES, ds.FRED_DAILY_EOM_SERIES) for key, sid in source.items()}
+    monkeypatch.setattr(ds, 'fetch_statcan_vector_range', lambda vector, a, b, retries=3: values(keys[vector], a, b))
+    monkeypatch.setattr(ds, 'fetch_fred', lambda sid, a, b, key, daily=False, retries=3: values(keys[sid], a, b))
+    return ds.build_rows(start, end, 'placeholder', today=today)
+
+
+@pytest.mark.parametrize('gap,found', [
+    (('1993-01', '2002-12'), ('1993-01', '2002-12')),  # an answer that was accepted, but had nothing for ten years
+    (('2020-01', '2020-12'), ('2020-01', '2020-12')),
+    (('2020-01', '2020-11'), None),                    # eleven months: said by the blank cells only
+    (('1914-01', '1914-12'), ('1914-01', '1914-12')),  # from the month the series begins
+    (('2025-09', '2026-11'), ('2025-09', '2026-08')),  # the last three months may simply not be out yet
+    (('2025-10', '2026-11'), None),
+])
+def test_a_year_left_out_of_an_answer_is_named(monkeypatch, gap, found):
+    rows = _rows(monkeypatch, '1913-01', '2026-11', {'ca_cpi_headline_nsa': gap})
+    assert ds.long_gaps(rows, date(2026, 11, 3)) == ([] if found is None else [('ca_cpi_headline_nsa', *found)])
+
+
+def test_expected_blanks_are_no_gaps(monkeypatch):
+    """Months before a series begins, S&P 500 before FRED's ten years, and a range too recent to judge."""
+    assert ds.long_gaps(_rows(monkeypatch, '1913-01', '2026-11', {}), date(2026, 11, 3)) == []
+    assert ds.long_gaps(_rows(monkeypatch, '1950-01', '1952-12', {}), date(2026, 11, 3)) == []
+    rows = _rows(monkeypatch, '2015-01', '2026-11', {'us_sp500_eom': ('2018-01', '2019-06')})
+    assert ds.long_gaps(rows, date(2026, 11, 3)) == [('us_sp500_eom', '2018-01', '2019-06')]
+    headers = {c.id: c.header for c in load_config(ROOT/'scripts/config-default.toml').columns}
+    note = ds.gap_note(ds.long_gaps(rows, date(2026, 11, 3)), headers)
+    assert 'SP by month US for 2018-01 to 2019-06' in note and 'try again' in note.lower() and 'merged' in note

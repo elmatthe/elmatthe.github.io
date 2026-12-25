@@ -109,14 +109,16 @@ async function readBounded(response, maxBytes) {
 
 // GET (or, with `body`, POST) a URL and return { status, ok, text, headers }. Network
 // failures, timeouts and aborts become DataError; HTTP error statuses are returned for
-// the caller to judge. Requests never carry cookies or a referrer.
-export async function fetchText(url, { fetchImpl = globalThis.fetch, signal, timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, headers = {}, provider = null, body = undefined } = {}) {
+// the caller to judge. Requests never carry cookies or a referrer. `cache` is fetch's cache
+// mode ("reload" asks the server past the browser's own copy).
+export async function fetchText(url, { fetchImpl = globalThis.fetch, signal, timeoutMs = DEFAULT_TIMEOUT_MS, maxBytes = DEFAULT_MAX_BYTES, headers = {}, provider = null, body = undefined, cache = undefined } = {}) {
   if (signal?.aborted) throw new DataError("Request cancelled.", { kind: "aborted", provider });
   const timer = linkSignals(signal, timeoutMs);
   try {
     let response;
     try {
       const init = { signal: timer.signal, credentials: "omit", referrerPolicy: "no-referrer", headers: { Accept: "application/json", ...headers } };
+      if (cache !== undefined) init.cache = cache;
       if (body !== undefined) Object.assign(init, { method: "POST", body, cache: "no-store" });
       response = await fetchImpl(url, init);
     } catch (error) {

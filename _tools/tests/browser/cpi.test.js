@@ -7,6 +7,7 @@
 // failure, Statistics Canada's 409 update window, cancel, the grouped twelve-month
 // preview (tabs, keyboard, pagination, jump), the full nineteen-column CSV, a 1913-to-
 // today range (DOM stays at twelve rows), console errors, and no horizontal scrolling.
+// Partly failed fetches and month-end values: cpi-coverage.test.js.
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -17,9 +18,10 @@ const PAGE = `${SITE_URL}/projects/cpi-webscraper/`;
 const OUT = fs.mkdtempSync(path.join(os.tmpdir(), "cpi-test-"));
 const HEADERS = "Date,Headline CPI - Unadjusted CDN,Headline CPI - Seasonally Adjusted CDN,Core CPI - Unadjusted CDN,Core CPI - Seasonally Adjusted CDN,Alberta CPI - Unadjusted CDN,Headline CPI - Unadjusted US,Headline CPI - Seasonally Adjusted US,Core CPI - Unadjusted US,Core CPI - Seasonally Adjusted US,Unemployment Rate - Seasonally Adjusted US,Monthly Effective Fed Fund Rate US,Monthly Fed Fund Rate - EOP US,SP by month US,10yr vs 2yr US,10-Year Treasury Yield - Monthly Average US,2-Year Treasury Yield - Monthly Average US,PCE - Seasonally Adjusted US,Core PCE - Seasonally Adjusted US";
 const WIDTHS = [320, 360, 390, 768, 853, 911, 1093, 1280, 1366, 1440, 1920];
-const now = new Date();
-const CURRENT = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-const monthsFrom = (y, m) => (now.getFullYear() - y) * 12 + (now.getMonth() + 1 - m) + 1;
+// The page counts months by New York's date, whatever the time zone of the computer.
+const [YEAR, MONTH] = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit" }).formatToParts(new Date()).filter(p => p.type !== "literal").map(p => Number(p.value));
+const CURRENT = `${YEAR}-${String(MONTH).padStart(2, "0")}`;
+const monthsFrom = (y, m) => (YEAR - y) * 12 + (MONTH - m) + 1;
 
 async function open(browser, mode = {}, { gateway = false, width = 1280 } = {}) {
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width, height: 900 } });
@@ -63,7 +65,7 @@ const headerTexts = page => page.$$eval("#cpiPanel thead th", ths => ths.map(t =
     await page.check('input[name="cpiMode"][value="range"]');
     check(await page.locator("#cpiYear2").isVisible() && /^Start Year \(YYYY\)$/.test(await page.locator("#cpiYearL").innerText()) && await page.locator('label[for="cpiMonth2"]').innerText() === "End Month (1–12)", "date range: Start and End inputs with the desktop labels");
     check(await page.locator("#cpiCsv").isDisabled(), "no CSV before a fetch");
-    for (const [y, m, y2, m2, why] of [["2024", "13", "2024", "12", /start month/], ["24", "1", "2024", "2", /start month/], ["2024", "5", "2024", "4", /End date must be after start date/], ["2024", "1", "2024", "", /end month/], ["1900", "1", "1910", "1", /ends before January 1913/], [String(now.getFullYear() + 1), "1", String(now.getFullYear() + 1), "2", /in the future/]]) {
+    for (const [y, m, y2, m2, why] of [["2024", "13", "2024", "12", /start month/], ["24", "1", "2024", "2", /start month/], ["2024", "5", "2024", "4", /End date must be after start date/], ["2024", "1", "2024", "", /end month/], ["1900", "1", "1910", "1", /ends before January 1913/], [String(YEAR + 1), "1", String(YEAR + 1), "2", /in the future/]]) {
       await range(page, y, m, y2, m2);
       await page.click("#cpiFetch");
       check(why.test(await page.locator("#cpiDateError").innerText()) && calls.statcan.length === 0, `invalid input refused before any request: ${y}-${m} to ${y2}-${m2}`);
@@ -86,7 +88,7 @@ const headerTexts = page => page.$$eval("#cpiPanel thead th", ths => ths.map(t =
     const rows1 = await tableRows(page);
     check(rows1.length === 1 && rows1[0][0] === "2024-03-01" && rows1[0].slice(1).every(v => /^\d+\.\d$/.test(v)), `single month: one row, five Canadian values (${rows1[0]})`);
     await range(page, 2023, 1, 2026, CURRENT.slice(5) === "01" ? 1 : 1);
-    await range(page, 2023, 1, now.getFullYear(), now.getMonth() + 1);
+    await range(page, 2023, 1, YEAR, MONTH);
     await fetchNow(page);
     const months = monthsFrom(2023, 1);
     check(new RegExp(`Fetched ${months} months`).test(await page.locator("#cpiStatus").innerText()), `range: ${months} months fetched`);
@@ -112,7 +114,7 @@ const headerTexts = page => page.$$eval("#cpiPanel thead th", ths => ths.map(t =
     const { context, page, calls, net } = await open(browser, {}, { gateway: true });
     check(/Needs your FRED key/.test(await page.locator("#cpiFredBadge").innerText()) && await page.locator("#cpiKey").isEnabled(), "with a gateway: the key field is offered");
     await page.fill("#cpiKey", "NOT-A-KEY");
-    await range(page, 2023, 1, now.getFullYear(), now.getMonth() + 1);
+    await range(page, 2023, 1, YEAR, MONTH);
     await page.click("#cpiFetch");
     check(/not a FRED API key/.test(await page.locator("#cpiKeyError").innerText()) && calls.statcan.length + calls.gateway.length === 0, "a malformed key is refused before any request");
     await page.fill("#cpiKey", CPI_KEY);
@@ -238,7 +240,7 @@ const headerTexts = page => page.$$eval("#cpiPanel thead th", ths => ths.map(t =
   {
     const { context, page, calls, net } = await open(browser, {}, { gateway: true });
     await page.fill("#cpiKey", CPI_KEY);
-    await range(page, 1913, 1, now.getFullYear(), now.getMonth() + 1);
+    await range(page, 1913, 1, YEAR, MONTH);
     const t0 = Date.now();
     await fetchNow(page);
     const seconds = (Date.now() - t0) / 1000;

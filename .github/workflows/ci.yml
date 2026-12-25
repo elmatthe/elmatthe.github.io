@@ -140,6 +140,9 @@ jobs:
       - name: CPI Web Scraper web app
         working-directory: _tools/tests/browser
         run: node cpi.test.js
+      - name: CPI Web Scraper web app, failed parts and month ends (mocked sources)
+        working-directory: _tools/tests/browser
+        run: node cpi-coverage.test.js
       # The market-data gateway's Worker code runs in this job with synthetic Yahoo
       # answers; the deployed gateway and Yahoo Finance are never contacted.
       - name: Yahoo Finance through the data gateway in the Rebalancer and Stock web apps

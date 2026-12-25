@@ -10,7 +10,7 @@ the way to write into an existing Excel model.
 Code: `assets/js/cpi/` (browser), `_services/cpi-data-gateway/` (gateway Worker; deployment
 steps in its `README.md`). Tests: `_tools/tests/unit/cpi-engine.test.mjs`,
 `_tools/tests/unit/gateway.test.mjs`, `_tools/tests/test_cpi_parity.py`,
-`_tools/tests/browser/cpi.test.js`.
+`_tools/tests/browser/cpi.test.js` and `cpi-coverage.test.js`.
 
 ## 1. Owner decisions implemented
 

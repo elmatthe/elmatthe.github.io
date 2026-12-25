@@ -106,6 +106,7 @@ node stock-files.test.js  # Stock web app: files with holes, old prices, half-fi
 node rebalancer.test.js   # Rebalancer web app: official FX, provenance, visitor key, failures, exports
 node montecarlo.test.js   # Monte Carlo web app, seeded runs, no network, exports
 node cpi.test.js          # CPI web app: Canadian-only, mocked gateway, failures, 12-month pages, CSV, layout
+node cpi-coverage.test.js # CPI web app: partly failed fetches and their recovery, month-end values around the end of a month
 node freesource.test.js   # Yahoo Finance in the Rebalancer and Stock apps against the real gateway code (Yahoo mocked)
 node sources.test.js      # the ordered source list: drag/keyboard reordering, persistence, keys, fallback chain, stale data, phone width
 PYTHON=python node exports.test.js  # every export file of the four apps read back and recomputed (needs openpyxl and numpy)

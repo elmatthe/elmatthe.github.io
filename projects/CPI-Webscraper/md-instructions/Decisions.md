@@ -1,5 +1,11 @@
 # CPI-Webscraper — Decisions
 
+## 011 — A year left out by a source is named, not refused — 2026-12-25 — Claude Code
+
+The download stops when a source fails, or has nothing at all for a period in which the series is published. In between lies an answer that is accepted but lacks a long stretch. In the canonical workbook's history no gap is longer than one month (October 2025), so twelve months or more without a value, after the series began and more than three months ago, are treated as a fault of the source.
+
+It is a note in the completion message, not a refusal: a merge keeps the stored values, the other columns are good, and a series the source has ended would otherwise block every long download for good. The web app uses the same rule and calls such a dataset partial.
+
 ## 010 — A month-end value needs proof that the month's end is published — 2026-12-25 — Claude Code
 
 M, N and O hold the last daily value of a month. Until now the previous month counted as finished once the PC's date was the 1st, so a value from two or three days before the month's end was written as final. The rule is now about what FRED has published, not about the calendar:

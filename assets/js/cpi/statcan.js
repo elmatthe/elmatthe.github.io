@@ -10,8 +10,10 @@
 // Bounded retries (three attempts) for HTTP 409 (tables locked during the daily update,
 // usually 00:00-08:30 Eastern), 429, 5xx and network failures; a failed chunk marks
 // only its own months as unavailable, so the rest of the data is kept. Responses are
-// validated (vector IDs, monthly reference periods, values, units scale) and cached in
-// this page only for 30 minutes, the lifetime WDS itself sets with Cache-Control.
+// validated (vector IDs, monthly reference periods, values, units scale). Only an accepted
+// answer is cached, in this page, for 30 minutes: the lifetime WDS itself sets with
+// Cache-Control. That header also lets the browser keep an unusable answer, so after one the
+// next request goes past the browser's copy.
 
 import { STATCAN_SERIES } from "./schema.js";
 import { addMonths, monthsBetween } from "./dates.js";
@@ -38,20 +40,33 @@ export const statcanUrl = (chunk, base = STATCAN_WDS_BASE) =>
   `${base}/getDataFromVectorByReferencePeriodRange?vectorIds=${chunk.vectors.join(",")}&startRefPeriod=${chunk.start}-01&endReferencePeriod=${chunk.end}-01`;
 
 export function createStatcanClient({ fetchImpl = globalThis.fetch?.bind(globalThis), sleep, now = () => Date.now(), base = STATCAN_WDS_BASE, spacingMs = 250, retryBaseMs = 1000 } = {}) {
-  const cache = new Map(); // url -> { at, body }
+  const cache = new Map(); // url -> { at, parsed }: accepted answers only
+  const unusable = new Set(); // urls whose last answer was not accepted
 
-  async function getChunk(chunk, { signal, force }) {
+  // { parsed, at, cached }; onRequest is called for every request sent, repeats included.
+  async function getChunk(chunk, { signal, force, onRequest }) {
     const url = statcanUrl(chunk, base);
     const hit = cache.get(url);
-    if (!force && hit && now() - hit.at < CACHE_MS) return { body: hit.body, cached: true };
-    const body = await withRetry(async () => {
-      const res = await fetchText(url, { fetchImpl, signal, timeoutMs: 30000, maxBytes: 8 * 1024 * 1024, provider: "Statistics Canada" });
-      if (res.status === 409) throw new DataError(UPDATE_WINDOW, { kind: "unavailable", status: 409, provider: "Statistics Canada" });
-      if (!res.ok) throw httpError(res.status, { provider: "Statistics Canada", headers: res.headers, text: res.text });
-      try { return JSON.parse(res.text); } catch (_) { throw new DataError("Statistics Canada returned a response that is not JSON.", { kind: "invalid", provider: "Statistics Canada" }); }
+    if (!force && hit && now() - hit.at < CACHE_MS) return { ...hit, cached: true };
+    const res = await withRetry(async () => {
+      onRequest();
+      const answer = await fetchText(url, { fetchImpl, signal, timeoutMs: 30000, maxBytes: 8 * 1024 * 1024, provider: "Statistics Canada", cache: force || unusable.has(url) ? "reload" : undefined });
+      if (answer.status === 409) throw new DataError(UPDATE_WINDOW, { kind: "unavailable", status: 409, provider: "Statistics Canada" });
+      if (!answer.ok) throw httpError(answer.status, { provider: "Statistics Canada", headers: answer.headers, text: answer.text });
+      return answer;
     }, { retries: 2, baseMs: retryBaseMs, maxDelayMs: 8000, signal, ...(sleep ? { sleep } : {}) });
-    cache.set(url, { at: now(), body });
-    return { body, cached: false };
+    const at = now();
+    cache.delete(url);
+    unusable.add(url); // until it has passed every check
+    let body;
+    try { body = JSON.parse(res.text); } catch (_) { throw new DataError("Statistics Canada returned a response that is not JSON.", { kind: "invalid", provider: "Statistics Canada" }); }
+    const parsed = normalizeStatcanResponse(body, chunk);
+    // A series without a single observation can be a passing fault, so that answer is used but not kept.
+    if (Object.values(parsed).every(s => Object.keys(s.values).length || Object.keys(s.flags).length)) {
+      unusable.delete(url);
+      cache.set(url, { at, parsed });
+    }
+    return { parsed, at, cached: false };
   }
 
   // Fetches start..end for the five vectors. Never throws for a source failure: each
@@ -62,13 +77,14 @@ export function createStatcanClient({ fetchImpl = globalThis.fetch?.bind(globalT
     const acc = Object.fromEntries(STATCAN_SERIES.map(c => [c.id, { values: {}, flags: {}, failedRanges: [], revised: 0, preliminary: 0, latestRelease: null }]));
     let requests = 0;
     let cachedCount = 0;
+    let oldest = null; // when the oldest answer used was retrieved
     for (const [i, chunk] of chunks.entries()) {
       onProgress?.({ done: i, total: chunks.length, label: `Statistics Canada ${chunk.start} to ${chunk.end}` });
       let failure = null;
       try {
-        const { body, cached } = await getChunk(chunk, { signal, force });
-        if (cached) cachedCount += 1; else requests += 1;
-        const parsed = normalizeStatcanResponse(body, chunk);
+        const { parsed, at, cached } = await getChunk(chunk, { signal, force, onRequest: () => { requests += 1; } });
+        if (cached) cachedCount += 1;
+        if (oldest === null || at < oldest) oldest = at;
         for (const col of chunk.columns) {
           const part = parsed[col.sourceId];
           Object.assign(acc[col.id].values, part.values);
@@ -79,7 +95,6 @@ export function createStatcanClient({ fetchImpl = globalThis.fetch?.bind(globalT
         }
       } catch (error) {
         if (error?.kind === "aborted" || signal?.aborted) throw new DataError("Request cancelled.", { kind: "aborted" });
-        requests += 1;
         failure = error instanceof DataShapeError
           ? { reason: "provider_error", message: `Statistics Canada returned an unexpected response (${error.message}).` }
           : error?.status === 409 || ["unavailable", "network", "timeout", "rate_limited"].includes(error?.kind)
@@ -91,7 +106,7 @@ export function createStatcanClient({ fetchImpl = globalThis.fetch?.bind(globalT
     }
     onProgress?.({ done: chunks.length, total: chunks.length, label: "Statistics Canada" });
     const series = {};
-    const retrievedAt = new Date(now()).toISOString();
+    const retrievedAt = new Date(oldest ?? now()).toISOString();
     for (const col of STATCAN_SERIES) {
       const a = acc[col.id];
       const notes = [];

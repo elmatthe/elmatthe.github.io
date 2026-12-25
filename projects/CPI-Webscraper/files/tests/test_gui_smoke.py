@@ -154,3 +154,14 @@ def test_one_date_from_the_click_to_the_workbook(window, monkeypatch):
     assert ds.INCOMPLETE_MONTH_NOTE in w.ui.status.get()
     assert pump(w.root, 5, lambda: seen)
     assert seen[0][:2] == ("2026-11", "2026-11") and seen[0][-1] == date(2026, 11, 30)
+
+
+def test_years_left_out_by_a_source_are_named(window, monkeypatch):
+    columns = [SimpleNamespace(id="ca_cpi_headline_nsa", header="My CPI")]
+    stats = {"kept": 0, "updated": 1, "added": 0, "preserved": 0, "rows": 1, "gaps": [("ca_cpi_headline_nsa", "1993-01", "2002-12")]}
+    monkeypatch.setattr(app, "download", lambda *a: ([{}], SimpleNamespace(sheet_name="CPI_Downloader", columns=columns), stats))
+    w = window
+    w.ui.remember.set(False)
+    w.ui.start()
+    assert pump(w.root, 5, lambda: w.shown)
+    assert "My CPI for 1993-01 to 2002-12" in w.shown[0]

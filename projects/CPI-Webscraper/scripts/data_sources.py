@@ -2,6 +2,7 @@
 from datetime import date, datetime, timedelta, timezone
 from dateutil.relativedelta import relativedelta
 from dateutil.tz import gettz
+from itertools import groupby
 import math
 import re
 import time
@@ -41,6 +42,9 @@ EXPECTED_STARTS = {
     'us_treasury_10y_avg': '1953-04', 'us_treasury_2y_avg': '1976-06',
     'us_pce_sa': '1959-01', 'us_core_pce_sa': '1959-01',
 }
+# In the real histories no gap is longer than one month (October 2025, when US agencies were
+# closed). A year without a single value is a fault of the source, not its coverage.
+LONG_GAP_MONTHS = 12
 YAHOO_CHART_URL = 'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC'
 YAHOO_ERROR = 'Optional Yahoo historical backfill is unavailable or inconsistent; workbook was not touched.'
 # FRED publishes SP500 to 0.01 index points. 120 completed live overlap months
@@ -407,13 +411,46 @@ def fetch_fred_daily_eom(series_id, start_ym, end_ym, api_key, max_retries=3):
     return fetch_fred(series_id,start_ym,end_ym,api_key,True,max_retries)
 
 
+def established_months(key, start, end, today):
+    """(first, last) month of start..end in which a series is certainly published, or None: after
+    it began and more than three months ago (release lag). FRED's S&P 500 begins ten years back."""
+    lag_boundary = (today.replace(day=1) - relativedelta(months=3)).isoformat()[:7]
+    first = EXPECTED_STARTS[key] or (today - relativedelta(years=10, months=-1)).isoformat()[:7]
+    start, end = max(start, first), min(end, lag_boundary)
+    return (start, end) if start <= end else None
+
+
+def long_gaps(rows, today=None):
+    """[(column id, first month, last month)]: a year or more without a value although the series is
+    published. The source answered, but left those months out."""
+    today = today or eastern_today()
+    months = [row['date'].isoformat()[:7] for row in rows]
+    gaps = []
+    for key in SUPPORTED_IDS[1:]:
+        span = established_months(key, months[0], months[-1], today) if months else None
+        if span is None:
+            continue
+        inside = [(ym, row[key] is None) for ym, row in zip(months, rows) if span[0] <= ym <= span[1]]
+        for blank, run in groupby(inside, key=lambda item: item[1]):
+            run = [ym for ym, _ in run]
+            if blank and len(run) >= LONG_GAP_MONTHS:
+                gaps.append((key, run[0], run[-1]))
+    return gaps
+
+
+def gap_note(gaps, headers):
+    """What to say about long_gaps; `headers` is {column id: header}."""
+    which = '; '.join(f'{headers[key]} for {first} to {last}' for key, first, last in gaps)
+    return (f'Missing although the series is published: {which}. The source answered without these months. When months are '
+            'merged, values already stored there are kept. Try again later.')
+
+
 def validate_sources(data, start, end, today=None):
     if set(data) != set(SUPPORTED_IDS[1:]):
         raise SourceError('Incomplete source collection; workbook was not touched.')
     # An empty historical interval after inception is suspicious; allow recent release lag.
     # Uses the same "today" as the range clamp and the unfinished-month blanking.
     today = today or eastern_today()
-    lag_boundary = (today.replace(day=1) - relativedelta(months=3)).isoformat()[:7]
     for key, observations in data.items():
         if not isinstance(observations, dict):
             raise SourceError('Invalid source collection; workbook was not touched.')
@@ -422,10 +459,7 @@ def validate_sources(data, start, end, today=None):
             if not start <= ym <= end:
                 raise SourceError('Source returned dates outside the requested range.')
             numeric(value)
-        first = EXPECTED_STARTS[key]
-        if key == 'us_sp500_eom':
-            first = (today - relativedelta(years=10, months=-1)).isoformat()[:7]
-        if not observations and first and max(start, first) <= min(end, lag_boundary):
+        if not observations and established_months(key, start, end, today):
             raise SourceError('A required source returned no observations in an established historical interval; workbook was not touched.')
 
 

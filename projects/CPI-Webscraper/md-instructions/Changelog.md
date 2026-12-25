@@ -10,6 +10,8 @@
 - The current month and date are New York's instead of the PC's: in Tokyo on the morning of 1 December, New York had
   not closed on 30 November. The same date is used from the click to the workbook.
 - The merge is unchanged: a stored value is kept when the download has none for it.
+- **A year or more left out by a source is named.** An answer can be well formed and still lack ten years of a series;
+  those cells stayed blank without a word. The completion message now names the column and the months.
 
 ## Unreleased — 2026-12-24 (merge data integrity)
 - **Merging no longer erases stored values.** A cell the download has no value for keeps the stored value; before,
