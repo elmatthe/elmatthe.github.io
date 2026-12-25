@@ -13,7 +13,7 @@
 // 30 minutes.
 
 import { COLUMNS, SERIES, GROUPS, FRED_SERIES, STATCAN_SERIES, byId } from "./schema.js";
-import { addMonths, currentMonth, parseMonths } from "./dates.js";
+import { addMonths, currentMonth, easternDate, parseMonths } from "./dates.js";
 import * as E from "./engine.js";
 import { createStatcanClient } from "./statcan.js";
 import { createFredClient, resolveGateway, validFredKey } from "./fred.js";
@@ -22,7 +22,7 @@ import { downloadBlob } from "../shared/export-files.js";
 const KEY_SLOT = "cpi.fredKey.v1";
 const SHORT = {
   no_key: "No FRED key", gateway_unavailable: "Gateway unavailable", gateway_not_configured: "No gateway yet",
-  not_published: "Not published", before_start: "Before series", incomplete_month: "Month not over",
+  not_published: "Not published", before_start: "Before series", incomplete_month: "Month not over", not_final: "Not final yet",
   source_unavailable: "Unavailable", restricted: "Restricted", provider_error: "Source error",
   key_rejected: "Key rejected", missing: "No value", cancelled: "Not fetched",
 };
@@ -33,6 +33,7 @@ const LONG = {
   not_published: "After the latest month the source has published (for example the current month's CPI before its release).",
   before_start: "Before the series begins, or (S&P 500) before the roughly ten years FRED publishes.",
   incomplete_month: "The current month is not over: end-of-month values (DFF, S&P 500, 10Y–2Y) are left blank so a mid-month value is never shown as month-end.",
+  not_final: "The month is over, but FRED has not published a value for its last day or a later one yet, so the month-end value is not known. Fetch again in a day or two.",
   source_unavailable: "The source was temporarily unavailable after three attempts (for example Statistics Canada's overnight update, HTTP 409, or a rate limit). Try again later.",
   restricted: "Restricted: suppressed by Statistics Canada (x) or switched off by the gateway operator.",
   provider_error: "The source answered with something unexpected, so the values were not used.",
@@ -156,9 +157,10 @@ function init() {
     $("cpiDateError").textContent = "";
     $("cpiKeyError").textContent = "";
     [els.year, els.month, els.year2, els.month2, els.key].forEach(i => i.removeAttribute("aria-invalid"));
+    const today = easternDate(); // one date for the whole fetch, also when midnight passes meanwhile
     let range;
     try {
-      range = parseMonths(mode(), els.year.value, els.month.value, els.year2.value, els.month2.value);
+      range = parseMonths(mode(), els.year.value, els.month.value, els.year2.value, els.month2.value, { today });
     } catch (error) {
       $("cpiDateError").textContent = error.message;
       const which = /end month/.test(error.message) ? [els.year2, els.month2] : /start month|month as/.test(error.message) ? [els.year, els.month] : [els.year, els.month, els.year2, els.month2];
@@ -186,13 +188,13 @@ function init() {
     try {
       const [sc, fr] = await Promise.all([
         statcan.fetchRange(range.start, range.end, { signal, onProgress: p => { Object.assign(parts[0], p); progress(parts); } }),
-        useFred ? fred.fetchRange(range.start, range.end, key, { signal, onProgress: p => { Object.assign(parts[1], p); progress(parts); } }) : Promise.resolve(null),
+        useFred ? fred.fetchRange(range.start, range.end, key, { signal, today, onProgress: p => { Object.assign(parts[1], p); progress(parts); } }) : Promise.resolve(null),
       ]);
       if (signal.aborted) return;
       const seriesById = { ...sc.series };
       for (const c of FRED_SERIES) seriesById[c.id] = fr ? fr.series[c.id] : E.failedSeries(fredReason, LONG[fredReason]);
-      for (const c of SERIES) seriesById[c.id] = E.flagEmptyHistory(seriesById[c.id], c, range.start, range.end);
-      state.dataset = E.buildDataset({ start: range.start, end: range.end, seriesById, retrievedAt: sc.retrievedAt });
+      for (const c of SERIES) seriesById[c.id] = E.flagEmptyHistory(seriesById[c.id], c, range.start, range.end, { today });
+      state.dataset = E.buildDataset({ start: range.start, end: range.end, seriesById, today, retrievedAt: sc.retrievedAt });
       state.stats = E.datasetStats(state.dataset);
       state.run = { range, sc, fr, fredReason, keyUsed: Boolean(fr) };
       state.fredOutcome = fr?.stopped?.reason || null;

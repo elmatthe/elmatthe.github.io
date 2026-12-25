@@ -5,12 +5,13 @@
 // Conventions (identical to projects/CPI-Webscraper/scripts/data_sources.py):
 //   * monthly series are used as published, keyed to the first day of the month;
 //   * DFF, SP500 and T10Y2Y keep the latest valid daily observation of each calendar
-//     month (independent of response order), and are blank for the current month;
+//     month (independent of response order), and are blank for the current month and for
+//     a month whose end the source has not published yet;
 //   * nothing is interpolated, forward-filled or substituted; history before a series
 //     begins stays blank; a missing observation is blank, never zero.
 
 import { COLUMNS, SERIES, HEADERS, MIN_MONTH, byId } from "./schema.js";
-import { addMonths, currentMonth, monthRange } from "./dates.js";
+import { addDays, addMonths, currentMonth, lastDayOfMonth, monthRange } from "./dates.js";
 
 // Why a cell is blank. Shown in the preview; the CSV leaves every one of them empty.
 export const REASONS = Object.freeze({
@@ -20,6 +21,7 @@ export const REASONS = Object.freeze({
   not_published: "Not published yet",
   before_start: "Before the series begins",
   incomplete_month: "Month not finished",
+  not_final: "Month-end value not published yet",
   source_unavailable: "Source temporarily unavailable",
   restricted: "Restricted",
   provider_error: "Provider error",
@@ -63,9 +65,34 @@ export function reduceDailyEom(observations) {
   return Object.fromEntries([...latest].map(([ym, [, v]]) => [ym, v]));
 }
 
+// The last day of a month a daily series can have a value for. Holidays are not known here.
+export function lastExpectedDay(column, ym) {
+  const last = lastDayOfMonth(ym);
+  if (column.everyDay) return last;
+  const weekday = new Date(`${last}T00:00:00Z`).getUTCDay();
+  return addDays(last, weekday === 6 ? -1 : weekday === 0 ? -2 : 0);
+}
+
+// data_sources.month_end_values: daily observations -> { values, flags } for the months up to
+// `lastMonth`. A month's end is known only once the source has a value for the last expected
+// day or for a later one, however long ago the month ended; until then the month is flagged.
+// A missing value (".") is no proof: it also stands for a day that is not published yet.
+export function monthEndValues(observations, column, lastMonth) {
+  const reduced = reduceDailyEom(observations);
+  const newest = observations.reduce((day, [date, v]) => (v !== null && v !== undefined && date > day ? date : day), "");
+  const values = {};
+  const flags = {};
+  for (const [ym, v] of Object.entries(reduced)) {
+    if (ym > lastMonth) continue;
+    if (newest >= lastExpectedDay(column, ym)) values[ym] = v;
+    else flags[ym] = "not_final";
+  }
+  return { values, flags };
+}
+
 // A source series as the engine needs it:
 //   { status: "ok" | <REASONS key>, message, values: { YYYY-MM: number },
-//     flags: { YYYY-MM: "missing" | "restricted" }, firstObserved, lastObserved,
+//     flags: { YYYY-MM: "missing" | "restricted" | "not_final" }, firstObserved, lastObserved,
 //     failedRanges: [{ start, end, reason, message }], notes: [] }
 export function seriesResult({ status = "ok", message = null, values = {}, flags = {}, failedRanges = [], notes = [], source = null } = {}) {
   const months = Object.keys(values).sort();
@@ -76,17 +103,18 @@ export const failedSeries = (status, message) => seriesResult({ status, message 
 
 // FRED observations ([{ date, value: "1.23" | "." | null }], as the gateway returns
 // them) for one series and window -> { values, flags } after the desktop's checks:
-// dates inside the window, no duplicates, first-of-month for monthly series.
-export function normalizeFredObservations(observations, { kind, start, end }) {
+// dates inside the window, no duplicates, first-of-month for monthly series. A daily
+// series' window reaches past `lastMonth`, the last month asked for.
+export function normalizeFredObservations(observations, { column, start, end, lastMonth }) {
   if (!Array.isArray(observations)) throw new DataShapeError("observations are not a list");
   const rows = [];
   for (const o of observations) {
     const date = isoDate(o?.date);
-    if (!date || date < start || date > end || (kind === "monthly" && !date.endsWith("-01"))) throw new DataShapeError("observation outside the requested window");
+    if (!date || date < start || date > end || (column.kind === "monthly" && !date.endsWith("-01"))) throw new DataShapeError("observation outside the requested window");
     const raw = o.value;
     rows.push([date, raw === null || raw === "." ? null : numeric(raw)]);
   }
-  if (kind === "daily_eom") return { values: reduceDailyEom(rows), flags: {} };
+  if (column.kind === "daily_eom") return monthEndValues(rows, column, lastMonth);
   const values = {};
   const flags = {};
   const seen = new Set();

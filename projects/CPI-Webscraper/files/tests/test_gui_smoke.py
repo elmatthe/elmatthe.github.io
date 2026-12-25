@@ -7,6 +7,7 @@ the FRED key is saved only when "Remember" is ticked. Excel is never started.
 import os
 import sys
 import time
+from datetime import date
 from types import SimpleNamespace
 
 import pytest
@@ -57,7 +58,7 @@ def window(monkeypatch):
 
 
 def test_download_runs_on_a_worker_and_reports_the_merge(window, monkeypatch):
-    def fake_download(start, end, key, workbook, csv_path, replace, progress, cancel):
+    def fake_download(start, end, key, workbook, csv_path, replace, progress, cancel, today):
         for i in range(1, 4):
             progress(i, 3, "FRED GS10")
             time.sleep(0.05)
@@ -76,7 +77,7 @@ def test_download_runs_on_a_worker_and_reports_the_merge(window, monkeypatch):
 
 
 def test_remember_saves_the_key_and_cancel_stops(window, monkeypatch):
-    def slow_download(start, end, key, workbook, csv_path, replace, progress, cancel):
+    def slow_download(start, end, key, workbook, csv_path, replace, progress, cancel, today):
         for i in range(50):
             if cancel():
                 raise ds.Cancelled("Download cancelled; workbook was not touched.")
@@ -126,3 +127,30 @@ def test_the_unfinished_month_note_follows_the_run_not_the_clock(window, monkeyp
     w.ui.start()
     assert pump(w.root, 5, lambda: w.shown)
     assert (ds.INCOMPLETE_MONTH_NOTE in w.shown[0]) is unfinished
+
+
+def test_values_not_published_yet_are_named(window, monkeypatch):
+    stats = {"kept": 0, "updated": 1, "added": 0, "preserved": 0, "rows": 1, "pending": [("us_fed_funds_eom", "2024-01"), ("us_10y2y_eom", "2024-01")]}
+    monkeypatch.setattr(app, "download", lambda *a: ([{}], SimpleNamespace(sheet_name="CPI_Downloader"), stats))
+    w = window
+    w.ui.remember.set(False)
+    w.ui.start()
+    assert pump(w.root, 5, lambda: w.shown)
+    assert "Not final yet: DFF, 10Y-2Y for 2024-01." in w.shown[0]
+
+
+def test_one_date_from_the_click_to_the_workbook(window, monkeypatch):
+    """The months are checked and downloaded against the same New York date, also when midnight passes in between."""
+    days = iter([date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 1)])
+    monkeypatch.setattr(app, "eastern_today", lambda now=None: next(days))
+    seen = []
+    monkeypatch.setattr(app, "download", lambda *a: seen.append(a) or ([{}], SimpleNamespace(sheet_name="CPI_Downloader"), {"kept": 0, "updated": 1, "added": 0, "rows": 1}))
+    w = window
+    w.ui.remember.set(False)
+    for entry, text in ((w.ui.year, "2026"), (w.ui.month, "11")):
+        entry.delete(0, "end")
+        entry.insert(0, text)
+    w.ui.start()
+    assert ds.INCOMPLETE_MONTH_NOTE in w.ui.status.get()
+    assert pump(w.root, 5, lambda: seen)
+    assert seen[0][:2] == ("2026-11", "2026-11") and seen[0][-1] == date(2026, 11, 30)

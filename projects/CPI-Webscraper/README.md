@@ -11,7 +11,7 @@ Windows desktop GUI tool for downloading Canadian and US economic data into an e
 5. Click **Download & Write to Excel**. All required data is collected and validated before Excel opens; progress is shown and **Cancel** stops before the next request. A source failure stops the write. A rejected FRED key (HTTP 400/401/403) is not retried and is reported as such; Statistics Canada's overnight update window (HTTP 409) and rate limits (429) are retried briefly, then explained.
 6. **Recalculate in Excel:** open the workbook, press Ctrl+Alt+F9 and save. The tool does not recalculate the model sheets (see Workbook safety).
 
-Full history starts at January 1913. Earlier starts are clamped; a single month before 1913 becomes January 1913. A range ending before January 1913 is rejected. Dates stay on the **first day of each month**, including series reduced to a last-valid daily observation. Current months may be incomplete or unreleased. An end after the current month is moved back to the current month (no requests for months that cannot exist yet). For the current, unfinished month the end-of-month columns M/N/O (DFF, SP500, T10Y2Y) are left blank until the month ends.
+Full history starts at January 1913. Earlier starts are clamped; a single month before 1913 becomes January 1913. A range ending before January 1913 is rejected. Dates stay on the **first day of each month**, including series reduced to a last-valid daily observation. Current months may be incomplete or unreleased. An end after the current month is moved back to the current month (no requests for months that cannot exist yet). For the current, unfinished month the end-of-month columns M/N/O (DFF, SP500, T10Y2Y) are left blank. A month that has just ended stays blank there too until FRED has published a value for its last day (every calendar day for DFF, weekdays for the other two) or for a later day; the completion message names the columns and the month, and a download a day or two later fills them. "Current month" means the month in New York, whatever the PC's time zone.
 
 In the website's download, `files/CPI.xlsx` is the **public copy** of the reference model (the tool's own repository keeps the original): S&P 500 values (column N), every saved formula/spill/chart result that could be derived from them, the local file path, the Office add-in reference, printer settings and author names were removed with `_tools/cpi_public_workbook.py` in the website repository; formulas, charts, styles and sheets are unchanged and Excel recalculates everything when the file is first opened. Use a disposable copy for development and acceptance testing.
 
@@ -38,6 +38,7 @@ Production writing uses a private Excel COM instance through pywin32. It checks 
 
 - A downloaded value, zero included, replaces the stored one. Where the download has no value, the stored value is kept: FRED's S&P 500 window rolls forward, so older months come back blank and could not be downloaded again. The completion message says how many values were kept this way.
 - One exception: for the current, unfinished month the end-of-month columns M/N/O are cleared, so a mid-month value is never left as a month-end value.
+- For a month that is over but whose end FRED has not published yet, M/N/O come back blank and a stored value is kept, as anywhere else. The completion message names it, because what is stored may be an earlier, not final value; the next download that has the final value replaces it.
 - Every month that was not downloaded is kept as it is. Months are matched by year and month, so a stored row dated 2023-12-31 is December 2023; it then takes the downloaded first-of-month date.
 - A merge therefore never blanks a stored value a source has since withdrawn; clear that cell yourself, or use **Replace all rows**.
 - The write stops with a message, and the file is unchanged, when a row has values but no valid date, two rows are for the same month, a header is unknown, missing or ambiguous, or a cell that would be kept holds an Excel error such as `#N/A`.
@@ -74,7 +75,7 @@ CSV uses the very same configured columns and dataset, with `YYYY-MM-DD` dates. 
 | R / `us_pce_sa` | PCE - Seasonally Adjusted US | FRED PCEPI | 1959-01 |
 | S / `us_core_pce_sa` | Core PCE - Seasonally Adjusted US | FRED PCEPILFE | 1959-01 |
 
-FRED monthly series are used as published. DFF, SP500 and T10Y2Y use the latest valid daily observation in each calendar month. **Column M is the effective federal funds rate at EOP**, not a target-range bound. No interpolation, invented history or proxy substitution is used. Optional Yahoo backfill is described below. Pre-series history remains blank.
+FRED monthly series are used as published. DFF, SP500 and T10Y2Y use the latest valid daily observation in each calendar month, once the source has published that month to its end. **Column M is the effective federal funds rate at EOP**, not a target-range bound. No interpolation, invented history or proxy substitution is used. Optional Yahoo backfill is described below. Pre-series history remains blank.
 
 ## S&P 500 history
 

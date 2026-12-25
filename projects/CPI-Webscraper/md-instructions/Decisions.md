@@ -1,5 +1,19 @@
 # CPI-Webscraper — Decisions
 
+## 010 — A month-end value needs proof that the month's end is published — 2026-12-25 — Claude Code
+
+M, N and O hold the last daily value of a month. Until now the previous month counted as finished once the PC's date was the 1st, so a value from two or three days before the month's end was written as final. The rule is now about what FRED has published, not about the calendar:
+
+- A month is final only when FRED has a **value** for the month's last expected day or for any later day. The last expected day is the last calendar day for DFF (a seven-day series) and the last weekday for SP500 and T10Y2Y. Holidays are not listed in the program: when the last weekday is one, the first value of the next month settles it.
+- A "." is not proof. FRED uses it for a day without a value, and the program cannot tell a holiday from a day that is not published yet. The price is one more business day of waiting after a month that ends on a holiday.
+- No grace period. Publication can be late, and a fixed number of days would then declare a provisional value final.
+- To have later days to look at, the daily series are requested ten days past the last month (longer than any market closure since these series begin). Those days are evidence only.
+- One date for a whole run, New York's, from the click to the merge. FRED's days are New York days and Statistics Canada also publishes in Eastern time; the PC's date can be a day ahead while New York still trades.
+- The merge contract (#008) stays: a blank keeps a stored value, except in the current month. A kept value may be an earlier provisional one, so the completion message says so.
+- The optional Yahoo backfill (not offered) does not fill a month FRED is still publishing.
+
+Not checked, because no live source was called: at what hour FRED adds a day, and whether it lists every holiday with ".". The rule depends on neither.
+
 ## 009 — Text in the raw sheet is written as literal text — 2026-12-25 — Claude Code
 
 A merge reads the raw sheet with `Value2`, clears it and assigns everything again. `Value2` returns only the value, so a cell with the text `=1+1` passes the "contains formulas" check, but Excel reads assigned text as if it were typed. Checked in desktop Excel (16.0.20625): `=…` becomes a live formula; `2024`, `3.10`, `1/2`, `Jan 2020`, `50%`, `TRUE` and `#N/A` become numbers, dates, logical values or errors, some with a new number format; a leading apostrophe is dropped. Text starting with `+`, `-`, `@`, a space, a tab or a full-width sign stays text there.

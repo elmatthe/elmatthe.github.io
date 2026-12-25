@@ -16,13 +16,14 @@ and the real gateway module with fetch mocked. No network, no key.
 """
 from __future__ import annotations
 
+import calendar
 import json
 import random
 import shutil
 import subprocess
 import sys
 import tomllib
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlparse
@@ -68,6 +69,8 @@ def test_schema_matches_the_desktop_downloader():
     assert fred_daily == ds.FRED_DAILY_EOM_SERIES
     assert {c["id"]: c["firstMonth"] for c in cols if c["source"] != "date"} == ds.EXPECTED_STARTS
     assert schema["minMonth"] == ds.MIN_YM
+    assert {c["sourceId"] for c in cols if c.get("everyDay")} == ds.FRED_SEVEN_DAY_SERIES
+    assert schema["incompleteMonthNote"] == ds.INCOMPLETE_MONTH_NOTE
     groups = {g["label"]: g["ids"] for g in schema["groups"]}
     assert list(groups) == ["Canada", "US Inflation", "Rates", "Other"]
     assert sorted(i for ids in groups.values() for i in ids) == sorted(cpi_config.SUPPORTED_IDS[1:]), "every series in exactly one group"
@@ -122,6 +125,48 @@ def test_daily_end_of_month_reduction_identical():
     for rows, browser in zip(cases, js({"op": "reduce", "cases": cases})):
         desktop = ds.reduce_daily_eom([(date.fromisoformat(d), v) for d, v in rows])
         assert browser == desktop, rows
+
+
+def test_which_month_ends_are_final_is_one_rule_on_both_platforms():
+    # The last day a month can have a value for, against the calendar module.
+    months = [(sid, f"{y:04d}-{m:02d}") for sid in ("DFF", "SP500", "T10Y2Y") for y in range(1954, 2036) for m in range(1, 13)]
+    expected = []
+    for sid, ym in months:
+        y, m = map(int, ym.split("-"))
+        days = range(1, calendar.monthrange(y, m)[1] + 1)
+        expected.append(f"{ym}-{max(d for d in days if sid == 'DFF' or calendar.weekday(y, m, d) < 5):02d}")
+    rng = random.Random(1225)
+    cases = []
+    for _ in range(200):
+        sid = rng.choice(["DFF", "SP500", "T10Y2Y"])
+        first = date(rng.randint(2015, 2026), rng.randint(1, 12), 1)
+        days = [first + timedelta(days=i) for i in range(rng.randint(3, 100))]
+        rows = [[d.isoformat(), None if rng.random() < 0.15 else round(rng.uniform(-1, 9), 2)] for d in days if sid == "DFF" or d.weekday() < 5]
+        rng.shuffle(rows)
+        end = rng.choice(sorted({d.isoformat()[:7] for d in days}))
+        cases.append({"series": sid, "rows": rows, "end": end})
+    browser = js({"op": "monthends", "months": months, "cases": cases})
+    assert browser["ends"] == expected
+    assert [ds.last_expected_day(sid, ym).isoformat() for sid, ym in months] == expected
+    waiting = 0
+    for case, b in zip(cases, browser["values"]):
+        desktop = ds.month_end_values([(date.fromisoformat(d), v) for d, v in case["rows"]], case["series"], case["end"])
+        assert b["values"] == dict(desktop), case
+        assert list(b["flags"].items()) == ([(desktop.pending, "not_final")] if desktop.pending else []), case
+        waiting += bool(desktop.pending)
+    assert 60 < waiting < 190, waiting
+
+
+def test_new_yorks_date_identical():
+    rng = random.Random(7)
+    base = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    instants = [base + timedelta(minutes=rng.randint(0, 4 * 365 * 1440)) for _ in range(300)]
+    # Around both changes of the clock and around midnight at month ends.
+    for text in ("2026-03-08T04:59", "2026-03-08T05:00", "2026-03-09T03:59", "2026-03-09T04:00", "2026-11-01T03:59", "2026-11-01T04:00",
+                 "2026-11-02T04:59", "2026-11-02T05:00", "2026-12-01T04:59", "2026-12-01T05:00"):
+        instants.append(datetime.fromisoformat(text + "+00:00"))
+    browser = js({"op": "eastern", "instants": [int(t.timestamp() * 1000) for t in instants]})
+    assert browser == [ds.eastern_today(t).isoformat() for t in instants]
 
 
 def _desktop_csv(monkeypatch, tmp_path, start, end, fixture_path=FIXTURE, today=TODAY):
@@ -203,13 +248,7 @@ def test_known_difference_single_month_with_a_published_gap(monkeypatch, tmp_pat
 def test_parity_does_not_depend_on_the_wall_clock(monkeypatch, tmp_path):
     """Regression: build_rows(today=...) validated against date.today(), so the fixed-today
     case 2026-11 failed once the real clock reached 2027-02 (lag boundary 2026-11)."""
-    class Later(date):
-        @classmethod
-        def today(cls):
-            return cls(2027, 3, 1)
-
-    monkeypatch.setattr(ds, "date", Later)
-    monkeypatch.setattr(workbook_io, "date", Later)  # rows now carry Later dates
+    monkeypatch.setattr(ds, "eastern_today", lambda now=None: date(2027, 3, 1))
     desktop = _desktop_csv(monkeypatch, tmp_path, "2026-11", "2026-11")
     (browser,) = js({"op": "csv", "fixture": str(FIXTURE), "cases": [{"start": "2026-11", "end": "2026-11"}]})
     assert browser["csv"].encode("utf-8") == desktop
@@ -327,3 +366,21 @@ def test_hand_computed_csv_on_both_engines(monkeypatch, tmp_path):
     (browser,) = js({"op": "csv", "fixture": str(path), "cases": [{"start": "2023-11", "end": "2024-04"}]})
     assert browser["failed"] == []
     assert browser["csv"] == expected, "browser"
+
+
+def test_a_month_that_has_just_ended_is_blank_on_both_until_it_is_published(monkeypatch, tmp_path):
+    """Monday 2024-04-01, before the evening: March ended on Good Friday, so nothing after Thursday 28 has a
+    value for the index and the spread. DFF is published to Sunday 31. By hand: M 5.33, N and O blank."""
+    fixture = _hand_fixture()
+    fixture["today"] = "2024-04-01"
+    for series, rows in fixture["fred"].items():
+        fixture["fred"][series] = [o for o in rows if o["date"] <= ("2024-03-31" if series == "DFF" else "2024-03-29")]
+    path = tmp_path / "early.json"
+    path.write_text(json.dumps(fixture), encoding="utf-8")
+    march = [*HAND_EXPECTED[4]]
+    march[13] = march[14] = ""
+    expected = "\r\n".join(",".join(r) for r in [HAND_HEADERS, *HAND_EXPECTED[2:4], march]) + "\r\n"
+    desktop = _desktop_csv(monkeypatch, tmp_path, "2024-01", "2024-03", fixture_path=path, today=date(2024, 4, 1))
+    assert desktop.decode("utf-8") == expected, "desktop"
+    (browser,) = js({"op": "csv", "fixture": str(path), "cases": [{"start": "2024-01", "end": "2024-03"}]})
+    assert browser["failed"] == [] and browser["csv"] == expected, "browser"

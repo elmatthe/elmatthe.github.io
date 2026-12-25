@@ -20,7 +20,7 @@ const DAY = 86400000;
 const US_FAMILY = ["US", "XNYS", "XNAS", "ARCX", "BATS", "XASE"];
 
 // { day: "YYYY-MM-DD", minutes } on the exchange's clock, or null without a usable time zone.
-function clockAt(at, timeZone) {
+export function clockAt(at, timeZone) {
   if (!timeZone) return null;
   try {
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(at));

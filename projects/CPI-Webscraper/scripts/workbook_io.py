@@ -12,7 +12,7 @@ import gc
 import math
 from pathlib import Path
 from cpi_config import ROOT, SUPPORTED_IDS, load_config
-from data_sources import FRED_DAILY_EOM_SERIES
+from data_sources import FRED_DAILY_EOM_SERIES, eastern_today
 
 RECALCULATE_NOTE = ('Open the workbook in desktop Excel and press Ctrl+Alt+F9 (full recalculation), then save: '
                     'the model sheets are not recalculated while this program writes the raw data.')
@@ -255,7 +255,7 @@ def write_to_workbook(rows, workbook_path, config, replace=False, today=None):
     _refuse_long_headers(config)
     if not replace:
         _known_headers(config)
-    today = today or date.today()
+    today = today or eastern_today()
     path = Path(workbook_path).resolve()
     if path.suffix.lower() not in ('.xlsx','.xlsm') or not path.is_file():
         raise WorkbookError('Select an existing .xlsx or .xlsm workbook.')

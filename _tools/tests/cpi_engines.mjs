@@ -2,7 +2,7 @@
 // dates, engine, the Statistics Canada client, the FRED client AND the real data
 // gateway module) against the deterministic source fixture, with no network.
 //
-// stdin:  { "op": "schema" | "gateway" | "dates" | "reduce" | "csv", ... }
+// stdin:  { "op": "schema" | "gateway" | "dates" | "reduce" | "monthends" | "eastern" | "csv", ... }
 // stdout: JSON
 import fs from "node:fs";
 import path from "node:path";
@@ -18,11 +18,10 @@ const { createFredClient } = await load("assets/js/cpi/fred.js");
 const G = await load("_services/cpi-data-gateway/src/gateway.js");
 
 const request = JSON.parse(fs.readFileSync(0, "utf8"));
-const localDate = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
 const KEY = "parityparity0123456789parityxx01";
 
 async function csvFor(fixture, start, end) {
-  const today = localDate(fixture.today);
+  const today = fixture.today;
   const statcanFetch = async url => {
     const u = new URL(url);
     const vectors = u.searchParams.get("vectorIds").split(",");
@@ -52,15 +51,20 @@ async function csvFor(fixture, start, end) {
 }
 
 let out;
-if (request.op === "schema") out = { columns: S.COLUMNS, groups: S.GROUPS, minMonth: S.MIN_MONTH };
+if (request.op === "schema") out = { columns: S.COLUMNS, groups: S.GROUPS, minMonth: S.MIN_MONTH, incompleteMonthNote: D.INCOMPLETE_MONTH_NOTE };
 else if (request.op === "gateway") out = { series: G.SERIES, limits: G.LIMITS, url: G.FRED_OBSERVATIONS_URL };
 else if (request.op === "dates") {
   out = request.cases.map(c => {
-    try { const r = D.parseMonths(c.mode, c.y, c.m, c.y2, c.m2, { today: localDate(request.today) }); return { start: r.start, end: r.end }; }
+    try { const r = D.parseMonths(c.mode, c.y, c.m, c.y2, c.m2, { today: request.today }); return { start: r.start, end: r.end }; }
     catch (error) { return { error: error.message }; }
   });
 } else if (request.op === "reduce") {
   out = request.cases.map(rows => { try { return E.reduceDailyEom(rows); } catch (error) { return { error: error.message }; } });
+} else if (request.op === "monthends") {
+  const column = id => S.SERIES.find(c => c.sourceId === id);
+  out = { ends: request.months.map(([id, ym]) => E.lastExpectedDay(column(id), ym)), values: request.cases.map(c => E.monthEndValues(c.rows, column(c.series), c.end)) };
+} else if (request.op === "eastern") {
+  out = request.instants.map(ms => D.easternDate(new Date(ms)));
 } else if (request.op === "csv") {
   const fixture = JSON.parse(fs.readFileSync(request.fixture, "utf8"));
   out = [];

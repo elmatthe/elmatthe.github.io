@@ -627,13 +627,8 @@ def test_repeating_a_merge_changes_nothing(stored, config):
 def test_download_uses_one_today_for_the_sources_and_the_merge(stored, config, monkeypatch):
     """The whole path: build_rows with the sources stubbed, then the merge, across a month end."""
     days = iter([date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 1), date(2026, 12, 1)])
-
-    class Clock(date):
-        @classmethod
-        def today(cls):
-            return next(days)
     for module in (app, ds, io):
-        monkeypatch.setattr(module, 'date', Clock)
+        monkeypatch.setattr(module, 'eastern_today', lambda now=None: next(days))
     monkeypatch.setattr(app, 'load_config', lambda: config)
     months = ('2015-01', '2026-11')
     monkeypatch.setattr(ds, 'fetch_all_statcan', lambda start, end: {k: {m: 5.0 for m in ds.month_range(start, end)} for k in ds.STATCAN_VECTORS})
@@ -647,3 +642,30 @@ def test_download_uses_one_today_for_the_sources_and_the_merge(stored, config, m
     assert book.row(date(2026, 11, 1))[SP500] is None  # November had not ended when the download began
     assert (stats['updated'], stats['preserved'], stats['rows']) == (2, 1, 143)
     assert stats['unfinished'] is True  # and the closing message says so
+
+
+def test_a_month_end_not_published_yet_keeps_the_stored_value_and_is_reported(stored, config, monkeypatch):
+    """October is over, FRED still lacks its last day: the cell keeps what it holds, and a new row stays blank."""
+    monkeypatch.setattr(app, 'load_config', lambda: config)
+    monkeypatch.setattr(ds, 'fetch_all_statcan', lambda start, end: {k: {m: 5.0 for m in ds.month_range(start, end)} for k in ds.STATCAN_VECTORS})
+    monkeypatch.setattr(ds, 'fetch_fred_monthly', lambda sid, start, end, key: {m: 6.0 for m in ds.month_range(start, end)})
+    published = {'last': '2026-10-29'}
+
+    def answer(url, params, source, *_args, **_kwargs):
+        rows = [('2026-09-30', '7.0'), ('2026-10-29', '7.1'), ('2026-10-30', '7.2'), ('2026-10-31', '7.3'), ('2026-11-02', '7.4')]
+        rows = [{'date': d, 'value': v} for d, v in rows if params['observation_start'] <= d <= min(published['last'], params['observation_end'])
+                and (params['series_id'] == 'DFF' or d != '2026-10-31')]
+        return {'count': len(rows), 'observations': rows}
+    monkeypatch.setattr(ds, 'request_json', answer)
+    book = stored([config.headers, stored_row(date(2026, 9, 1), us_fed_funds_eom=1.0), stored_row(date(2026, 10, 1), us_fed_funds_eom=2.0, us_sp500_eom=None, us_10y2y_eom=None)])
+    today = date(2026, 11, 2)
+    _rows, _config, stats = app.download('2026-09', '2026-10', 'placeholder-key', book.path, today=today)
+    assert book.row(date(2026, 9, 1))[DFF] == 7.0
+    assert book.row(date(2026, 10, 1))[DFF] == 2.0 and book.row(date(2026, 10, 1))[SP500] is None
+    assert stats['pending'] == [('us_fed_funds_eom', '2026-10'), ('us_sp500_eom', '2026-10'), ('us_10y2y_eom', '2026-10')]
+    assert stats['preserved'] == 1 and stats['unfinished'] is False
+    # Two days later the final values replace what was kept.
+    published['last'] = '2026-11-02'
+    _rows, _config, stats = app.download('2026-10', '2026-10', 'placeholder-key', book.path, today=date(2026, 11, 4))
+    assert book.row(date(2026, 10, 1))[DFF] == 7.3 and book.row(date(2026, 10, 1))[SP500] == 7.2
+    assert stats['pending'] == [] and stats['preserved'] == 0

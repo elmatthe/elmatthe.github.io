@@ -5,14 +5,15 @@
 //   * the earliest month is January 1913: an earlier start is moved to 1913-01 (with a
 //     note), a single month before 1913 becomes 1913-01, a range ending before 1913 is
 //     rejected;
-//   * the latest month is the current calendar month: a later end is moved back to it
-//     (no request for months that cannot exist yet), a start after it is rejected;
+//   * the latest month is the current calendar month in New York: a later end is moved back
+//     to it (no request for months that cannot exist yet), a start after it is rejected;
 //   * a reversed range is rejected;
 //   * every observation is keyed to the first day of its month (YYYY-MM-01).
 
 import { MIN_MONTH } from "./schema.js";
+import { clockAt } from "../market-data/sessions.js";
 
-export const INCOMPLETE_MONTH_NOTE = "End-of-month columns (DFF, S&P 500, 10Y-2Y) are left blank for the current month until it ends, so a mid-month value is never written as a month-end value.";
+export const INCOMPLETE_MONTH_NOTE = "End-of-month columns (DFF, S&P 500, 10Y-2Y) are left blank for the current month until it ends and its last day is published, so a mid-month value is never written as a month-end value.";
 
 const YM = /^(\d{4})-(\d{2})$/;
 
@@ -26,11 +27,13 @@ function assertMonth(ym) {
   if (!isMonth(ym)) throw new RangeError("Use a valid YYYY-MM date (month 01 to 12).");
 }
 
-// "YYYY-MM" of a local calendar date (the visitor's own today, as the desktop uses date.today()).
-export function currentMonth(today = new Date()) {
-  if (typeof today === "string") return today.slice(0, 7);
-  return `${String(today.getFullYear()).padStart(4, "0")}-${String(today.getMonth() + 1).padStart(2, "0")}`;
-}
+// "YYYY-MM-DD" in New York, whose days FRED's daily series are dated by. (Statistics Canada
+// publishes in Eastern time too.) East of it the visitor's own date is already the next day
+// while New York is still trading. One fetch uses one such date throughout.
+export const easternDate = (now = new Date()) => clockAt(now, "America/New_York").day;
+
+// "YYYY-MM" of a "YYYY-MM-DD" date, or of a moment in New York.
+export const currentMonth = (today = new Date()) => (typeof today === "string" ? today : easternDate(today)).slice(0, 7);
 
 export function addMonths(ym, n) {
   const [y, m] = ym.split("-").map(Number);
@@ -54,6 +57,8 @@ export function monthRange(start, end) {
   return out;
 }
 
+export const addDays = (day, n) => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
 export const lastDayOfMonth = ym => {
   const [y, m] = ym.split("-").map(Number);
   return `${ym}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, "0")}`;
@@ -68,7 +73,7 @@ export function normalizeRange(start, end, { single = false, today = new Date() 
   if (single) end = start;
   if (end < start) throw new RangeError("The range ends before January 1913.");
   const latest = currentMonth(today);
-  if (start > latest) throw new RangeError(`The start month ${start} is in the future; the latest possible month is ${latest}.`);
+  if (start > latest) throw new RangeError(`The start month ${start} is in the future; the latest possible month is ${latest} (the date in New York).`);
   return [start, end < latest ? end : latest];
 }
 

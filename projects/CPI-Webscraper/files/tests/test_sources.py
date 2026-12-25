@@ -27,7 +27,8 @@ def test_monthly_and_missing(monkeypatch):
     assert 'frequency' not in get.call_args.kwargs['params']
 
 def test_eom_latest_valid_not_response_order(monkeypatch):
-    fred(monkeypatch,[{'date':'2024-01-31','value':'.'},{'date':'2024-01-30','value':'3'},{'date':'2024-01-02','value':'2'}])
+    # The day after the month is asked for too: it shows that the 31st stays without a value.
+    fred(monkeypatch,[{'date':'2024-02-01','value':'4'},{'date':'2024-01-31','value':'.'},{'date':'2024-01-30','value':'3'},{'date':'2024-01-02','value':'2'}])
     assert ds.fetch_fred_daily_eom('DFF','2024-01','2024-01','placeholder') == {'2024-01':3}
 
 @pytest.mark.parametrize('payload', [{}, {'count':1,'observations':[]}, {'count':1,'observations':[{'date':'2024-01-01','value':'bad'}]}, {'count':1,'observations':[{'date':'2024-01-01','value':'NaN'}]}])
@@ -75,7 +76,7 @@ def test_mapping_and_identity(monkeypatch):
 
 def test_release_lag_vs_failure():
     empty={k:{} for k in SUPPORTED_IDS[1:]}
-    recent=date.today().isoformat()[:7]
+    recent=ds.current_month()
     ds.validate_sources(empty,recent,recent)
     with pytest.raises(ds.SourceError): ds.validate_sources(empty,'2000-01','2000-02')
 
@@ -176,11 +177,7 @@ def test_progress_and_cancel(monkeypatch):
 
 def test_build_rows_validates_against_the_given_today(monkeypatch):
     """Regression: validate_sources used the wall clock, not build_rows(today=...)."""
-    class Later(date):
-        @classmethod
-        def today(cls):
-            return cls(2027, 3, 1)
-    monkeypatch.setattr(ds, 'date', Later)
+    monkeypatch.setattr(ds, 'eastern_today', lambda now=None: date(2027, 3, 1))
     monkeypatch.setattr(ds, 'fetch_statcan_vector_range', lambda *a, **k: {})
     monkeypatch.setattr(ds, 'fetch_fred', lambda *a, **k: {})
     # On 2026-11-03 nothing for 2026-11 is published yet: a release lag, not a failure.
@@ -195,6 +192,7 @@ def test_build_rows_validates_against_the_given_today(monkeypatch):
 def test_daily_end_of_month_by_hand(monkeypatch):
     """Hand-computed month-end values: weekends, a holiday, a missing last day, leap day."""
     observations = [  # deliberately unordered
+        {'date': '2024-04-01', 'value': '5243.77'},  # past the last month: it settles March
         {'date': '2024-03-29', 'value': '.'},        # Good Friday: no close
         {'date': '2023-12-29', 'value': '4769.83'},  # Friday; 30/31 are a weekend (no rows)
         {'date': '2024-02-29', 'value': '5096.27'},  # leap day is the last trading day
@@ -207,12 +205,12 @@ def test_daily_end_of_month_by_hand(monkeypatch):
     assert ds.fetch_fred_daily_eom('SP500', '2023-12', '2024-03', 'placeholder') == {
         '2023-12': 4769.83, '2024-02': 5096.27, '2024-03': 5254.35}  # 2024-01: no rows, so no value
     params = get.call_args.kwargs['params']
-    assert (params['observation_start'], params['observation_end']) == ('2023-12-01', '2024-03-31')
+    assert (params['observation_start'], params['observation_end']) == ('2023-12-01', '2024-04-10')
     for converted in ('frequency', 'aggregation_method', 'units'):
         assert converted not in params, 'daily values are reduced locally, never converted by FRED'
     # A 7-day series (DFF) whose last calendar day is missing: the 30th, not the 29th.
     fred(monkeypatch, [{'date': '2023-12-29', 'value': '5.32'}, {'date': '2023-12-30', 'value': '5.31'},
-                       {'date': '2023-12-31', 'value': '.'}])
+                       {'date': '2023-12-31', 'value': '.'}, {'date': '2024-01-01', 'value': '5.33'}])
     assert ds.fetch_fred_daily_eom('DFF', '2023-12', '2023-12', 'placeholder') == {'2023-12': 5.31}
 
 

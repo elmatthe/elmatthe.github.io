@@ -13,12 +13,16 @@
 //     request at once instead of repeating it thirteen times.
 
 import { FRED_SERIES } from "./schema.js";
-import { addMonths, lastDayOfMonth, monthsBetween } from "./dates.js";
+import { addDays, addMonths, currentMonth, lastDayOfMonth, monthsBetween } from "./dates.js";
 import { normalizeFredObservations, requestWindow, seriesResult, DataShapeError } from "./engine.js";
 import { DataError, createLimiter, fetchText, parseRetryAfter, validateBaseUrl, withRetry } from "../market-data/http.js";
 
 export const FRED_KEY_PATTERN = /^[a-z0-9]{32}$/; // FRED: a 32-character lower-case alphanumeric string
 export const DAILY_WINDOW_MONTHS = 120;
+// Daily series are requested this many days past the last month: a value there shows that the
+// month before it is complete, also when its last weekday was a holiday. The current month is
+// not passed (the gateway refuses later days, and there is nothing to prove yet).
+export const DAYS_PAST_THE_MONTH = 10;
 export const GATEWAY_SCHEMA = "cpi-data-gateway.observations.v1";
 const FATAL = { key_rejected: "key_rejected", invalid_key_format: "key_rejected", origin_not_allowed: "gateway_unavailable", gateway_unavailable: "gateway_unavailable" };
 const TRANSIENT = new Set(["rate_limited", "upstream_rate_limited", "upstream_unavailable", "upstream_timeout", "busy"]);
@@ -45,7 +49,8 @@ export function planFredRequests(start, end, { today = new Date(), series = FRED
     if (column.kind === "monthly") { out.push({ column, start: `${w.start}-01`, end: lastDayOfMonth(w.end), months: [w.start, w.end] }); continue; }
     for (let from = w.start; from <= w.end; from = addMonths(from, DAILY_WINDOW_MONTHS)) {
       const to = monthsBetween(from, w.end) > DAILY_WINDOW_MONTHS ? addMonths(from, DAILY_WINDOW_MONTHS - 1) : w.end;
-      out.push({ column, start: `${from}-01`, end: lastDayOfMonth(to), months: [from, to] });
+      const past = to === w.end && to < currentMonth(today) ? DAYS_PAST_THE_MONTH : 0;
+      out.push({ column, start: `${from}-01`, end: addDays(lastDayOfMonth(to), past), months: [from, to] });
     }
   }
   return out;
@@ -129,7 +134,7 @@ export function createFredClient({ gatewayUrl, fetchImpl = globalThis.fetch?.bin
           throw new DataShapeError("the gateway answered for another request");
         }
         // Validated now (dates, values); daily windows are reduced together at the end.
-        normalizeFredObservations(body.observations, { kind: req.column.kind, start: req.start, end: req.end });
+        normalizeFredObservations(body.observations, { column: req.column, start: req.start, end: req.end, lastMonth: req.months[1] });
         target.observations.push(...body.observations);
       } catch (error) {
         if (error?.kind === "aborted" || signal?.aborted) return;
@@ -159,7 +164,7 @@ export function createFredClient({ gatewayUrl, fetchImpl = globalThis.fetch?.bin
       const windows = plan.filter(p => p.column === col);
       if (!windows.length) { series[col.id] = seriesResult({ source }); continue; }
       try {
-        const { values, flags } = normalizeFredObservations(r.observations, { kind: col.kind, start: windows[0].start, end: windows.at(-1).end });
+        const { values, flags } = normalizeFredObservations(r.observations, { column: col, start: windows[0].start, end: windows.at(-1).end, lastMonth: windows.at(-1).months[1] });
         const allFailed = r.failed.length && r.failed.length === windows.length;
         series[col.id] = seriesResult({
           status: allFailed ? r.failed[0].reason : r.failed.length ? "partial" : "ok", message: r.failed[0]?.message || null,

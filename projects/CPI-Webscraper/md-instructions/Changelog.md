@@ -1,5 +1,16 @@
 # CPI-Webscraper — Changelog
 
+## Unreleased — 2026-12-25 (month-end values)
+- **A month that has just ended no longer gets a provisional month-end value.** FRED publishes DFF on the next
+  business day and SP500 and T10Y2Y in the evening, but the program took the last value it could get as soon as the
+  PC's calendar showed a new month: October 2026 downloaded on Monday 2 November had Thursday's DFF. M/N/O now stay
+  blank until FRED has a value for the month's last day (every calendar day for DFF, weekdays for the other two) or
+  for a later one, and the completion message names what is still missing. A number of days passing is never enough.
+- To see that, the three daily series are requested ten days past the last month; those days never become values.
+- The current month and date are New York's instead of the PC's: in Tokyo on the morning of 1 December, New York had
+  not closed on 30 November. The same date is used from the click to the workbook.
+- The merge is unchanged: a stored value is kept when the download has none for it.
+
 ## Unreleased — 2026-12-24 (merge data integrity)
 - **Merging no longer erases stored values.** A cell the download has no value for keeps the stored value; before,
   the whole row was replaced, so re-downloading months older than FRED's ten-year window erased their S&P 500

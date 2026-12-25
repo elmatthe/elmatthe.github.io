@@ -26,6 +26,11 @@ FRED_MONTHLY_SERIES = {
 FRED_DAILY_EOM_SERIES = {
     'us_fed_funds_eom': 'DFF', 'us_sp500_eom': 'SP500', 'us_10y2y_eom': 'T10Y2Y',
 }
+# DFF has a value for every calendar day, the other two for weekdays.
+FRED_SEVEN_DAY_SERIES = {'DFF'}
+# Daily series are requested this many days past the last month: a value there shows that the
+# month before it is complete, also when its last weekday was a holiday.
+DAYS_PAST_THE_MONTH = 10
 EXPECTED_STARTS = {
     'ca_cpi_headline_nsa': '1914-01', 'ca_cpi_headline_sa': '1992-01',
     'ca_cpi_core_nsa': '1961-01', 'ca_cpi_core_sa': '1992-01', 'ca_cpi_alberta_nsa': '1978-09',
@@ -57,7 +62,33 @@ _HOOKS = {'progress': None, 'cancel': None, 'done': 0, 'total': 0}
 # Daily series reduced to one end-of-month value (DFF, SP500, T10Y2Y): the current,
 # unfinished month is left blank instead of showing a mid-month value as month-end.
 INCOMPLETE_MONTH_NOTE = ('End-of-month columns (DFF, S&P 500, 10Y-2Y) are left blank for the current month '
-                         'until it ends, so a mid-month value is never written as a month-end value.')
+                         'until it ends and its last day is published, so a mid-month value is never written as a month-end value.')
+EOM_NAMES = {'us_fed_funds_eom': 'DFF', 'us_sp500_eom': 'S&P 500', 'us_10y2y_eom': '10Y-2Y'}
+
+
+class MonthEnds(dict):
+    """{month: month-end value}; `pending` is the month the source is still in, or None."""
+    def __init__(self, values=(), pending=None):
+        super().__init__(values)
+        self.pending = pending
+
+
+def pending_note(pending):
+    """What to say about month-end values left blank although their month is over."""
+    months = {}
+    for key, ym in pending:
+        months.setdefault(ym, []).append(EOM_NAMES[key])
+    which = '; '.join(f"{', '.join(names)} for {ym}" for ym, names in sorted(months.items()))
+    return (f'Not final yet: {which}. The month is over, but FRED has not published a value for its last day or a later one, '
+            'so the month-end value was left blank. When months are merged, a value already stored there is kept; it may not be '
+            'the final one. Download the month again in a day or two.')
+
+
+def eastern_today(now=None):
+    """The date in New York, whose days FRED's daily series are dated by. (Statistics Canada
+    publishes in Eastern time too.) East of it the PC's own date is already the next day while
+    New York is still trading."""
+    return (now or datetime.now(timezone.utc)).astimezone(gettz('America/New_York')).date()
 
 
 def ym_to_date(ym):
@@ -70,7 +101,7 @@ def ym_to_date(ym):
 
 
 def current_month(today=None):
-    return (today or date.today()).isoformat()[:7]
+    return (today or eastern_today()).isoformat()[:7]
 
 
 def month_range(start_ym, end_ym):
@@ -94,7 +125,7 @@ def normalize_range(start, end, single=False, today=None):
         raise ValueError('The range ends before January 1913.')
     latest = current_month(today)
     if start > latest:
-        raise ValueError(f'The start month {start} is in the future; the latest possible month is {latest}.')
+        raise ValueError(f'The start month {start} is in the future; the latest possible month is {latest} (the date in New York).')
     return start, min(end, latest)
 
 
@@ -189,6 +220,30 @@ def reduce_daily_eom(observations):
     return {ym: value for ym, (_, value) in latest.items()}
 
 
+def last_expected_day(series_id, ym):
+    """The last day of a month a daily series can have a value for. Holidays are not known here."""
+    last = last_day_of_month(ym_to_date(ym))
+    return last if series_id in FRED_SEVEN_DAY_SERIES else last - timedelta(days=max(0, last.weekday() - 4))
+
+
+def month_end_values(observations, series_id, end_ym):
+    """Daily observations -> the month-end values up to `end_ym` that are final.
+
+    A month's end is known only once the source has a value for the last expected day or for a
+    later one, however long ago the month ended. A '.' is no proof: it also stands for a day
+    that is not published yet.
+    """
+    values = reduce_daily_eom(observations)
+    if not values:
+        return MonthEnds()
+    newest = max(d for d, value in observations if value is not None)
+    pending = newest.isoformat()[:7]
+    if newest >= last_expected_day(series_id, pending):
+        pending = None
+    return MonthEnds({ym: v for ym, v in values.items() if ym <= end_ym and ym != pending},
+                     pending if pending is not None and pending <= end_ym else None)
+
+
 def parse_yahoo_daily(payload, start, end):
     """Raw daily Close only; exchange-local dates, including pre-1970 Windows."""
     try:
@@ -262,26 +317,28 @@ def merge_sp500_history(fred, yahoo, start_ym, end_ym):
     return {**{m: v for m, v in yahoo.items() if start_ym <= m <= end_ym}, **fred}
 
 
-def fetch_sp500(start_ym, end_ym, api_key, add_missing_data=False):
+def fetch_sp500(start_ym, end_ym, api_key, add_missing_data=False, today=None):
     fred = fetch_fred_daily_eom('SP500', start_ym, end_ym, api_key)
     if not add_missing_data:
         return fred
-    current_month = date.today().isoformat()[:7]
+    today = today or eastern_today()
+    this_month = current_month(today)
     reference = dict(fred)
-    completed = sorted(m for m in reference if m < current_month)
+    completed = sorted(m for m in reference if m < this_month)
     if len(completed) < 3:
         # Historical-only/single-month runs still need an observed FRED boundary
         # and enough completed overlap months to authenticate the cash-index scale.
-        previous = (date.today().replace(day=1) - timedelta(days=1)).isoformat()[:7]
+        previous = (today.replace(day=1) - timedelta(days=1)).isoformat()[:7]
         reference = {**fetch_fred_daily_eom('SP500', MIN_YM, previous, api_key), **fred}
-        completed = sorted(m for m in reference if m < current_month)
+        completed = sorted(m for m in reference if m < this_month)
     if len(completed) < 3:
         raise SourceError(YAHOO_ERROR)
     boundary = min(reference)  # Actual returned FRED window; never a fixed year.
     sample = completed[:6]
     yahoo = fetch_yahoo_sp500(min(start_ym, boundary), max(end_ym, sample[-1]))
     validate_sp500_overlap(reference, yahoo, sample)
-    return merge_sp500_history(fred, yahoo, start_ym, end_ym)
+    pending = getattr(fred, 'pending', None)  # FRED is about to publish this month: not a gap to fill
+    return MonthEnds(merge_sp500_history(fred, {m: v for m, v in yahoo.items() if m != pending}, start_ym, end_ym), pending)
 
 
 def fetch_statcan_vector_range(vector_id, start_ym, end_ym, max_retries=3):
@@ -318,6 +375,8 @@ def fetch_fred(series_id, start_ym, end_ym, api_key, daily=False, max_retries=3)
     if not api_key.strip():
         raise ValueError('Please enter your FRED API key.')
     start, end = ym_to_date(start_ym), last_day_of_month(ym_to_date(end_ym))
+    if daily:
+        end += timedelta(days=DAYS_PAST_THE_MONTH)
     params = {'series_id':series_id, 'api_key':api_key, 'file_type':'json',
               'observation_start':start.isoformat(), 'observation_end':end.isoformat(),
               'limit':100000, 'sort_order':'asc'}
@@ -335,7 +394,7 @@ def fetch_fred(series_id, start_ym, end_ym, api_key, daily=False, max_retries=3)
             seen.add(d)
             value = obs['value']
             daily_values.append((d, None if value == '.' else numeric(value)))
-        return reduce_daily_eom(daily_values)
+        return month_end_values(daily_values, series_id, end_ym) if daily else reduce_daily_eom(daily_values)
     except (ValueError, TypeError, KeyError):
         raise SourceError('FRED ' + series_id + ': malformed or incomplete observations; workbook was not touched.') from None
 
@@ -353,7 +412,7 @@ def validate_sources(data, start, end, today=None):
         raise SourceError('Incomplete source collection; workbook was not touched.')
     # An empty historical interval after inception is suspicious; allow recent release lag.
     # Uses the same "today" as the range clamp and the unfinished-month blanking.
-    today = today or date.today()
+    today = today or eastern_today()
     lag_boundary = (today.replace(day=1) - relativedelta(months=3)).isoformat()[:7]
     for key, observations in data.items():
         if not isinstance(observations, dict):
@@ -370,10 +429,12 @@ def validate_sources(data, start, end, today=None):
             raise SourceError('A required source returned no observations in an established historical interval; workbook was not touched.')
 
 
-def build_rows(start_ym, end_ym, api_key, add_missing_data=False, progress=None, cancel=None, today=None):
-    # One "today" for the whole download, so a run that crosses midnight cannot clamp,
-    # blank and validate against different months.
-    today = today or date.today()
+def build_rows(start_ym, end_ym, api_key, add_missing_data=False, progress=None, cancel=None, today=None, pending=None):
+    """One row per month. `pending`, a list, receives (column id, month) of the month-end values
+    left blank because their month is over but its end is not published yet."""
+    # One "today" (New York's) for the whole download, so a run that crosses midnight cannot
+    # clamp, blank and validate against different months.
+    today = today or eastern_today()
     start_ym, end_ym = normalize_range(start_ym,end_ym,today=today)
     if not api_key.strip():
         raise ValueError('Please enter your FRED API key.')
@@ -382,11 +443,14 @@ def build_rows(start_ym, end_ym, api_key, add_missing_data=False, progress=None,
         data = fetch_all_statcan(start_ym,end_ym)
         data.update({key:fetch_fred_monthly(sid,start_ym,end_ym,api_key) for key,sid in FRED_MONTHLY_SERIES.items()})
         data.update({key:fetch_fred_daily_eom(sid,start_ym,end_ym,api_key) for key,sid in FRED_DAILY_EOM_SERIES.items() if key != 'us_sp500_eom'})
-        data['us_sp500_eom'] = fetch_sp500(start_ym, end_ym, api_key, add_missing_data)
+        data['us_sp500_eom'] = fetch_sp500(start_ym, end_ym, api_key, add_missing_data, today)
     finally:
         _HOOKS.update(progress=None, cancel=None)
     unfinished = current_month(today)
     for key in FRED_DAILY_EOM_SERIES:
         data[key].pop(unfinished, None)
+        waiting = getattr(data[key], 'pending', None)
+        if pending is not None and waiting is not None and waiting != unfinished:
+            pending.append((key, waiting))
     validate_sources(data,start_ym,end_ym,today)
     return [{'date':ym_to_date(ym), **{key:data[key].get(ym) for key in SUPPORTED_IDS[1:]}} for ym in month_range(start_ym,end_ym)]

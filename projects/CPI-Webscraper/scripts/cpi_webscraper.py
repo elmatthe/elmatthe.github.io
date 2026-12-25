@@ -2,11 +2,11 @@ import queue
 import threading
 import tkinter as tk
 import webbrowser
-from datetime import date
 from pathlib import Path
 from tkinter import messagebox, filedialog
 from cpi_config import load_config, ensure_config, save_api_key
-from data_sources import INCOMPLETE_MONTH_NOTE, Cancelled, build_rows, current_month, normalize_range, request_count
+from data_sources import (INCOMPLETE_MONTH_NOTE, Cancelled, build_rows, current_month, eastern_today, normalize_range,
+                          pending_note, request_count)
 from workbook_io import RECALCULATE_NOTE, write_to_workbook, write_to_csv
 
 VERSION = "0.4.0"
@@ -19,16 +19,17 @@ NOTICES = ('Statistics Canada data: Statistics Canada Open Licence (statcan.gc.c
            'S&P 500 values come from FRED with your own key; S&P Dow Jones Indices restricts their reproduction.')
 
 
-def download(start, end, api_key, workbook_path, csv_path=None, replace=False, progress=None, cancel=None):
+def download(start, end, api_key, workbook_path, csv_path=None, replace=False, progress=None, cancel=None, today=None):
     config = load_config()
     if csv_path and Path(csv_path).suffix.lower() != '.csv':
         raise ValueError('CSV export must use a .csv filename.')
     if config.add_missing_data:
         raise ValueError(YAHOO_DISABLED)
-    # One "today" for the sources and the merge, so a run that crosses midnight at a month
-    # end cannot disagree about which month is unfinished.
-    today = date.today()
-    rows = build_rows(start, end, api_key, add_missing_data=False, progress=progress, cancel=cancel, today=today)
+    # One "today" (New York's) for the sources and the merge, so a run that crosses midnight at
+    # a month end cannot disagree about which month is unfinished.
+    today = today or eastern_today()
+    pending = []
+    rows = build_rows(start, end, api_key, add_missing_data=False, progress=progress, cancel=cancel, today=today, pending=pending)
     if cancel is not None and cancel():
         raise Cancelled('Download cancelled; workbook was not touched.')
     stats = write_to_workbook(rows, workbook_path, config, replace=replace, today=today)
@@ -37,7 +38,7 @@ def download(start, end, api_key, workbook_path, csv_path=None, replace=False, p
             write_to_csv(rows, csv_path, config)
         except OSError:
             raise ValueError('Excel was saved successfully, but CSV export failed. Check the CSV destination and permissions.') from None
-    return rows, config, {**stats, 'unfinished': end >= current_month(today)}
+    return rows, config, {**stats, 'unfinished': end >= current_month(today), 'pending': pending}
 
 
 def parse_months(mode, y, m, y2, m2, today=None):
@@ -161,11 +162,12 @@ class App:
             return
         api_key = self.key.get().strip()
         workbook = self.workbook.get().strip()
+        today = eastern_today()
         try:
             if not api_key:
                 raise ValueError(f"Please enter your FRED API key.\n\nGet a free key at: {FRED_KEY_URL}")
             start, end, note = parse_months(self.mode.get(), self.year.get().strip(), self.month.get().strip(),
-                                            self.year2.get().strip(), self.month2.get().strip())
+                                            self.year2.get().strip(), self.month2.get().strip(), today=today)
             if not workbook:
                 raise ValueError("Select the target .xlsm or .xlsx workbook.")
             if not workbook.lower().endswith((".xlsm", ".xlsx")):
@@ -184,15 +186,15 @@ class App:
         self.button.config(state="disabled", text="Downloading…")
         self.cancel_button.config(state="normal")
         self.status.set(f"Downloading {start} to {end} ({request_count(start, end)} requests). {note}".strip())
-        args = (start, end, api_key, workbook, csv_path, self.replace.get(), self.remember.get())
+        args = (start, end, api_key, workbook, csv_path, self.replace.get(), self.remember.get(), today)
         self.worker = threading.Thread(target=self.run, args=args, daemon=True)
         self.worker.start()
         self.root.after(100, self.poll)
 
-    def run(self, start, end, api_key, workbook, csv_path, replace, remember):
+    def run(self, start, end, api_key, workbook, csv_path, replace, remember, today):
         try:
             progress = lambda done, total, source: self.events.put(("progress", f"{source}: request {done} of {total}"))  # noqa: E731
-            rows, config, stats = download(start, end, api_key, workbook, csv_path, replace, progress, self.cancel_event.is_set)
+            rows, config, stats = download(start, end, api_key, workbook, csv_path, replace, progress, self.cancel_event.is_set, today)
             self.events.put(("done", (rows, config, stats, api_key, remember)))
         except Cancelled as e:
             self.events.put(("cancelled", str(e)))
@@ -221,6 +223,8 @@ class App:
                             f"{'it' if preserved == 1 else 'them'} (for example S&P 500 months older than FRED's ten-year window).")
                 if stats.get('unfinished'):
                     msg += "\n\n" + INCOMPLETE_MONTH_NOTE
+                if stats.get('pending'):
+                    msg += "\n\n" + pending_note(stats['pending'])
                 msg += "\n\n" + RECALCULATE_NOTE
                 try:
                     if remember:

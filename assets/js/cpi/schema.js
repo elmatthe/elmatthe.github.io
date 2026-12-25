@@ -15,7 +15,8 @@ export const MIN_MONTH = "1913-01"; // the downloader's earliest month (January 
 
 // kind: "monthly" = monthly observations as published (dated the 1st of the month);
 //       "daily_eom" = a daily series reduced to its latest valid observation in each
-//       calendar month, left blank for the current, unfinished month.
+//       calendar month, left blank until the source has published the month to its end.
+// everyDay: a daily series with a value for every calendar day; the others have weekdays.
 // firstMonth: the series' first published month, as the desktop checks it
 //       (EXPECTED_STARTS); null for SP500, whose FRED history is a rolling ~10 years.
 export const COLUMNS = Object.freeze([
@@ -31,7 +32,7 @@ export const COLUMNS = Object.freeze([
   { col: "J", id: "us_cpi_core_sa", header: "Core CPI - Seasonally Adjusted US", source: "fred", sourceId: "CPILFESL", kind: "monthly", firstMonth: "1957-01", group: "us_inflation", label: "Core CPI, SA", units: "Index, 1982-1984=100 (less food and energy)", decimals: 3 },
   { col: "K", id: "us_unemployment_sa", header: "Unemployment Rate - Seasonally Adjusted US", source: "fred", sourceId: "UNRATE", kind: "monthly", firstMonth: "1948-01", group: "other", label: "Unemployment", units: "Percent, seasonally adjusted", decimals: 1 },
   { col: "L", id: "us_fed_funds_avg", header: "Monthly Effective Fed Fund Rate US", source: "fred", sourceId: "FEDFUNDS", kind: "monthly", firstMonth: "1954-07", group: "rates", label: "Fed funds, avg", units: "Percent, monthly average of daily rates", decimals: 2 },
-  { col: "M", id: "us_fed_funds_eom", header: "Monthly Fed Fund Rate - EOP US", source: "fred", sourceId: "DFF", kind: "daily_eom", firstMonth: "1954-07", group: "rates", label: "Fed funds, EOP", units: "Percent, effective rate on the month's last observation", decimals: 2 },
+  { col: "M", id: "us_fed_funds_eom", header: "Monthly Fed Fund Rate - EOP US", source: "fred", sourceId: "DFF", kind: "daily_eom", everyDay: true, firstMonth: "1954-07", group: "rates", label: "Fed funds, EOP", units: "Percent, effective rate on the month's last observation", decimals: 2 },
   { col: "N", id: "us_sp500_eom", header: "SP by month US", source: "fred", sourceId: "SP500", kind: "daily_eom", firstMonth: null, group: "other", label: "S&P 500, EOM", units: "Index, close on the month's last trading day", decimals: 2, restricted: true },
   { col: "O", id: "us_10y2y_eom", header: "10yr vs 2yr US", source: "fred", sourceId: "T10Y2Y", kind: "daily_eom", firstMonth: "1976-06", group: "rates", label: "10y−2y, EOP", units: "Percentage points, month's last observation", decimals: 2 },
   { col: "P", id: "us_treasury_10y_avg", header: "10-Year Treasury Yield - Monthly Average US", source: "fred", sourceId: "GS10", kind: "monthly", firstMonth: "1953-04", group: "rates", label: "10-year, avg", units: "Percent, monthly average", decimals: 2 },
