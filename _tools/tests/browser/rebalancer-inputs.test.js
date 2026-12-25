@@ -242,6 +242,17 @@ const RATES = { USD: 1.4, EUR: 1.62 }; // CAD per unit
     await page.fill("#rbBudget", "1000");
     await hold(page, [["TINY", 0, 100, "1e-14", "USD"]]);
     check(/Plan withheld\s+A price is too small to count whole shares; choose fractional shares\./.test(await results(page)), `a share count that cannot be exact is refused with the reason (${(await results(page)).replace(/\s+/g, " ").slice(0, 110)})`);
+    // The review's case, in cents: 0.49 x 102,040,816,327 + 0.70 x 71,428,571,428 = 99,999,999,999.83 of 100,000,000,000.00.
+    await page.fill("#rbBudget", "100000000000.00");
+    await hold(page, [["TZERO", 0, 50, 0.49, "USD"], ["TONE", 0, 50, 0.70, "USD"]]);
+    check(await tile(page, "Total buys") === "US$99,999,999,999.83" && await tile(page, "Budget not invested") === "US$0.17" && /102,040,816,327 sh/.test(await results(page)) && /71,428,571,428 sh/.test(await results(page)),
+      `a hundred billion is not overspent by four cents (buys ${await tile(page, "Total buys")}, left ${await tile(page, "Budget not invested")})`);
+    const large = cellsOf(await download(page, "#rbExportCsv"));
+    const shares = Object.fromEntries(large.filter(r => ["TZERO", "TONE"].includes(r[0])).map(r => [r[0], r]));
+    check(shares.TZERO?.includes("102040816327") && shares.TONE?.includes("71428571428") && large.some(r => r.includes("0.17")), "and the plan file says the same");
+    await page.fill("#rbBudget", "10000000000000");
+    await page.click("#rbRun");
+    check(/Plan withheld\s+Amounts of 10,000,000,000,000 or more cannot be calculated to the cent\. Check the shares, prices, exchange rates and budget, or report in another currency\./.test(await results(page)) && await page.locator("#rbExportCsv").isDisabled(), "amounts whose cents cannot be exact are refused with the reason, and nothing can be exported");
     await context.close();
   }
 

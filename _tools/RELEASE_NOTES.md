@@ -11,7 +11,10 @@ they had the same defect (their changelogs; candidate ZIPs rebuilt, no version, 
   ratio assume a price for every trading day, week or month. A series with more holes than
   holidays explain now shows none, with the reason; a single gap marks them with ≈.
 - **1D compares the two latest sessions.** A security whose last price is months old is left out
-  with its date instead of being compared as today's return.
+  with its date instead of being compared as today's return. So is one with a session missing
+  between its two latest prices. A return that is not the latest session's, or that cannot be
+  confirmed because the exchange's holidays are not known here, is marked beside the figure and in
+  every export, and is never named the best return. New York and Toronto holidays are known.
 - **One security that cannot be used no longer stops the comparison.** The others keep their
   results, and it is listed with its reason.
 - **A split needs evidence.** Ordinary weekly and monthly moves, and prices already adjusted for
@@ -22,7 +25,9 @@ they had the same defect (their changelogs; candidate ZIPs rebuilt, no version, 
 
 ### Portfolio Rebalancer
 - **Whole shares never cost more than the cash**, also with a very cheap stock beside a very
-  expensive one.
+  expensive one, and to the last cent at any size: a plan for 100 billion could be 4 cents over
+  (a fractional one up to 100), and some larger ones never finished. Amounts of 10 trillion or more
+  are refused, because cents are no longer exact there.
 - **A rate you type stays with the currency you typed it for.** It used to change every other rate
   after switching the reporting currency, still labelled "Bank of Canada".
 - **Holdings files:** more than 50 holdings, or misplaced values, are refused instead of importing
@@ -33,7 +38,9 @@ they had the same defect (their changelogs; candidate ZIPs rebuilt, no version, 
 ### CPI Web Scraper
 - **Month-end values wait for the month's end.** The last value available on the first days of a
   month was shown as the month-end value of the month before; the cell now says "Not final yet"
-  until FRED has published the month's last day.
+  until FRED has published the month's last day, and "Last day missing" when FRED has later values
+  but none for that day. The value of an earlier day is never shown instead, except the day before
+  Good Friday or Memorial Day when the month ends on one.
 - **What could not be fetched is named.** Ten years of a missing column under "complete dataset"
   is now "partially populated", with the columns and months.
 - **A failed answer is asked for again.** One damaged answer from Statistics Canada kept every

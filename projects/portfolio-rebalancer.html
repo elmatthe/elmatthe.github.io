@@ -182,7 +182,7 @@ sections:
     <dt>New Money</dt><dd>Pool = current value + budget. Each underweight holding needs target × pool − value; if those needs exceed the budget, all buys are scaled by the same factor. Nothing is sold.</dd>
     <dt>Rebalance</dt><dd>Pool = current value. Overweight holdings are sold down to target; buys are scaled so they never exceed sell proceeds. If no sell is needed, no buy can be funded and buys are shown as Hold.</dd>
     <dt>Hold band</dt><dd>Trades smaller than 0.01% of the pool are shown as Hold.</dd>
-    <dt>Whole shares</dt><dd>Optional: buys and sells are rounded down to whole shares, buys are trimmed one share at a time if they no longer fit the cash, then leftover cash buys one more share of the most underweight holding while a share fits. Buys never cost more than the cash; cash left over is reported.</dd>
+    <dt>Whole shares</dt><dd>Optional: buys and sells are rounded down to whole shares, buys are trimmed one share at a time if they no longer fit the cash, then leftover cash buys one more share of the most underweight holding while a share fits. Buys never cost more than the cash, to the last cent; cash left over is reported. Amounts of 10 trillion or more are refused, because their cents cannot be exact.</dd>
     <dt>No plan without prices</dt><dd>Every holding with shares or a target needs a price from one of your sources in a confirmed currency (or a price you supply), no older than three missed trading sessions. Older-than-latest prices must be accepted first. Holdings with 0 shares and a 0% target are left out.</dd>
   </dl>
 </section>

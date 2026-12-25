@@ -29,7 +29,7 @@ Quotes are never presented as real time.
 |---|---|---|---|
 | Engine (modes, invariants, hold band, weights) | ✔ | ✔ | Equivalent — `test_engine_parity.py`, `test_financial_reference.py` |
 | Valuation readiness gate, freshness, user-supplied prices | ✔ | ✔ | Equivalent — `test_market_data_parity.py` (`valuation`, `freshness`) |
-| Whole-share option, cash left | ✔ | ✔ | Equivalent, and never above the cash available — `test_market_data_parity.py` (`whole`), `test_rebalancer_reference.py` (exact reference, extreme price spreads) |
+| Whole-share option, cash left | ✔ | ✔ | Identical, and never above the cash available, in exact decimal arithmetic up to the largest amount accepted (below 10 trillion) — `test_market_data_parity.py` (`whole`), `test_rebalancer_reference.py` (exact reference, extreme price spreads, very large budgets) |
 | Instrument identity and routing | ✔ | ✔ | Equivalent — `test_market_data_parity.py` (`resolve`, `route`, `catalog`) |
 | Sample: 14 ordinary holdings (targets 100.0%, YNVD.NE, four international at 1 share / 2.5%), no prices | ✔ | ✔ | Identical — `test_sample_portfolio_identical` |
 | One *Get prices* for every holding (no separate international group), incomplete holdings named | ✔ | ✔ | Equivalent — `rebalancer.test.js`, `test_ui_smoke.py` |
@@ -54,7 +54,7 @@ Quotes are never presented as real time.
 | A price for every period (annualized figures) | Uneven series: withheld with the reason; one gap: ≈ | Same rule; one gap: said in the log and warnings | Identical rule (`spacing.js` / `spacing.py`) — `test_market_data_parity.py`, `test_uneven_series.py`, `stock-files.test.js` |
 | One kind of price per series; prices without it left out, counted and dated | ✔ | ✔ | Same rule — `series-completeness.test.mjs`, `test_uneven_series.py` |
 | Session still trading when the source was asked | Its price is not a close and is left out, also when a saved copy is read later | Same | Identical table and margin (`sessions.js` / `sessions.py`) — `bar-finality.test.mjs`, `test_bar_finality.py`, `test_market_data_parity.py` |
-| Short-sample caveat (< 182 days), 1-day horizon | ≈ marks; 1D compares the two latest sessions only, no annualization | — (one return is not annualized) | Web only |
+| Short-sample caveat (< 182 days), 1-day horizon | ≈ marks; 1D compares the two latest sessions only, no annualization; a missing session between them leaves the security out, and a return not shown to be the latest session's is marked (`one-day-continuity.test.mjs`) | — (one return is not annualized) | Web only |
 | A security that cannot be used | Left out with its reason, the others keep their results | Same | `one-day-and-splits.test.mjs`, `test_uneven_series.py` |
 | Calendar alignment | Per-series returns | Per-series returns (fixed in 0.5.0) | Equivalent |
 | FX normalization | BoC (ECB fallback), one request for every currency, ≤ 7-day-old fixing, no back-fill | Same (ECB fallback added in 0.6.0); the source of each currency's rates is in the log and the Excel Settings sheet | Same provider and dated rates on identical answers — `test_desktop_and_browser_take_the_same_historical_rates` |

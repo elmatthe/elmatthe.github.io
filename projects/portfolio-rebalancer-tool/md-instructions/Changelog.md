@@ -1,5 +1,15 @@
 # Portfolio Rebalancer — Changelog
 
+## Unreleased — 2026-12-25 (paid for to the last cent; web and desktop)
+- **No plan costs more than the cash, at any size.** Whether a share fits was decided with an allowance of 1e-12 of
+  the cash, 0.10 at 100 billion: 0.49 and 0.70 shares for 100,000,000,000.00 came to 100,000,000,000.04 with "0 left".
+  The fractional plan allowed 1e-9, 100 at that size, and said nothing. Both now use exact decimal arithmetic.
+- A converted price keeps a margin for the rounding of its exchange rate only (2^-52), always less than one share.
+- Amounts of 10,000,000,000,000 or more are refused in both modes: 15 digits hold every cent below that, not above.
+- Some plans above about 100 billion never finished, because a share was added and taken away again for ever.
+- 10.9999999999 shares are ten whole shares; eleven were sold.
+- Ordinary plans are unchanged (28,573 random ones with budgets from 100 to 1 million: all the same shares).
+
 ## Unreleased — 2026-12-25 (cash, exchange rates and files; web and desktop)
 - **Whole shares never cost more than the cash.** The plan was adjusted one share at a time, at most 100,000 times,
   and then left as it was: a 4,000 share sold beside a 2-cent stock listed 13,000 of buys for 12,000 of sells, and a

@@ -267,7 +267,7 @@ P02 is reviewed. The wider CSV-export gaps found in P01-R1 were assigned to P02.
   about its closes comes first: adjusted for splits means no check, because a jump between them and
   the adjusted closes is then a payout. Otherwise the series' own adjusted closes decide, or, without
   them, the move is checked only on daily closes that are or may be as traded.
-- **Month ends (CPI-02).** A month is final when FRED has a value for its last expected day or a
+- **Month ends (CPI-02).** (Corrected in P02-R1 below: a later day is not enough.) A month is final when FRED has a value for its last expected day or a
   later one. A grace period was rejected: a fixed number of days is wrong whenever FRED is late.
   Corrected first in `elmatthe/CPI-Webscraper` (Decisions #010 and #011 there).
 - **Complete or partial (CPI-03).** Decided by failed requests, not by whether a series has any value.
@@ -293,3 +293,28 @@ P02 is reviewed. The wider CSV-export gaps found in P01-R1 were assigned to P02.
   can combine the Bank of Canada and the ECB (now its label says so: MDW-03, MDD-04); the rest of
   MDD-09; the desktop has no split check; CPI series already received are dropped if the gateway
   becomes unreachable in the middle of a fetch (the page says so).
+
+## 2026-12-25 — Corrections from the independent review of P02 (P02-R1)
+
+The review ran the committed functions and found three cases P02 had left (RB-01, WSW-02, CPI-02). P02 is
+implemented and waits for acceptance; accepted progress stays at 30%. The three corrections add no
+finding to the 91.
+
+- **Cash in the Rebalancer is exact (RB-01).** An allowance relative to the cash was meant for rounding and
+  was real money at a large size. Rejected: a smaller or absolute allowance (it still buys shares that
+  cost less than it) and a check after the plan is made (it would refuse plans that can be made). Costs
+  and cash are exact decimals of the numbers shown; the bulk search of P02 is unchanged. A converted
+  price keeps 2^-52, because its rate is a rounded quotient and an exact fit would be lost otherwise.
+- **Largest amount 10,000,000,000,000 (RB-01).** Not a preference but what a number can hold: 15 decimal
+  digits, so every cent below it and not above. It applies to the portfolio with the new money, in both modes.
+- **1D needs two sessions in a row (WSW-02).** A return over a missing session is not a one-day return, so the
+  security is left out. One that is a session's but not the latest, or that cannot be confirmed, is true for
+  the dates it states: it is kept and marked where it is shown and exported. Leaving those out as well was
+  rejected: a source is often a day late, and every closure in Tokyo or London would empty the comparison.
+- **Holidays of New York and Toronto by rule (WSW-02).** Without them every holiday would look like a missing
+  price. The exchanges publish the rules, so nothing is fetched or maintained. Other exchanges are
+  not guessed at. This is no claim to an official calendar: unscheduled closures are not in it.
+- **A later value is not the last day's (CPI-02).** Replaces the rule of P02 above: the last expected day itself
+  needs a value. A US market holiday is the only explanation accepted, with the day before it present
+  and a later value. Corrected first in `elmatthe/CPI-Webscraper` (Decisions #012 there). Tests that
+  expected an earlier day's value for a missing last day were wrong and were changed.

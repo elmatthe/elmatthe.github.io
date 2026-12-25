@@ -398,6 +398,20 @@ def test_a_price_too_small_to_count_whole_shares_withholds_the_desktop_plan():
     assert fractional["plan"]["summary"]["totalBuys"] == pytest.approx(1000)
 
 
+def test_a_very_large_plan_is_paid_for_to_the_cent_or_refused():
+    """By hand, in cents: 0.49 x 102,040,816,327 + 0.70 x 71,428,571,428 = 99,999,999,999.83."""
+    fx = {"CAD": {"cadPer": 1.0, "kind": "official", "label": "base"}, "USD": {"cadPer": 1.4, "kind": "official", "label": "Bank of Canada"}}
+    rows = [Row("TZERO", "0", "50"), Row("TONE", "0", "50")]
+    rows[0].set_manual("0.49", "USD")
+    rows[1].set_manual("0.70", "USD")
+    run = build_plan(rows, Settings(reporting="USD", budget="100000000000.00", whole_shares=True), fx, now=NOW)
+    assert [r["wholeShares"] for r in run["whole"]["results"]] == [102040816327, 71428571428]
+    assert (run["whole"]["totalBuys"], run["whole"]["cashLeft"]) == (99999999999.83, 0.17)
+    for whole in (True, False):
+        run = build_plan(rows, Settings(reporting="USD", budget="10000000000000", whole_shares=whole), fx, now=NOW)
+        assert run["plan"] is None and run["whole"] is None and run["error"].startswith("Amounts of 10,000,000,000,000 or more cannot be calculated to the cent.")
+
+
 def test_formula_like_text_is_neutralized():
     from portfolio_rebalancer.export import safe_text
     for bad in ["=HYPERLINK(\"x\")", "+1", "-2", "@SUM", "\t=1", "＝1"]:

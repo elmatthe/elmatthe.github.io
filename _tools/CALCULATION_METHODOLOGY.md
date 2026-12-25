@@ -41,10 +41,27 @@ Zero-share, zero-target rows are "not valued" and never block.
 while the floored buys exceed the available cash, the largest buy is reduced by one share;
 leftover cash then buys one more share of the holding with the largest remaining
 shortfall, repeatedly, while it fits. A cheap share beside an expensive one can need millions
-of such steps; most are taken together, with the same result, and none is left out. So the
-buys never cost more than the cash (within rounding, 1e-12 of it), and a price that fits
-exactly is bought. A count above 2^53 cannot be exact and is refused. `cashLeft` is reported.
-Fractional shares remain the default (unchanged results).
+of such steps; most are taken together, with the same result, and none is left out.
+`cashLeft` is reported. Fractional shares remain the default.
+
+**Paid for in full.** Whether a share fits is decided in exact decimal arithmetic on the prices,
+rates and budget as they are shown, not on their binary neighbours, and with no allowance. An
+allowance that grows with the amount is real money for a large one: at 1e-12 of the cash, a plan
+for 100,000,000,000.00 (half each at 0.49 and 0.70) bought 102,040,816,326 and 71,428,571,429
+shares for 100,000,000,000.04. It now buys 102,040,816,327 and 71,428,571,428 for
+99,999,999,999.83 and reports 0.17 left.
+- *Converted prices.* A rate is itself a rounded quotient, so what is bought counts at the lowest
+  rate that rounds to the one given and what is sold at the highest: 2^-52 of the amount, always
+  less than one share and less than a cent for the largest amounts. Without it 42 CAD at 1.40
+  would cost more than 30 USD. Prices in the reporting currency have no such margin.
+- *Fractional plans.* The trade values add up, exactly, to no more than the budget or the sales.
+  Any excess is scaled away (it used to be tolerated up to 1e-9 of the budget, 100 at 100 billion).
+- *Limits.* Amounts of 10,000,000,000,000 or more are refused, in both modes: a number keeps 15
+  decimal digits, so every cent below that and not above. A count of 2^51 shares or more is
+  refused too, so that the margin for a rate stays below the price of a share.
+- *Shares held.* No more whole shares are sold than are held: 10.9999999999 shares are ten. Of
+  hundreds of millions of shares the last one can stay unsold, when the fractional count rounds to
+  just under a whole number.
 
 **Holdings files.** Taken over whole or refused: with part of a portfolio the plan would scale
 the targets that are left to 100%. More than 50 holdings, or a row with more values than
@@ -80,7 +97,14 @@ sum to match JavaScript bit for bit.
   the two latest sessions and shows no annualized return, volatility or Sharpe (a single
   return): a security whose last price is older than a market closure explains, or that has no
   price for the session before, is left out with its date, and returns of different days are
-  named with their dates.
+  named with their dates. Weekends and the scheduled holidays of New York and Toronto are known
+  (`holidays.js`: the exchanges' published rules, no list to maintain). On those exchanges any
+  other weekday without a price between the two is a missing session: the security is left out.
+  After the later price it means that the return is not the latest session's: it is kept and
+  marked. On other exchanges a weekday without a price can be either, so the return is kept and
+  marked "not confirmed". Marked returns are named in the status, under the table and in every
+  export, and are never the best return. An unscheduled closure, such as a day of mourning, is in
+  no rule: New York returns that span it are left out until two later sessions exist.
 - In-progress bars (today, this week, this month) are excluded. A daily price is a close only
   if the source was asked after that session: the exchange's closing time plus two hours. The
   time of retrieval decides, never the time of reading a saved copy. Price basis (adjusted
@@ -169,12 +193,14 @@ The web app (`assets/js/cpi/`) applies the same conventions and writes the same 
 byte for byte (`test_cpi_parity.py`); details in `CPI_DATA.md`.
 
 - Monthly rows dated the first of each month from 1913-01; no interpolation or
-  forward-fill. Daily FRED series (DFF, SP500, T10Y2Y) → last valid observation of the
+  forward-fill. Daily FRED series (DFF, SP500, T10Y2Y) → value of the last day of the
   month; **the current, unfinished month is left blank** for these three columns (it was
   a mid-month value labelled month-end).
 - **A month is final only once FRED has a value for its last expected day** (every calendar day
-  for DFF, weekdays for SP500 and T10Y2Y) or for a later day. Until then the cell is blank ("Not
-  final yet"). A "." is no proof, and neither is time passing. The date is New York's, and one
+  for DFF, weekdays for SP500 and T10Y2Y). Until then the cell is blank ("Not final yet", or "Last
+  day missing" when later days have values). A "." is no proof, and neither is time passing or a
+  value of the next month. Only a US market holiday explains a missing last weekday (Good Friday,
+  Memorial Day): the trading day before counts once a later value exists. The date is New York's, and one
   date is used for a whole download, so midnight in between changes nothing.
 - The end month is clamped to the current month (no requests for future months).
 - Writes **merge** into the raw sheet cell by cell: a downloaded value replaces, a blank keeps
