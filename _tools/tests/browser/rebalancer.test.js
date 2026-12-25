@@ -243,7 +243,7 @@ async function download(page, id, name) {
     check((await rowValues(page)).some(v => v[0] === "YNVD.NE" && v[1] === "4" && v[2] === "1.8"), "holdings import restores YNVD.NE unchanged");
     fs.writeFileSync(path.join(OUT, "legacy.csv"), "ticker,shares,target_pct,account\r\nYNVD.TO,4,2,\r\n");
     await page.setInputFiles("#rbImportHoldings", path.join(OUT, "legacy.csv"));
-    await page.waitForFunction(() => /Imported 1 holdings/.test(document.querySelector("#rbStatus").textContent));
+    await page.waitForFunction(() => /^Imported 1 holding from legacy\.csv\. No prices were imported/.test(document.querySelector("#rbStatus").textContent));
     await page.waitForFunction(() => !document.querySelector("#rbRows .rb-identity").hidden);
     check((await row(page, 0).locator(".rb-ticker").inputValue()) === "YNVD.TO" && /NVIDIA \(NVDA\) Yield Shares Purpose ETF · Cboe Canada/.test(await row(page, 0).locator(".rb-identity").innerText()), "a legacy YNVD.TO holding is kept as typed and identified as the same Cboe Canada ETF");
     await row(page, 0).locator("details summary").click();

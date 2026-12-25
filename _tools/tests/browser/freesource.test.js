@@ -65,7 +65,7 @@ async function importHoldings(page, name, lines) {
   fs.writeFileSync(file, `ticker,shares,target_pct,account\r\n${lines.join("\r\n")}\r\n`);
   if ((await page.locator(".rb-csv").getAttribute("open")) === null) await page.locator(".rb-csv > summary").click();
   await page.setInputFiles("#rbImportHoldings", file);
-  await page.waitForFunction(n => new RegExp(`Imported ${n} holdings`).test(document.querySelector("#rbStatus").textContent), lines.length);
+  await page.waitForFunction(said => document.querySelector("#rbStatus").textContent.startsWith(said), `Imported ${lines.length} holding${lines.length === 1 ? "" : "s"} from ${name}.`);
   await page.waitForFunction(n => document.querySelectorAll("#rbRows .rb-row").length === n, lines.length);
 }
 async function saveKey(page, provider, key, remember = false) {
