@@ -20,6 +20,7 @@
 // Every series in one comparison must have the same frequency.
 
 import { edgesOf, spacingNote, spacingOf } from "../market-data/spacing.js";
+import { possibleSessions, scheduledHoliday } from "../market-data/holidays.js";
 
 export const HORIZONS = ["1D", "1M", "3M", "6M", "9M", "YTD", "1Y", "3Y", "5Y"];
 export const TRADING_DAYS = 252;
@@ -58,8 +59,8 @@ export function resolveHorizon(horizon, now = new Date()) {
   if (!HORIZONS.includes(horizon)) throw new Error("Unsupported comparison horizon.");
   const end = new Date(now.getTime());
   let start;
-  // Ten calendar days reliably spans weekends and ordinary exchange holidays; the
-  // comparison later keeps only the latest two proven-complete observations (prepareHistory).
+  // Ten calendar days reliably spans weekends and ordinary exchange holidays; prepareHistory
+  // later keeps the latest two completed prices and says whether they are the latest two sessions.
   if (horizon === "1D") start = new Date(end.getTime() - 10 * DAY_MS);
   else if (horizon === "YTD") start = new Date(Date.UTC(end.getUTCFullYear(), 0, 1));
   else if (horizon.endsWith("M")) start = monthsAgo(end, parseInt(horizon, 10));
@@ -97,10 +98,27 @@ export function completedObservations(observations, now = new Date(), frequency 
   return observations.filter(item => isoDate(item.date) < today);
 }
 
+const listed = days => (days.length > 4 ? `${days.length} weekdays from ${days[0]} to ${days[days.length - 1]}` : [days.slice(0, -1).join(", "), days[days.length - 1]].filter(Boolean).join(" and "));
+const notHolidays = days => (days.length === 1 ? "which is not a scheduled holiday of its exchange" : "which are not scheduled holidays of its exchange");
+
+// Whether the two prices of a 1D return are the two latest sessions. `skipped` and `newer` are the
+// weekdays without a price between them and after them, scheduled holidays aside.
+//   confirmed    there are none.
+//   not_latest   one session, but a later one has no price yet.
+//   unconfirmed  the holidays of the exchange are not known here, so it cannot be told.
+function sessionOf(ticker, [previous, latest], { known, skipped, newer }) {
+  const missing = [...skipped, ...newer];
+  if (!missing.length) return { status: "confirmed", missing, note: null };
+  if (known) return { status: "not_latest", missing, note: `${ticker}: this 1D return is for ${previous} to ${latest}, not for the latest session: there is no price yet for ${listed(missing)}, ${notHolidays(missing)}.` };
+  const doubt = [skipped.length ? "cover more than one session" : "", newer.length ? "not be the latest one" : ""].filter(Boolean).join(", or ");
+  return { status: "unconfirmed", missing, note: `${ticker}: this 1D return (${previous} to ${latest}) is not confirmed: there is no price for ${listed(missing)}, and this page does not know whether its exchange was closed then. It may ${doubt}.` };
+}
+
 // Shapes one fetched/offline series for a horizon: completed periods only, trimmed to the
-// requested start. 1D (daily data only) takes the two latest sessions: the last price must be as
-// recent as the exchange's closures allow, and the one before it from the session before. A
-// series that cannot be used has no observations and says why in `reason`.
+// requested start. 1D (daily data only) takes the two latest prices, which must be of two sessions
+// in a row as far as is known here and as recent as the exchange's closures allow; `session` says
+// whether they are shown to be the two latest sessions. A series that cannot be used has no
+// observations and says why in `reason`.
 export function prepareHistory(series, horizon, range, now = new Date()) {
   const frequency = series.frequency || "daily";
   const unusable = reason => ({ ...series, observations: [], warnings: [], reason: `${series.ticker}: ${reason}` });
@@ -116,7 +134,11 @@ export function prepareHistory(series, horizon, range, now = new Date()) {
     const observations = completed.slice(-2);
     const [previous] = observations.map(o => isoDate(o.date));
     if (spacingOf([[previous, latest]], frequency, series.mic).gaps.length) return unusable(`its two latest prices are from ${previous} and ${latest}, too far apart for a 1D return, so it is left out.`);
-    return { ...series, observations, warnings: [], reason: null };
+    const known = scheduledHoliday(series.mic, latest) !== null;
+    const skipped = possibleSessions(series.mic, previous, latest);
+    if (known && skipped.length) return unusable(`it has no price for ${listed(skipped)}, ${notHolidays(skipped)}, so ${previous} to ${latest} is more than one session. A 1D return needs two sessions in a row, so it is left out. Try again later, or choose another source or a longer horizon.`);
+    const session = sessionOf(series.ticker, [previous, latest], { known, skipped, newer: possibleSessions(series.mic, latest, isoDate(now)) });
+    return { ...series, observations, warnings: session.note ? [session.note] : [], reason: null, session };
   }
   const observations = completed.filter(item => item.date >= range.start);
   if (observations.length < 2) return unusable(`fewer than two completed ${periods} in the ${horizon} window${latest ? `; its latest price is from ${latest}` : ""}.`);
@@ -317,7 +339,9 @@ export function comparisonMetrics(histories, returns, riskFreeAnnual = 0, period
       shortSample,
       uneven: spacing.uneven,
       approximate: !spacing.uneven && (shortSample || spacing.gaps.length > 0),
-      note: spacingNote(ticker, spacing),
+      // 1D only: whether this is shown to be the return of the latest session (prepareHistory).
+      session: history.session || null,
+      note: [history.session?.note, spacingNote(ticker, spacing)].filter(Boolean).join(" ") || null,
     };
   });
 }

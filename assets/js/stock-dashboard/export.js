@@ -139,6 +139,7 @@ export function buildWorkbookSheets({ comparison, generatedAt = new Date().toISO
     header([`Comparison · ${comparison.horizon} · ${comparison.requestedStart} to ${comparison.requestedEnd} · ${frequency} · ${currencySummary(comparison)}`]),
     header(["Ticker", "Currency", "Native currency", "Price basis", "Total return", "Annualized return", "Annualized volatility", "Sharpe ratio", "Max drawdown", "Return observations", "Actual start", "Actual end"]),
     ...comparison.metrics.map(m => [m.ticker, m.currency || "unknown", m.nativeCurrency || m.currency || "unknown", m.priceBasis || "", m.totalReturn, m.annualizedReturn, m.annualizedVolatility, m.sharpe, m.maxDrawdown, m.returnObservations, m.actualStart || "", m.actualEnd || ""]),
+    ...((comparison.notes || []).length ? [[], ...comparison.notes.map(note => ["Note", note])] : []),
   ];
 
   const model = [

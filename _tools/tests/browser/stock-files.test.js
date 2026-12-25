@@ -6,6 +6,7 @@
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
+const { execFileSync } = require("child_process");
 const { SITE_URL, launch, mockMarketData, watchNetwork, checker, disallowedRequests } = require("./harness");
 
 const PAGE = `${SITE_URL}/projects/stock-data-dashboard-tool/?mdgateway=none`;
@@ -100,6 +101,66 @@ const DAY = 86400000;
   const crash = i => (100 + i % 3) * (i >= 200 ? 0.8 : 1);
   shown = await compareFiles({ NEW1: file("NEW1", YEAR), FALL: file("FALL", YEAR, crash, i => crash(i) * 0.99), SPLIT2: file("SPLIT2", YEAR, i => (100 + i % 3) * (i >= 200 ? 0.5 : 1), i => (100 + i % 3) * 0.5) }, "1Y", "close");
   check(Boolean(shown.FALL) && !shown.SPLIT2 && (await notice()).includes(`SPLIT2 was left out: its adjusted closes show a 2-for-1 split on ${YEAR[200]} (or a payout of that size), for which its closes are not adjusted`), "with both columns, a 20% fall stays and a real split is recognised");
+
+  // 1D at a pinned moment, Wednesday 2026-11-25 15:00 UTC (WSW-02). By hand: 19, 20, 23 and 24 November
+  // are sessions in New York; Tokyo was closed on Monday 23, which the page cannot know.
+  const pinned = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 900 } });
+  const pinnedCalls = await mockMarketData(pinned, {});
+  await pinned.clock.install({ time: new Date("2026-11-25T15:00:00Z") });
+  const p2 = await pinned.newPage();
+  const net2 = watchNetwork(p2);
+  await p2.goto(PAGE, { waitUntil: "networkidle" });
+  await p2.waitForSelector('#sdd-app[data-ready="true"]');
+  await p2.check('input[name="source"][value="csv"]');
+  const NOV = weekdaysTo(Date.parse("2026-11-24T00:00:00Z"), 60), but = (...days) => NOV.filter(day => !days.includes(day));
+  const steps = { "2026-11-18": 100, "2026-11-19": 102, "2026-11-20": 104, "2026-11-23": 110, "2026-11-24": 121 };
+  const at = (_, day) => steps[day] ?? 99;
+  const compare1D = async files => {
+    await p2.setInputFiles("#sddCsvFiles", Object.entries(files).map(([ticker, days]) => ({ name: `${ticker}.csv`, mimeType: "text/csv", buffer: Buffer.from(file(ticker, days, at)) })));
+    await p2.waitForFunction(n => new RegExp(`Loaded ${n} tickers`).test(document.querySelector("#sddCompareStatus").textContent), Object.keys(files).length);
+    await p2.selectOption("#sddNormalize", "off");
+    await p2.selectOption("#sddHorizon", "1D");
+    await p2.click("#sddRunCompare");
+    await p2.waitForFunction(() => !document.querySelector("#sddRunCompare").disabled && !/Loaded|Reading/.test(document.querySelector("#sddCompareStatus").textContent), null, { timeout: 60000 });
+    return Object.fromEntries(await p2.$$eval("#sddMetricsTable tbody tr", trs => trs.map(tr => [tr.children[0].textContent, [...tr.children].map(c => c.textContent)])));
+  };
+  const text2 = id => p2.locator(id).innerText();
+  shown = await compare1D({ GOOD: NOV, TEST: but("2026-11-19", "2026-11-20", "2026-11-24"), BEHIND: but("2026-11-24"), "7203.T": but("2026-11-23") });
+  check(!shown.TEST && (await text2("#sddCompareNotice")).includes("TEST: it has no price for 2026-11-19 and 2026-11-20, which are not scheduled holidays of its exchange, so 2026-11-18 to 2026-11-23 is more than one session."), "1D: +10% over three sessions is not shown as a 1D return, and the notice says why");
+  check(shown.GOOD[3] === "10.00%" && shown.GOOD[9] === "2026-11-23 → 2026-11-24", `1D: the others keep theirs, without a mark (${shown.GOOD[3]}, ${shown.GOOD[9]})`);
+  check(shown.BEHIND[3] === "5.77% (not the latest session)" && shown.BEHIND[9] === "2026-11-20 → 2026-11-23", `1D: one session, but not the latest: marked beside the figure (${shown.BEHIND[3]})`);
+  check(shown["7203.T"][3] === "16.35% (not confirmed)" && shown["7203.T"][9] === "2026-11-20 → 2026-11-24", `1D: a day the page cannot explain: marked beside the figure (${shown["7203.T"][3]})`);
+  const status2 = await text2("#sddCompareStatus");
+  check(status2 === "Comparison complete: 3 securities, 1D, daily prices. Not confirmed as the return of the latest session: BEHIND, 7203.T. 1 ticker skipped." && await p2.locator("#sddCompareStatus").getAttribute("data-tone") === "warn", `1D: the status names them (${status2})`);
+  const tiles2 = (await text2("#sddTiles")).replace(/\s+/g, " ");
+  check(/Best total return, confirmed sessions only GOOD 10\.00%/i.test(tiles2), `1D: the doubtful 16.35% is not the best return (${tiles2.slice(0, 190)})`);
+  const behindNote = "BEHIND: this 1D return is for 2026-11-20 to 2026-11-23, not for the latest session: there is no price yet for 2026-11-24, which is not a scheduled holiday of its exchange.";
+  const tokyoNote = "7203.T: this 1D return (2026-11-20 to 2026-11-24) is not confirmed: there is no price for 2026-11-23, and this page does not know whether its exchange was closed then. It may cover more than one session.";
+  const said2 = await text2("#sddCompareWarnings");
+  check([behindNote, tokyoNote].every(note => said2.split(note).length === 2), "1D: each is explained once under the table");
+  for (const width of [360, 390, 1440]) {
+    await p2.setViewportSize({ width, height: 900 });
+    await p2.waitForTimeout(100);
+    const m = await p2.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    check(m[0] <= m[1] && await p2.getByText("16.35% (not confirmed)").isVisible(), `${width}px: the mark is visible without horizontal scrolling (${m.join("/")})`);
+  }
+  await p2.click("#sddTab-export");
+  const saved = {};
+  for (const [button, name] of [["#sddExportMetrics", "oneday.csv"], ["#sddExportXlsx", "oneday.xlsx"], ["#sddExportJson", "oneday.json"]]) {
+    const [download] = await Promise.all([p2.waitForEvent("download"), p2.click(button)]);
+    saved[name] = path.join(process.env.PR46_KEEP || OUT, name);
+    await download.saveAs(saved[name]);
+  }
+  const csv2 = fs.readFileSync(saved["oneday.csv"], "utf8");
+  check(csv2.includes(`Note,${behindNote.replace(/^/, '"')}"`) && csv2.includes("7203.T: this 1D return (2026-11-20 to 2026-11-24) is not confirmed") && /^#provenance,TEST,not used,.*TEST: it has no price for 2026-11-19 and 2026-11-20/m.test(csv2), "1D: the metrics file carries both marks and the reason for the one left out");
+  const json2 = JSON.parse(fs.readFileSync(saved["oneday.json"], "utf8")).comparison;
+  check(json2.metrics.map(m => [m.ticker, m.session.status].join()).join(" ") === "GOOD,confirmed BEHIND,not_latest 7203.T,unconfirmed" && json2.warnings.includes(tokyoNote), "1D: so does the JSON file, figure by figure");
+  const summary2 = JSON.parse(execFileSync(process.env.PYTHON || "python3", ["-c", "import json,sys,openpyxl;w=openpyxl.load_workbook(sys.argv[1]);print(json.dumps([[c for c in r if c is not None] for r in w['Executive Summary'].iter_rows(values_only=True)]))", saved["oneday.xlsx"]], { encoding: "utf8" }));
+  check(summary2.some(r => r[0] === "7203.T" && Math.abs(r[4] - (121 / 104 - 1)) < 1e-12) && [behindNote, tokyoNote].every(note => summary2.some(r => r[0] === "Note" && r[1] === note)), "1D: and the workbook, on the sheet with the figures");
+  await p2.click("#sddTab-compare");
+  shown = await compare1D({ GOOD: NOV, GOOD2: NOV });
+  check(Object.values(shown).every(r => r[3] === "10.00%") && !/confirmed|latest session/i.test(await text2("#sddCompareWarnings") + await text2("#sddCompareStatus") + await text2("#sddTiles")), "1D: two confirmed returns carry no word of doubt");
+  check(net2.errors.length === 0 && disallowedRequests(net2.external).length === 0 && pinnedCalls.blocked.length === 0, `1D: no JavaScript error, no market-data request${net2.errors.length ? ": " + net2.errors.join(" | ") : ""}`);
 
   const disallowed = disallowedRequests(net.external);
   check(disallowed.length === 0 && calls.blocked.length === 0 && calls.av.length === 0, `no market-data request${disallowed.length ? ": " + disallowed.slice(0, 3).join(" ") : ""}`);

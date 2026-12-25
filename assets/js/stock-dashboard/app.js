@@ -641,8 +641,9 @@ function init() {
       };
       progress.value = 100;
       renderComparison();
-      const partial = failures.length ? ` ${failures.length} ticker${failures.length === 1 ? "" : "s"} skipped.` : "";
-      setStatus(status, `${usable.length === 1 ? `Only ${usable[0]} could be analysed, so there is nothing to compare it with (${horizon}, ${result.frequency} prices).` : `Comparison complete: ${usable.length} securities, ${horizon}, ${result.frequency} prices.`}${partial}`, failures.length ? "warn" : "ok");
+      const doubts = result.metrics.filter(doubtful).map(m => m.ticker);
+      const partial = `${doubts.length ? ` Not confirmed as the return of the latest session: ${doubts.join(", ")}.` : ""}${failures.length ? ` ${failures.length} ticker${failures.length === 1 ? "" : "s"} skipped.` : ""}`;
+      setStatus(status, `${usable.length === 1 ? `Only ${usable[0]} could be analysed, so there is nothing to compare it with (${horizon}, ${result.frequency} prices).` : `Comparison complete: ${usable.length} securities, ${horizon}, ${result.frequency} prices.`}${partial}`, failures.length || doubts.length ? "warn" : "ok");
       if (failures.length) {
         showNotice(notice, { tone: "warn", title: "Some tickers were skipped.", items: failures.map(f => f.message), actions: [{ label: "Retry", onClick: () => runComparison() }] });
       }
@@ -678,6 +679,9 @@ function init() {
   }
 
   /* ================= Compare: render ================= */
+  // Beside a 1D return that is not shown to be the latest session's (analytics.js, sessionOf).
+  const SESSION_MARK = { not_latest: "not the latest session", unconfirmed: "not confirmed" };
+  function doubtful(m) { return Boolean(m.session) && m.session.status !== "confirmed"; }
   function renderComparison() {
     const c = state.comparison;
     $("sddCompareResult").hidden = false;
@@ -685,7 +689,9 @@ function init() {
       ` · ${basisSummary(c)} · ${currencySummary(c)} · completed ${localTime(c.completedAt)}`;
     const starts = c.metrics.map(m => m.actualStart).filter(Boolean).sort();
     const ends = c.metrics.map(m => m.actualEnd).filter(Boolean).sort();
-    const best = c.metrics.filter(m => isNum(m.totalReturn)).sort((a, b) => b.totalReturn - a.totalReturn)[0];
+    // A 1D return that is not shown to be the latest session's is never the best one.
+    const ranked = c.metrics.filter(m => !doubtful(m));
+    const best = ranked.filter(m => isNum(m.totalReturn)).sort((a, b) => b.totalReturn - a.totalReturn)[0];
     const calm = c.metrics.filter(m => isNum(m.annualizedVolatility)).sort((a, b) => a.annualizedVolatility - b.annualizedVolatility)[0];
     // Rankings across series are only like-for-like in one currency and one basis.
     const own = c.mixedCurrencies ? " (each in own currency)" : "";
@@ -694,7 +700,7 @@ function init() {
     [["Securities compared", String(c.tickers.length)],
       ["Price range", starts.length ? `${starts[0]} → ${ends[ends.length - 1]}` : "—"],
       ["Return observations", String(Math.max(...c.metrics.map(m => m.returnObservations)))],
-      [`Best total return${own}`, c.mixedBases ? "Not comparable (mixed price bases)" : best ? `${best.ticker} ${pct(best.totalReturn)}` : "—"],
+      [`Best total return${own}${ranked.length < c.metrics.length ? ", confirmed sessions only" : ""}`, c.mixedBases ? "Not comparable (mixed price bases)" : best ? `${best.ticker} ${pct(best.totalReturn)}` : ranked.length ? "—" : "None confirmed"],
       [`Lowest volatility${own}`, calm ? `${calm.ticker} ${pct(calm.annualizedVolatility)}` : "—"],
     ].forEach(([label, value]) => {
       const tile = el("div", null, "sdd-tile");
@@ -715,7 +721,7 @@ function init() {
       // are marked ≈; a single return, or a series without a price for every period, has none.
       const approx = v => (v === "—" || !m.approximate ? v : `≈ ${v}`);
       tr.append(th, cell(converted ? `${m.currency} (from ${m.nativeCurrency})` : m.currency ?? "Unknown", "", 1), cell(BASIS_LABEL[m.priceBasis] || "—", "", 2));
-      [pct(m.totalReturn), approx(pct(m.annualizedReturn)), approx(pct(m.annualizedVolatility)), approx(num(m.sharpe)), pct(m.maxDrawdown), String(m.returnObservations)]
+      [`${pct(m.totalReturn)}${doubtful(m) ? ` (${SESSION_MARK[m.session.status]})` : ""}`, approx(pct(m.annualizedReturn)), approx(pct(m.annualizedVolatility)), approx(num(m.sharpe)), pct(m.maxDrawdown), String(m.returnObservations)]
         .forEach((v, i) => tr.append(cell(v, "num", i + 3)));
       tr.append(cell(`${m.actualStart ?? "—"} → ${m.actualEnd ?? "—"}`, "", 9));
       body.append(tr);
