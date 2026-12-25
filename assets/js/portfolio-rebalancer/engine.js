@@ -7,6 +7,8 @@
 //   Cross-account funding - warns when buys in one account type are not covered
 //   by sells in the same account type, or a ticker trades in several accounts.
 // Trades within 0.01% of the pool are treated as Hold.
+// Whether something can be paid for is decided in exact decimal arithmetic, never with a
+// rounding allowance: any allowance that grows with the amount is real money for a large one.
 //
 // Valuation readiness (assessValuation) decides whether a plan may be shown at all:
 // every holding that matters (shares > 0 or target > 0) needs a verified price in a
@@ -16,6 +18,9 @@
 export const HOLD_THRESHOLD_PCT = 0.0001;
 export const MAX_ROWS = 50;
 export const READINESS_SCHEMA = "md.valuation-readiness.v1";
+// A number here keeps any 15 decimal digits exactly, so every cent of an amount below this and not
+// of a larger one (9,999,999,999,999.99 has 15 digits).
+export const AMOUNT_LIMIT = 1e13;
 
 export const ACCOUNT_TYPES = ["", "TFSA", "RRSP", "RESP", "RRIF", "FHSA", "LIRA", "Margin", "Non-Registered", "Individual", "Crypto", "Other"];
 
@@ -263,20 +268,54 @@ export function attachFxValues(positions, fxToUsdMap, reportingKey) {
   });
 }
 
-// Scales every Buy by `scale` (0 < scale < 1). Local values use the row's stored rate,
-// never a value divided by the scale (the desktop crashed on scale 0: RB-01).
-function scaleBuys(results, scale) {
-  results.forEach(r => {
-    if (r.action !== "Buy") return;
-    r.tradeValue *= scale;
-    r.tradeValueLocal = r.fxToReporting ? r.tradeValue / r.fxToReporting : 0;
-    r.tradeShares = r.price ? r.tradeValueLocal / r.price : 0;
-    r.postTradeShares = r.shares + r.tradeShares;
-  });
+// Exact decimals: { n, k } is n / 10^k with a BigInt n. A number stands for the decimal it is shown
+// as (0.7, not the binary fraction nearest to it).
+const tenTo = k => 10n ** BigInt(k);
+function exactly(x) {
+  const [, whole, fraction = "", power = "0"] = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(x));
+  const k = fraction.length - Number(power);
+  return k < 0 ? { n: BigInt(whole + fraction) * tenTo(-k), k: 0 } : { n: BigInt(whole + fraction), k };
+}
+const times = (a, b) => ({ n: a.n * b.n, k: a.k + b.k });
+const atScale = ({ n, k }, scale) => n * tenTo(scale - k);
+const toNumber = (n, scale) => Number(`${n}e-${scale}`);
+
+// What the Buy (or Sell) rows add up to: exactly in `total`, rounded once in `value`.
+function tradeTotal(results, action) {
+  const values = results.filter(r => r.action === action).map(r => exactly(Math.abs(r.tradeValue)));
+  const scale = Math.max(0, ...values.map(v => v.k));
+  const n = values.reduce((s, v) => s + atScale(v, scale), 0n);
+  return { total: { n, k: scale }, value: toNumber(n, scale) };
+}
+// How much more `a` is than `b` (both exact): 0 when it is not more, never 0 when it is.
+function excessOf(a, b) {
+  const scale = Math.max(a.k, b.k);
+  const over = atScale(a, scale) - atScale(b, scale);
+  return over > 0n ? Math.max(toNumber(over, scale), Number.MIN_VALUE) : 0;
 }
 
-// True when `amount` is above `cap` by more than floating-point rounding of the sums.
-const exceeds = (amount, cap) => amount > cap + 1e-9 * Math.max(1, Math.abs(cap));
+// Local values use the row's stored rate, never a value divided by the scale (the desktop
+// crashed on scale 0: RB-01).
+function setBuy(r, tradeValue) {
+  r.tradeValue = tradeValue;
+  r.tradeValueLocal = r.fxToReporting ? r.tradeValue / r.fxToReporting : 0;
+  r.tradeShares = r.price ? r.tradeValueLocal / r.price : 0;
+  r.postTradeShares = r.shares + r.tradeShares;
+}
+
+// Scales every Buy down so that together they cost no more than `cash` (exact), which they exceed.
+// Scaling rounds each of them; what that leaves over comes off the largest. Returns their total.
+function scaleBuys(results, scale, cash) {
+  const buys = results.filter(r => r.action === "Buy");
+  buys.forEach(r => setBuy(r, r.tradeValue * scale));
+  const largest = buys.reduce((a, b) => (b.tradeValue > a.tradeValue ? b : a));
+  for (;;) {
+    const { total, value } = tradeTotal(results, "Buy");
+    const over = excessOf(total, cash);
+    if (!over) return value;
+    setBuy(largest, Math.min(largest.tradeValue - over, largest.tradeValue * (1 - 2 ** -53))); // at least the next lower number
+  }
+}
 
 // Turns every Buy into a Hold with no trade (nothing can fund it).
 function holdBuys(results) {
@@ -301,6 +340,7 @@ export function calculateRebalancePlan(enriched, mode, budget, { money = usd } =
   }
   if (!(pool > 0)) throw new Error("Portfolio value must be greater than 0.");
   if (!(totalWeight > 0)) throw new Error("At least one target weight must be greater than 0.");
+  if (!(pool < AMOUNT_LIMIT)) throw new Error("Amounts of 10,000,000,000,000 or more cannot be calculated to the cent. Check the shares, prices, exchange rates and budget, or report in another currency.");
   const threshold = pool * HOLD_THRESHOLD_PCT;
   const warnings = [];
 
@@ -324,26 +364,26 @@ export function calculateRebalancePlan(enriched, mode, budget, { money = usd } =
     return { ...base, tradeValue, tradeValueLocal, tradeShares, action, postTradeShares: p.shares + tradeShares };
   });
 
-  let totalBuys = results.reduce((s, r) => s + (r.action === "Buy" ? r.tradeValue : 0), 0);
-  const totalSells = results.reduce((s, r) => s + (r.action === "Sell" ? Math.abs(r.tradeValue) : 0), 0);
+  const buys = tradeTotal(results, "Buy");
+  const sells = tradeTotal(results, "Sell");
+  let totalBuys = buys.value;
+  const totalSells = sells.value;
 
-  // Invariant 1: new-money budget cap. Any excess beyond floating-point rounding is
-  // scaled away, even under a cent (a holding overweight by $0.009 used to leave
-  // $100.009 of buys on a $100 budget); the warning is kept for excesses over a cent.
-  if (mode === "new_money" && totalBuys > 0 && exceeds(totalBuys, budget)) {
+  // Invariant 1: new-money budget cap. Any excess is scaled away, however small (a holding
+  // overweight by $0.009 used to leave $100.009 of buys on a $100 budget, and one overweight
+  // by $50 that much on a budget of $100 billion); the warning is kept for excesses over a cent.
+  if (mode === "new_money" && excessOf(buys.total, exactly(budget))) {
     const scale = budget / totalBuys;
-    scaleBuys(results, scale);
-    const scaled = results.reduce((s, r) => s + (r.action === "Buy" ? r.tradeValue : 0), 0);
+    const scaled = scaleBuys(results, scale, exactly(budget));
     if (totalBuys > budget + 0.01) warnings.push(`Buy recommendations scaled down by ${((1 - scale) * 100).toFixed(1)}% to stay within the new-money budget of ${money(budget)} (raw need was ${money(totalBuys)}; scaled to ${money(scaled)}).`);
     totalBuys = scaled;
   }
   // Invariant 2: rebalance is self-funding. With no sell proceeds at all (every
   // overweight holding is inside the hold band) nothing can be bought (RB-01).
-  if (mode === "rebalance" && totalBuys > 0 && exceeds(totalBuys, totalSells)) {
+  if (mode === "rebalance" && excessOf(buys.total, sells.total)) {
     if (totalSells > 0) {
       const scale = totalSells / totalBuys;
-      scaleBuys(results, scale);
-      const scaled = results.reduce((s, r) => s + (r.action === "Buy" ? r.tradeValue : 0), 0);
+      const scaled = scaleBuys(results, scale, sells.total);
       if (totalBuys > totalSells + 0.01) warnings.push(`Buy recommendations scaled down by ${((1 - scale) * 100).toFixed(1)}% to stay within sell proceeds of ${money(totalSells)} (raw need was ${money(totalBuys)}; scaled to ${money(scaled)}).`);
       totalBuys = scaled;
     } else {
@@ -415,30 +455,47 @@ function lowestLevel(low, high, ok) {
 // comes before every step below it. Rule 2 goes straight to the smallest size at which the buys
 // still cost too much, rule 3 to the smallest at which all its candidates still fit; steps of
 // one share finish from there.
+// What a share costs and what is left are exact decimals, so a share is bought only if it is paid
+// for in full. The one thing not known exactly is an exchange rate, which is itself a rounded
+// quotient: what is bought counts at the lowest rate that rounds to the one given and what is sold
+// at the highest (2^-52 of the amount either way), so that 42 CAD at 1.40 still are 30 USD. That is
+// always less than one share, and less than a cent for the largest amounts accepted. A price in the
+// reporting currency has no such margin.
 // Returns new result rows (whole* fields added) and { totalBuys, totalSells, cashLeft }.
 export function applyWholeShares(plan) {
   const { mode, budget } = plan.summary;
-  const EPS = 1e-9;
+  const EPS = 1e-9; // of a share: 3.9999999999 shares to trade are 4
   const rows = plan.results.map(r => {
     const unitReporting = r.price * r.fxToReporting;
     let whole = 0;
     if (r.action === "Buy") whole = Math.floor(r.tradeShares + EPS);
-    if (r.action === "Sell") whole = -Math.min(Math.floor(-r.tradeShares + EPS), Math.floor(r.shares + EPS));
+    if (r.action === "Sell") whole = -Math.min(Math.floor(-r.tradeShares + EPS), Math.floor(r.shares));
     return { ...r, unitReporting, wholeShares: whole };
   });
-  const sum = side => rows.reduce((s, r) => s + (side === "buy" ? (r.wholeShares > 0 ? r.wholeShares * r.unitReporting : 0) : (r.wholeShares < 0 ? -r.wholeShares * r.unitReporting : 0)), 0);
-  const cash = mode === "new_money" ? budget : sum("sell");
-  const slack = Math.max(EPS, 1e-12 * cash); // rounding of the sums: far below a cent, also for very large amounts
-  const left = () => cash - sum("buy");
-  if (rows.some(r => r.action === "Buy" && !(Math.max(r.wholeShares, cash / r.unitReporting) < Number.MAX_SAFE_INTEGER))) {
+  const roughCash = mode === "new_money" ? budget : rows.reduce((s, r) => s + (r.wholeShares < 0 ? -r.wholeShares * r.unitReporting : 0), 0);
+  if (rows.some(r => r.action === "Buy" && !(Math.max(r.wholeShares, roughCash / r.unitReporting) < 2 ** 51))) {
     throw new Error("A price is too small to count whole shares; choose fractional shares.");
   }
+  // Exact, all in units of 10^-scale: the cost of one share of each row, also at the lowest and the
+  // highest rate that rounds to the row's.
+  const priced = rows.map(r => {
+    const cost = times(exactly(r.price), exactly(r.fxToReporting));
+    const at = parts => (r.fxToReporting === 1 ? cost : times(cost, { n: BigInt(parts) * 5n ** 52n, k: 52 })); // parts / 2^52
+    return [cost, at(2 ** 52 - 1), at(2 ** 52 + 1)];
+  });
+  const money = exactly(budget);
+  const scale = Math.max(money.k, ...priced.flat().map(c => c.k));
+  rows.forEach((r, i) => { [r.cost, r.lowest, r.highest] = priced[i].map(c => atScale(c, scale)); });
+  const total = (side, cost) => rows.reduce((s, r) => (r.wholeShares * side > 0 ? s + BigInt(r.wholeShares * side) * r[cost] : s), 0n);
+  const cash = mode === "new_money" ? atScale(money, scale) : total(-1, "highest");
+  const left = () => cash - total(1, "lowest");
+  const close = Math.max(EPS, 2 ** -50 * plan.summary.pool); // rounding of a target and of the value compared with it
   const largest = (list, size) => list.sort((x, y) => size(y) - size(x) || x.rowIndex - y.rowIndex)[0];
 
   // Rule 2.
   const buys = rows.filter(r => r.wholeShares > 0);
   const worth = r => r.wholeShares * r.unitReporting;
-  if (left() < -slack) {
+  if (left() < 0n) {
     const start = buys.map(r => r.wholeShares);
     // Each buy as it is once every share is gone that was removed from a buy worth more than `level`.
     const cutTo = level => buys.forEach((r, i) => {
@@ -447,18 +504,18 @@ export function applyWholeShares(plan) {
       while (n < start[i] && (n + 1) * r.unitReporting <= level) n += 1;
       r.wholeShares = n;
     });
-    cutTo(lowestLevel(0, Math.max(...buys.map(worth)), level => { cutTo(level); return left() < -slack; }));
-    while (left() < -slack) largest(buys.filter(r => r.wholeShares > 0), worth).wholeShares -= 1;
+    cutTo(lowestLevel(0, Math.max(...buys.map(worth)), level => { cutTo(level); return left() < 0n; }));
+    while (left() < 0n) largest(buys.filter(r => r.wholeShares > 0), worth).wholeShares -= 1;
   }
 
   // Rule 3.
   const shortOf = (r, n) => r.targetValue - (r.currentValue + n * r.unitReporting);
   const short = r => shortOf(r, r.wholeShares);
-  const candidates = () => { const room = left() + slack; return rows.filter(r => r.action === "Buy" && r.unitReporting <= room && short(r) > slack); };
+  const candidates = () => { const room = left(); return rows.filter(r => r.action === "Buy" && r.lowest <= room && short(r) > close); };
   for (let open = candidates(); open.length; open = candidates()) {
     const start = open.map(r => r.wholeShares);
-    const most = open.map(r => r.wholeShares + Math.floor(left() / r.unitReporting) + 1); // one more than can fit
-    const widest = Math.max(...open.map(r => r.unitReporting));
+    const most = open.map(r => r.wholeShares + Number(left() / r.lowest) + 1); // one more than can fit
+    const widest = open.reduce((w, r) => (r.lowest > w ? r.lowest : w), 0n);
     // Each candidate as it is once it is no more than `level` below its target.
     const fillTo = level => open.forEach((r, i) => {
       let n = Math.min(most[i], Math.max(start[i], Math.ceil((r.targetValue - r.currentValue - level) / r.unitReporting)));
@@ -466,25 +523,27 @@ export function applyWholeShares(plan) {
       while (n > start[i] && shortOf(r, n - 1) <= level) n -= 1;
       r.wholeShares = n;
     });
-    const allFit = level => { fillTo(level); return widest <= left() + slack; };
-    fillTo(allFit(slack) ? slack : lowestLevel(slack, Math.max(...open.map((r, i) => shortOf(r, start[i]))), allFit));
+    const allFit = level => { fillTo(level); return widest <= left(); };
+    fillTo(allFit(close) ? close : lowestLevel(close, Math.max(...open.map((r, i) => shortOf(r, start[i]))), allFit));
     for (let i = 0; i <= open.length; i += 1) {
       const next = largest(candidates(), short);
       if (!next) break;
       next.wholeShares += 1;
     }
   }
-  if (left() < -slack) throw new Error("The whole-share plan would cost more than the cash available; choose fractional shares.");
+  if (left() < 0n) throw new Error("The whole-share plan would cost more than the cash available; choose fractional shares.");
 
-  const results = rows.map(({ unitReporting, ...r }) => ({
+  const bought = total(1, "cost");
+  const sold = total(-1, "cost");
+  const unspent = (mode === "new_money" ? cash : sold) - bought;
+  const results = rows.map(({ unitReporting, cost, lowest, highest, ...r }) => ({
     ...r,
     wholeAction: r.wholeShares > 0 ? "Buy" : r.wholeShares < 0 ? "Sell" : "Hold",
     wholeTradeValueLocal: r.wholeShares * r.price,
     wholeTradeValue: r.wholeShares * unitReporting,
     wholePostTradeShares: r.shares + r.wholeShares,
   }));
-  const totalBuys = sum("buy");
-  return { results, totalBuys, totalSells: sum("sell"), cashLeft: Math.max(0, cash - totalBuys) };
+  return { results, totalBuys: toNumber(bought, scale), totalSells: toNumber(sold, scale), cashLeft: toNumber(unspent > 0n ? unspent : 0n, scale) };
 }
 
 // ---------------------------------------------------------------- valuation readiness

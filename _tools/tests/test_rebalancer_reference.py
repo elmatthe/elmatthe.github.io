@@ -64,7 +64,38 @@ def near(a, b, tol=1e-9):
     return math.isclose(a, b, rel_tol=1e-12, abs_tol=tol)
 
 
-def check_invariants(plan, mode, budget):
+CENT = Fraction(1, 100)
+
+
+def exact(x):
+    """The decimal number itself, not its binary neighbour."""
+    return Fraction(repr(x))
+
+
+def cash_over(rows, budget, reporting="USD"):
+    """(spent beyond the cash there is, what the rounding of the exchange rates can explain), in exact
+    fractions. `rows`: [(whole shares, price, currency)]; the cash is `budget`, or the sales without one.
+    Rates are exact ratios here, while a program holds each to 53 binary digits: that, for the converted
+    rows, is all the allowance there is. In the reporting currency it is zero."""
+    over = Fraction(0) if budget is None else -exact(budget)
+    converted = Fraction(0)
+    for shares, price, currency in rows:
+        value = int(shares) * exact(price) * exact(CAD_PER[currency]) / exact(CAD_PER[reporting])
+        over += value
+        converted += abs(value) if currency != reporting else 0
+    return over, converted / 2**51
+
+
+def check_whole_cash(whole, mode, budget, reporting="USD"):
+    """Whole shares never cost more than the cash there is: not by a cent, and not by less."""
+    rows = [(r["wholeShares"], r["price"], r["currencyKey"]) for r in whole["results"]]
+    over, rounding = cash_over(rows, budget if mode == "new_money" else None, reporting)
+    assert rounding < CENT / 2 and over <= rounding, f"{float(over)} more than there is"
+    left = max(-over, 0)
+    assert abs(exact(whole["cashLeft"]) - left) <= rounding + left / 2**52, "the cash left is what is left"
+
+
+def check_invariants(plan, mode, budget, reporting="USD"):
     """Rules that hold for every plan, checked with arithmetic independent of the engines."""
     s, results, whole = plan["summary"], plan["results"], plan["whole"]
     assert near(sum(r["targetWeightNorm"] for r in results), 1.0), "normalized targets add up to 100%"
@@ -78,20 +109,27 @@ def check_invariants(plan, mode, budget):
         assert r["postTradeShares"] >= -1e-9, "never sells more than is held"
     if mode == "new_money":
         assert not any(r["action"] == "Sell" for r in results), "New Money never sells"
-        assert buys <= budget + 0.01 and near(s["cashLeft"], max(0.0, budget - buys))
+        assert near(s["cashLeft"], max(0.0, budget - buys))
     else:
-        assert buys <= sells + 0.01 and near(s["cashLeft"], max(0.0, sells - buys))
+        assert near(s["cashLeft"], max(0.0, sells - buys))
+    check_fractional_cash(plan, mode, budget)
+    check_whole_cash(whole, mode, budget, reporting)
     w_buys = sum(r["wholeShares"] * r["price"] * r["fxToReporting"] for r in whole["results"] if r["wholeShares"] > 0)
     w_sells = sum(-r["wholeShares"] * r["price"] * r["fxToReporting"] for r in whole["results"] if r["wholeShares"] < 0)
-    available = budget if mode == "new_money" else w_sells
     assert near(whole["totalBuys"], w_buys) and near(whole["totalSells"], w_sells)
-    assert w_buys <= available + 1e-9, "whole shares never spend more cash than is available"
-    assert near(whole["cashLeft"], available - w_buys), "buys + cash left = cash available"
     for r in whole["results"]:
         assert float(r["wholeShares"]).is_integer()
         assert -r["wholeShares"] <= math.floor(r["shares"] + 1e-9), "never sells more whole shares than held"
         assert near(r["wholeTradeValueLocal"], r["wholeShares"] * r["price"])
         assert near(r["wholePostTradeShares"], r["shares"] + r["wholeShares"])
+
+
+def check_fractional_cash(plan, mode, budget):
+    """The trade values, as shown and exported, add up exactly to no more than the cash there is."""
+    trades = [exact(r["tradeValue"]) for r in plan["results"]]
+    cash = exact(budget) if mode == "new_money" else -sum(t for t in trades if t < 0)
+    assert sum(t for t in trades if t > 0) <= cash
+    assert plan["summary"]["totalBuys"] <= (budget if mode == "new_money" else plan["summary"]["totalSells"])
 
 
 def by_ticker(plan):
@@ -345,13 +383,129 @@ def test_extreme_price_spreads_keep_the_budget_and_finish_at_once():
         n = [int(r["wholeShares"]) for r in desktop["results"]]
         cash = Fraction(budget) if mode == "new_money" else sum(-k * u for k, u in zip(n, unit) if k < 0)
         spent = sum(k * u for k, u in zip(n, unit) if k > 0)
-        slack = Fraction(max(1.0, float(cash))) / 10**10  # rounding of the sums, not a cent of overspending
-        assert spent <= cash + slack, (mode, budget, rows)
+        for whole in (js["whole"], desktop):
+            check_whole_cash(whole, mode, budget)
+        slack = Fraction(1, 10**6)  # only for what is still short of a target, never for the cash
         assert all(-k <= math.floor(p["shares"]) for k, p in zip(n, rows)), "never sells more than is held"
         assert all(k == 0 or r["action"] == ("Buy" if k > 0 else "Sell") for k, r in zip(n, results))
         for k, u, r in zip(n, unit, results):  # nothing that is still short of its target fits in what is left
             if r["action"] == "Buy" and Fraction(r["targetValue"]) - Fraction(r["currentValue"]) - k * u > slack:
                 assert u > cash - spent - slack, (mode, budget, r["ticker"])
+
+
+# (name, positions, mode, budget, whole shares, exact cost, exact cash left): all by hand, in cents.
+CASH_BY_HAND = [
+    # 50,000,000,000 each. 0.49 x 102,040,816,326 = 49,999,999,999.74 and 0.70 x 71,428,571,428 = 49,999,999,999.60
+    # leave 0.66. T1 is 0.40 below its target but costs 0.70; T0 is 0.26 below and costs 0.49: one more T0.
+    # Both programs used to buy one more T1 as well: 100,000,000,000.04, four cents that are not there.
+    ("the review's case", [pos("T0", 0, 0.49, 50), pos("T1", 0, 0.70, 50)], "new_money", 100000000000.0, [102040816327, 71428571428], "99999999999.83", "0.17"),
+    # 0.49 x 204,081,632,653 = 99,999,999,999.97: an exact fit, and one cent less.
+    ("an exact fit", [pos("A", 0, 0.49, 100)], "new_money", 99999999999.97, [204081632653], "99999999999.97", "0"),
+    ("one cent short", [pos("A", 0, 0.49, 100)], "new_money", 99999999999.96, [204081632652], "99999999999.48", "0.48"),
+    ("one cent short, an ordinary amount", [pos("A", 0, 250, 50), pos("B", 0, 250, 50)], "new_money", 749.99, [1, 1], "500", "249.99"),
+    # 99.99 x 100,000,000,000 = 9,999,000,000,000.00.
+    ("one cent short of a very large amount", [pos("A", 0, 99.99, 100)], "new_money", 9998999999999.99, [99999999999], "9998999999900.01", "99.98"),
+    # 7.77 / 0.0003 = 25,900 exactly; a hundredth of a cent less buys one share less.
+    ("prices below a cent", [pos("A", 0, 0.0003, 100)], "new_money", 7.77, [25900], "7.77", "0"),
+    ("prices below a cent, just short", [pos("A", 0, 0.0003, 100)], "new_money", 7.7699, [25899], "7.7697", "0.0002"),
+    # Sales of 1,000,000 x 49,999.99 = 49,999,990,000 pay for 0.07 x 714,285,571,428 = 49,999,989,999.96.
+    ("sales pay for a cheap share", [pos("X", 1000000, 49999.99, 0), pos("Y", 0, 0.07, 100)], "rebalance", 0, [-1000000, 714285571428], "49999989999.96", "0.04"),
+    # 10.9999999999 shares are not 11: ten are sold, 100.00, for 20 of Y.
+    ("a share that is not fully held", [pos("X", 10.9999999999, 10, 0), pos("Y", 0, 5, 100)], "rebalance", 0, [-10, 20], "100", "0"),
+]
+
+
+@pytest.mark.parametrize("name,positions,mode,budget,shares,cost,left", CASH_BY_HAND, ids=[c[0] for c in CASH_BY_HAND])
+def test_whole_shares_are_paid_for_to_the_last_cent(name, positions, mode, budget, shares, cost, left):
+    unit = [Fraction(repr(p["price"])) for p in positions]
+    assert sum(n * u for n, u in zip(shares, unit) if n > 0) == Fraction(cost), "the case itself"
+    for engine, plan in both(positions, mode, budget):
+        got = whole_result(plan)
+        assert got[0] == shares, engine
+        assert (got[1], got[3]) == (float(cost), float(left)), engine
+        check_invariants(plan, mode, budget)
+
+
+def big_cases(rng, count, budgets, currencies):
+    out = []
+    while len(out) < count:
+        mode = rng.choice(["new_money", "rebalance"])
+        budget = round(10 ** rng.uniform(*budgets), 2)
+        rows = [pos(f"T{i}", 0, rng.choice([round(rng.uniform(0.01, 1), 2), round(rng.uniform(1, 90), 2), round(rng.uniform(0.01, 90), 4), round(rng.uniform(90, 700000), 2)]),
+                    rng.choice([1, 5, 10, 33.3, 40]), rng.choice(currencies)) for i in range(rng.randint(1, 7))]
+        if mode == "rebalance":  # one large holding to sell for the others
+            rows[0].update(shares=math.floor(budget / rows[0]["price"] / 1.8), targetWeight=rng.choice([0, 1]))
+        if sum(r["targetWeight"] for r in rows) and (mode == "new_money" or rows[0]["shares"]):
+            out.append((rows, mode, budget))
+    return out
+
+
+@pytest.mark.parametrize("label,budgets,currencies", [
+    ("ordinary", (2, 6), ["USD"]), ("large", (6, 10), ["USD"]), ("up to the limit", (10, 12.6), ["USD"]), ("large, converted", (6, 12.6), ["USD", "CAD", "EUR", "GBP"])])
+def test_no_amount_is_too_large_to_be_paid_for(label, budgets, currencies):
+    """Random plans up to the largest amounts accepted: exact cash, no share sold that is not held, the same on
+    both platforms, and the plan of the written rule in exact fractions."""
+    cases = big_cases(random.Random(f"P02-R1 {label}"), 150, budgets, currencies)
+    payload = [{"op": "whole", "positions": [{**p, "rowIndex": i} for i, p in enumerate(rows)], "fxToUsd": CAD_PER, "reportingKey": "USD", "mode": mode, "budget": budget} for rows, mode, budget in cases]
+    same = 0
+    for (rows, mode, budget), js in zip(cases, run_js("rebalancer-extras", payload), strict=True):
+        rate = lambda code: CAD_PER[code] / CAD_PER["USD"]  # noqa: E731
+        enriched = [{**p, "rowIndex": i, "currencyLabel": p["currencyKey"], "fxToReporting": rate(p["currencyKey"]), "currentValue": p["shares"] * p["price"] * rate(p["currencyKey"])} for i, p in enumerate(rows)]
+        summary, results, _ = core.calculate_rebalance_plan(enriched, mode, budget)
+        desktop = core.apply_whole_shares(summary, results)
+        counts = [r["wholeShares"] for r in desktop["results"]]
+        assert [r["wholeShares"] for r in js["whole"]["results"]] == counts
+        for plan, whole in ((js["plan"], js["whole"]), ({"summary": summary, "results": results}, desktop)):
+            check_fractional_cash(plan, mode, budget)
+            check_whole_cash(whole, mode, budget)
+        assert all(-n <= p["shares"] for n, p in zip(counts, rows))
+        assert (js["whole"]["totalBuys"], js["whole"]["totalSells"], js["whole"]["cashLeft"]) == (desktop["totalBuys"], desktop["totalSells"], desktop["cashLeft"])
+        written = exact_whole_shares(rows, mode, budget)[0]
+        # Of hundreds of millions of shares to sell, the fractional count can round to just under a whole one:
+        # the last share is then kept (less is sold, never more), and what it would have paid for is not bought.
+        kept = any(n < 0 and n == m + 1 for n, m in zip(counts, written))
+        assert counts == written or (kept and mode == "rebalance"), (mode, budget, rows, counts, written)
+        same += counts == written
+    assert same >= len(cases) - 2, f"{len(cases) - same} of {len(cases)} differ from the written rule"
+
+
+def test_very_large_plans_end():
+    """With an allowance for the cash, one more share "fitted" that then had to go again, for ever."""
+    for rows, budget in (([pos("A", 305, 0.01, 33.3), pos("B", 1, 26.53, 10), pos("C", 542975004, 61.29, 33.3), pos("D", 1, 805.31, 0)], 99836814065.08),
+                         ([pos("A", 27223206455, 71.9157, 1), pos("B", 1, 0.62, 0), pos("C", 0, 83.6, 0), pos("D", 2879082277168, 0.68, 10)], 5873327845424.39)):
+        shares, spent, left = exact_whole_shares(rows, "new_money", budget)
+        for name, plan in both(rows, "new_money", budget):
+            assert whole_result(plan) == (shares, float(spent), 0, float(left)), name
+            check_invariants(plan, "new_money", budget)
+
+
+def test_a_fractional_plan_spends_no_more_than_the_budget_either():
+    # A is 50.00 above its target of 0, so B needs the budget and 50.00 more. At a hundred billion the
+    # rounding allowed used to be 100.00: the plan bought for 100,000,000,050 and said nothing was left.
+    for name, plan in both([pos("A", 50, 1, 0), pos("B", 0, 1, 100)], "new_money", 100000000000.0):
+        assert plan["summary"]["totalBuys"] == 100000000000.0 and plan["summary"]["cashLeft"] == 0, name
+        assert plan["warnings"] == ["Buy recommendations scaled down by 0.0% to stay within the new-money budget of $100,000,000,000.00 "
+                                    "(raw need was $100,000,000,050.00; scaled to $100,000,000,000.00)."], name
+        check_invariants(plan, "new_money", 100000000000.0)
+    # The same below a cent: 0.005 too much of an ordinary budget, without a warning as before.
+    for name, plan in both([pos("A", 0.005, 1, 0), pos("B", 0, 1, 100)], "new_money", 7000000.0):
+        assert plan["summary"]["totalBuys"] <= 7000000.0 and not plan["warnings"], name
+        check_invariants(plan, "new_money", 7000000.0)
+    # Sales: X gives 60,000,000,000; Y needs that and the 40.00 that Z, inside the hold band, does not sell.
+    rows = [pos("X", 60000000000, 1, 0), pos("Z", 40000000040, 1, 40000000000), pos("Y", 0, 1, 60000000040)]
+    for name, plan in both(rows, "rebalance", 0):
+        assert plan["summary"]["totalBuys"] <= plan["summary"]["totalSells"] == 60000000000.0, name
+        check_invariants(plan, "rebalance", 0)
+
+
+def test_amounts_without_exact_cents_are_refused():
+    """A program keeps 15 digits of any amount: cents are exact below 10,000,000,000,000 and not above."""
+    message = "Amounts of 10,000,000,000,000 or more cannot be calculated to the cent. Check the shares, prices, exchange rates and budget, or report in another currency."
+    for positions, mode, budget in (([pos("A", 0, 100, 100)], "new_money", 1e13), ([pos("A", 1e11, 60, 50), pos("B", 1e11, 60, 50)], "rebalance", 0),
+                                    ([pos("A", 1, 100, 100)], "new_money", 1e300), ([pos("A", 1e300, 1e300, 100)], "rebalance", 0)):
+        assert [plan for _, plan in both(positions, mode, budget)] == [{"error": message}] * 2, (mode, budget)
+    for name, plan in both([pos("A", 0, 100, 100)], "new_money", 9999999999999.99):
+        assert whole_result(plan) == ([99999999999], 9999999999900.0, 0, 99.99), name
 
 
 PARITY_CASES = [
@@ -376,8 +530,8 @@ def test_web_and_desktop_give_the_same_plan(positions, mode, budget, reporting):
     if "error" in desktop or "error" in web:
         assert web == desktop
         return
-    check_invariants(web, mode, budget)
-    check_invariants(desktop, mode, budget)
+    check_invariants(web, mode, budget, reporting)
+    check_invariants(desktop, mode, budget, reporting)
     assert web["warnings"] == desktop["warnings"]
     for key in ("totalCurrent", "pool", "totalBuys", "totalSells", "cashLeft"):
         assert math.isclose(web["summary"][key], desktop["summary"][key], rel_tol=1e-12, abs_tol=1e-9), key

@@ -319,6 +319,15 @@ test("whole shares: a count that cannot be exact is refused, not guessed", () =>
   assert.throws(() => E.applyWholeShares(plan), /^Error: A price is too small to count whole shares; choose fractional shares\.$/);
 });
 
+test("whole shares: the review's case is paid for to the cent", () => {
+  // In whole cents: 0.49 and 0.70 a share, 100,000,000,000.00 to spend, half for each.
+  const plan = E.calculateRebalancePlan([[0.49, "T0"], [0.7, "T1"]].map(([price, ticker], rowIndex) => ({ rowIndex, ticker, shares: 0, price, currencyKey: "USD", currencyLabel: "USD", targetWeight: 50, accountType: "", fxToReporting: 1, currentValue: 0 })), "new_money", 100000000000);
+  const whole = E.applyWholeShares(plan);
+  const [t0, t1] = whole.results.map(r => BigInt(r.wholeShares));
+  assert.ok(t0 * 49n + t1 * 70n <= 10000000000000n, `${t0 * 49n + t1 * 70n - 10000000000000n} cents more than the budget`);
+  assert.deepEqual([t0, t1, whole.totalBuys, whole.cashLeft], [102040816327n, 71428571428n, 99999999999.83, 0.17]);
+});
+
 test("whole shares: never more than the budget, top-up buys the most underweight, leftover reported", () => {
   const rows = [
     { rowIndex: 0, ticker: "A", shares: 10, price: 33, currencyKey: "USD", targetWeight: 50, accountType: "" },
@@ -326,7 +335,7 @@ test("whole shares: never more than the budget, top-up buys the most underweight
   ];
   const plan = E.calculateRebalancePlan(E.attachFxValues(rows, { USD: 1 }, "USD"), "new_money", 500);
   const whole = E.applyWholeShares(plan);
-  assert.ok(whole.totalBuys <= 500 + 1e-9);
+  assert.ok(whole.totalBuys <= 500);
   whole.results.forEach(r => assert.equal(r.wholeShares, Math.round(r.wholeShares)));
   assert.ok(Math.abs(whole.cashLeft - (500 - whole.totalBuys)) < 1e-9);
   assert.ok(whole.cashLeft < 33, "no whole share of a Buy row still fits");

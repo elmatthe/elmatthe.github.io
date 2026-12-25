@@ -4,6 +4,9 @@ No GUI imports. This module can be tested in isolation. It is kept identical to
 the web app's assets/js/portfolio-rebalancer/engine.js (checked by
 _tools/tests/test_engine_parity.py): same numbers, same warning text.
 
+Whether something can be paid for is decided in exact decimal arithmetic, never with a
+rounding allowance: any allowance that grows with the amount is real money for a large one.
+
 Valuation readiness (assess_valuation) decides whether a plan may be shown at all:
 every holding that matters (shares > 0 or target > 0) needs a verified price in a
 confirmed currency, or a price the user explicitly supplied. Holdings with 0 shares
@@ -13,10 +16,14 @@ from __future__ import annotations
 
 import math
 import re
+from fractions import Fraction
 from typing import Callable
 
 HOLD_THRESHOLD_PCT = 0.0001  # 0.01% of pool value
 READINESS_SCHEMA = "md.valuation-readiness.v1"
+# A number here keeps any 15 decimal digits exactly, so every cent of an amount below this and not
+# of a larger one (9,999,999,999,999.99 has 15 digits).
+AMOUNT_LIMIT = 1e13
 
 _NUMBER = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 
@@ -28,6 +35,11 @@ def _plain_sum(values) -> float:
     for v in values:
         total += v
     return total
+
+
+def _exactly(value: float) -> Fraction:
+    """The decimal a number is shown as (0.7, not the binary fraction nearest to it), exactly."""
+    return Fraction(repr(value))
 
 
 def _dollars(value: float) -> str:
@@ -86,6 +98,9 @@ def calculate_rebalance_plan(
         raise ValueError("Portfolio value must be greater than 0.")
     if not total_weight > 0:
         raise ValueError("At least one target weight must be greater than 0.")
+    if not pool < AMOUNT_LIMIT:
+        raise ValueError("Amounts of 10,000,000,000,000 or more cannot be calculated to the cent. Check the shares, "
+                         "prices, exchange rates and budget, or report in another currency.")
 
     threshold = pool * HOLD_THRESHOLD_PCT
     warnings: list[str] = []
@@ -121,16 +136,15 @@ def calculate_rebalance_plan(
             "postTradeShares": p["shares"] + t_shares,
         })
 
-    total_buys = _plain_sum(r["tradeValue"] for r in results if r["action"] == "Buy")
-    total_sells = _plain_sum(abs(r["tradeValue"]) for r in results if r["action"] == "Sell")
+    buys, sells = _trade_total(results, "Buy"), _trade_total(results, "Sell")  # exact
+    total_buys, total_sells = float(buys), float(sells)
 
-    # Invariant 1: new-money budget cap. Any excess beyond floating-point rounding is
-    # scaled away, even under a cent (a holding overweight by $0.009 used to leave
-    # $100.009 of buys on a $100 budget); the warning is kept for excesses over a cent.
-    if mode == "new_money" and total_buys > 0 and _exceeds(total_buys, budget):
+    # Invariant 1: new-money budget cap. Any excess is scaled away, however small (a holding
+    # overweight by $0.009 used to leave $100.009 of buys on a $100 budget, and one overweight
+    # by $50 that much on a budget of $100 billion); the warning is kept for excesses over a cent.
+    if mode == "new_money" and buys > _exactly(budget):
         scale = budget / total_buys
-        _scale_buys(results, scale)
-        scaled = _plain_sum(r["tradeValue"] for r in results if r["action"] == "Buy")
+        scaled = _scale_buys(results, scale, _exactly(budget))
         if total_buys > budget + 0.01:
             warnings.append(
                 f"Buy recommendations scaled down by {(1 - scale) * 100:.1f}% to stay "
@@ -141,11 +155,10 @@ def calculate_rebalance_plan(
 
     # Invariant 2: rebalance self-funding. With no sell proceeds at all (every
     # overweight holding is inside the hold band) nothing can be bought (RB-01).
-    if mode == "rebalance" and total_buys > 0 and _exceeds(total_buys, total_sells):
+    if mode == "rebalance" and buys > sells:
         if total_sells > 0:
             scale = total_sells / total_buys
-            _scale_buys(results, scale)
-            scaled = _plain_sum(r["tradeValue"] for r in results if r["action"] == "Buy")
+            scaled = _scale_buys(results, scale, sells)
             if total_buys > total_sells + 0.01:
                 warnings.append(
                     f"Buy recommendations scaled down by {(1 - scale) * 100:.1f}% to stay "
@@ -208,20 +221,31 @@ def _hold_row(p: dict, tw_norm: float, target_val: float) -> dict:
     }
 
 
-def _exceeds(amount: float, cap: float) -> bool:
-    """True when `amount` is above `cap` by more than floating-point rounding of the sums."""
-    return amount > cap + 1e-9 * max(1.0, abs(cap))
+def _trade_total(results: list[dict], action: str) -> Fraction:
+    """What the Buy (or Sell) rows add up to, exactly."""
+    return sum((_exactly(abs(r["tradeValue"])) for r in results if r["action"] == action), Fraction(0))
 
 
-def _scale_buys(results: list[dict], scale: float) -> None:
-    """Scales every Buy; local values use the row's stored rate (no division by scale)."""
-    for r in results:
-        if r["action"] == "Buy":
-            r["tradeValue"] *= scale
-            fx = r["fxToReporting"]
-            r["tradeValueLocal"] = r["tradeValue"] / fx if fx else 0.0
-            r["tradeShares"] = r["tradeValueLocal"] / r["price"] if r["price"] else 0.0
-            r["postTradeShares"] = r["shares"] + r["tradeShares"]
+def _set_buy(r: dict, trade_value: float) -> None:
+    """Local values use the row's stored rate (no division by the scale)."""
+    r["tradeValue"] = trade_value
+    fx = r["fxToReporting"]
+    r["tradeValueLocal"] = r["tradeValue"] / fx if fx else 0.0
+    r["tradeShares"] = r["tradeValueLocal"] / r["price"] if r["price"] else 0.0
+    r["postTradeShares"] = r["shares"] + r["tradeShares"]
+
+
+def _scale_buys(results: list[dict], scale: float, cash: Fraction) -> float:
+    """Scales every Buy down so that together they cost no more than `cash`, which they exceed.
+    Scaling rounds each of them; what that leaves over comes off the largest. Returns their total."""
+    buys = [r for r in results if r["action"] == "Buy"]
+    for r in buys:
+        _set_buy(r, r["tradeValue"] * scale)
+    largest = max(buys, key=lambda r: r["tradeValue"])
+    while (total := _trade_total(results, "Buy")) > cash:
+        value = largest["tradeValue"]
+        _set_buy(largest, min(value - float(total - cash), value * (1 - 2**-53)))  # at least the next lower number
+    return float(total)
 
 
 def _hold_buys(results: list[dict]) -> None:
@@ -329,9 +353,16 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
     size comes before every step below it. Rule 2 goes straight to the smallest size at which the
     buys still cost too much, rule 3 to the smallest at which all its candidates still fit; steps
     of one share finish from there.
+
+    What a share costs and what is left are exact decimals, so a share is bought only if it is
+    paid for in full. The one thing not known exactly is an exchange rate, which is itself a
+    rounded quotient: what is bought counts at the lowest rate that rounds to the one given and
+    what is sold at the highest (2^-52 of the amount either way), so that 42 CAD at 1.40 still are
+    30 USD. That is always less than one share, and less than a cent for the largest amounts
+    accepted. A price in the reporting currency has no such margin.
     Returns {"results", "totalBuys", "totalSells", "cashLeft"}.
     """
-    eps = 1e-9
+    eps = 1e-9  # of a share: 3.9999999999 shares to trade are 4
     rows = []
     for r in results:
         unit = r["price"] * r["fxToReporting"]
@@ -339,22 +370,35 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
         if r["action"] == "Buy":
             whole = math.floor(r["tradeShares"] + eps)
         elif r["action"] == "Sell":
-            whole = -min(math.floor(-r["tradeShares"] + eps), math.floor(r["shares"] + eps))
+            whole = -min(math.floor(-r["tradeShares"] + eps), math.floor(r["shares"]))
         rows.append({**r, "_unit": unit, "wholeShares": whole})
 
-    def total(side: str) -> float:
-        if side == "buy":
-            return _plain_sum(x["wholeShares"] * x["_unit"] for x in rows if x["wholeShares"] > 0)
-        return _plain_sum(-x["wholeShares"] * x["_unit"] for x in rows if x["wholeShares"] < 0)
-
-    cash = summary["budget"] if summary["mode"] == "new_money" else total("sell")
-    slack = max(eps, 1e-12 * cash)  # rounding of the sums: far below a cent, also for very large amounts
-
-    def left() -> float:
-        return cash - total("buy")
-
-    if any(x["action"] == "Buy" and not max(x["wholeShares"], cash / x["_unit"]) < 2**53 - 1 for x in rows):
+    new_money = summary["mode"] == "new_money"
+    rough_cash = summary["budget"] if new_money else _plain_sum(-x["wholeShares"] * x["_unit"] for x in rows if x["wholeShares"] < 0)
+    if any(x["action"] == "Buy" and not max(x["wholeShares"], rough_cash / x["_unit"]) < 2**51 for x in rows):
         raise ValueError("A price is too small to count whole shares; choose fractional shares.")
+
+    # Exact, all in units of 1/scale: the cost of one share of each row, also at the lowest and the
+    # highest rate that rounds to the row's.
+    money = _exactly(summary["budget"])
+    priced = []
+    for x in rows:
+        cost = _exactly(x["price"]) * _exactly(x["fxToReporting"])
+        margin = 0 if x["fxToReporting"] == 1 else Fraction(1, 2**52)
+        priced.append((cost, cost * (1 - margin), cost * (1 + margin)))
+    scale = math.lcm(money.denominator, *(c.denominator for costs in priced for c in costs))
+    for x, costs in zip(rows, priced):
+        x["_cost"], x["_lowest"], x["_highest"] = (int(c * scale) for c in costs)
+
+    def total(side: int, cost: str) -> int:
+        return sum(x["wholeShares"] * side * x[cost] for x in rows if x["wholeShares"] * side > 0)
+
+    cash = int(money * scale) if new_money else total(-1, "_highest")
+
+    def left() -> int:
+        return cash - total(1, "_lowest")
+
+    close = max(eps, 2**-50 * summary["pool"])  # rounding of a target and of the value compared with it
 
     def largest(items: list[dict], size: Callable[[dict], float]) -> dict | None:
         return min(items, key=lambda x: (-size(x), x["rowIndex"]), default=None)
@@ -362,7 +406,7 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
     # Rule 2.
     buys = [x for x in rows if x["wholeShares"] > 0]
     worth = lambda x: x["wholeShares"] * x["_unit"]  # noqa: E731
-    if left() < -slack:
+    if left() < 0:
         start = [x["wholeShares"] for x in buys]
 
         def cut_to(level: float) -> None:
@@ -377,10 +421,10 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
 
         def too_much(level: float) -> bool:
             cut_to(level)
-            return left() < -slack
+            return left() < 0
 
         cut_to(_lowest_level(0.0, max(worth(x) for x in buys), too_much))
-        while left() < -slack:
+        while left() < 0:
             largest([x for x in buys if x["wholeShares"] > 0], worth)["wholeShares"] -= 1
 
     # Rule 3.
@@ -388,14 +432,14 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
     short = lambda x: short_of(x, x["wholeShares"])  # noqa: E731
 
     def candidates() -> list[dict]:
-        room = left() + slack
-        return [x for x in rows if x["action"] == "Buy" and x["_unit"] <= room and short(x) > slack]
+        room = left()
+        return [x for x in rows if x["action"] == "Buy" and x["_lowest"] <= room and short(x) > close]
 
     while candidates():
         opened = candidates()
         start = [x["wholeShares"] for x in opened]
-        most = [x["wholeShares"] + math.floor(left() / x["_unit"]) + 1 for x in opened]  # one more than can fit
-        widest = max(x["_unit"] for x in opened)
+        most = [x["wholeShares"] + left() // x["_lowest"] + 1 for x in opened]  # one more than can fit
+        widest = max(x["_lowest"] for x in opened)
 
         def fill_to(level: float) -> None:
             """Each candidate as it is once it is no more than `level` below its target."""
@@ -409,21 +453,24 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
 
         def all_fit(level: float) -> bool:
             fill_to(level)
-            return widest <= left() + slack
+            return widest <= left()
 
-        fill_to(slack if all_fit(slack) else _lowest_level(slack, max(short_of(x, n) for x, n in zip(opened, start)), all_fit))
+        fill_to(close if all_fit(close) else _lowest_level(close, max(short_of(x, n) for x, n in zip(opened, start)), all_fit))
         for _ in range(len(opened) + 1):
             following = largest(candidates(), short)
             if following is None:
                 break
             following["wholeShares"] += 1
-    if left() < -slack:
+    if left() < 0:
         raise ValueError("The whole-share plan would cost more than the cash available; choose fractional shares.")
 
-    totals = {"totalBuys": total("buy"), "totalSells": total("sell"), "cashLeft": max(0.0, left())}
+    bought, sold = total(1, "_cost"), total(-1, "_cost")
+    unspent = (cash if new_money else sold) - bought
+    totals = {"totalBuys": bought / scale, "totalSells": sold / scale, "cashLeft": max(0, unspent) / scale}
     out = []
     for x in rows:
         unit = x.pop("_unit")
+        del x["_cost"], x["_lowest"], x["_highest"]
         w = x["wholeShares"]
         out.append({
             **x,
