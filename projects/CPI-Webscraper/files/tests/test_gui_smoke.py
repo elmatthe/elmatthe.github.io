@@ -139,6 +139,17 @@ def test_values_not_published_yet_are_named(window, monkeypatch):
     assert "Not final yet: DFF, 10Y-2Y for 2024-01." in w.shown[0]
 
 
+def test_month_ends_the_source_lacks_are_named(window, monkeypatch):
+    stats = {"kept": 0, "updated": 1, "added": 0, "preserved": 1, "rows": 1, "pending": [], "missing_ends": [("us_sp500_eom", "2024-07")]}
+    monkeypatch.setattr(app, "download", lambda *a: ([{}], SimpleNamespace(sheet_name="CPI_Downloader"), stats))
+    w = window
+    w.ui.remember.set(False)
+    w.ui.start()
+    assert pump(w.root, 5, lambda: w.shown)
+    assert "No month-end value: S&P 500 for 2024-07." in w.shown[0] and "Not final yet" not in w.shown[0]
+    assert "a value already stored there is kept" in w.shown[0]
+
+
 def test_one_date_from_the_click_to_the_workbook(window, monkeypatch):
     """The months are checked and downloaded against the same New York date, also when midnight passes in between."""
     days = iter([date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 1)])

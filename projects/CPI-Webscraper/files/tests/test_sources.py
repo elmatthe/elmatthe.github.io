@@ -27,9 +27,12 @@ def test_monthly_and_missing(monkeypatch):
     assert 'frequency' not in get.call_args.kwargs['params']
 
 def test_eom_latest_valid_not_response_order(monkeypatch):
-    # The day after the month is asked for too: it shows that the 31st stays without a value.
-    fred(monkeypatch,[{'date':'2024-02-01','value':'4'},{'date':'2024-01-31','value':'.'},{'date':'2024-01-30','value':'3'},{'date':'2024-01-02','value':'2'}])
+    fred(monkeypatch,[{'date':'2024-02-01','value':'4'},{'date':'2024-01-31','value':'3'},{'date':'2024-01-30','value':'.'},{'date':'2024-01-02','value':'2'}])
     assert ds.fetch_fred_daily_eom('DFF','2024-01','2024-01','placeholder') == {'2024-01':3}
+    # The 31st itself without a value: the 30th does not become the month's end, whatever February has.
+    fred(monkeypatch,[{'date':'2024-02-01','value':'4'},{'date':'2024-01-31','value':'.'},{'date':'2024-01-30','value':'3'},{'date':'2024-01-02','value':'2'}])
+    ends = ds.fetch_fred_daily_eom('DFF','2024-01','2024-01','placeholder')
+    assert ends == {} and ends.missing == ['2024-01'] and ends.pending is None
 
 @pytest.mark.parametrize('payload', [{}, {'count':1,'observations':[]}, {'count':1,'observations':[{'date':'2024-01-01','value':'bad'}]}, {'count':1,'observations':[{'date':'2024-01-01','value':'NaN'}]}])
 def test_malformed_fred(monkeypatch,payload):
@@ -208,10 +211,10 @@ def test_daily_end_of_month_by_hand(monkeypatch):
     assert (params['observation_start'], params['observation_end']) == ('2023-12-01', '2024-04-10')
     for converted in ('frequency', 'aggregation_method', 'units'):
         assert converted not in params, 'daily values are reduced locally, never converted by FRED'
-    # A 7-day series (DFF) whose last calendar day is missing: the 30th, not the 29th.
+    # A 7-day series (DFF) whose last calendar day is missing: the 30th is not the month's end.
     fred(monkeypatch, [{'date': '2023-12-29', 'value': '5.32'}, {'date': '2023-12-30', 'value': '5.31'},
                        {'date': '2023-12-31', 'value': '.'}, {'date': '2024-01-01', 'value': '5.33'}])
-    assert ds.fetch_fred_daily_eom('DFF', '2023-12', '2023-12', 'placeholder') == {'2023-12': 5.31}
+    assert ds.fetch_fred_daily_eom('DFF', '2023-12', '2023-12', 'placeholder') == {}
 
 
 def test_monthly_values_as_published_and_gaps_blank(monkeypatch):

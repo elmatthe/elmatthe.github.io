@@ -137,24 +137,38 @@ def test_which_month_ends_are_final_is_one_rule_on_both_platforms():
         expected.append(f"{ym}-{max(d for d in days if sid == 'DFF' or calendar.weekday(y, m, d) < 5):02d}")
     rng = random.Random(1225)
     cases = []
-    for _ in range(200):
+    for k in range(400):
         sid = rng.choice(["DFF", "SP500", "T10Y2Y"])
         first = date(rng.randint(2015, 2026), rng.randint(1, 12), 1)
+        if k % 2:  # months that end on Good Friday or Memorial Day, or nearly
+            first = rng.choice([date(2018, 3, 1), date(2021, 5, 1), date(2024, 3, 1), date(2013, 3, 1), date(2010, 5, 1), date(2022, 5, 1), date(2023, 4, 1)])
         days = [first + timedelta(days=i) for i in range(rng.randint(3, 100))]
         rows = [[d.isoformat(), None if rng.random() < 0.15 else round(rng.uniform(-1, 9), 2)] for d in days if sid == "DFF" or d.weekday() < 5]
+        if k % 2:
+            rows = [[d, None if d in ("2018-03-30", "2021-05-31", "2024-03-29", "2013-03-29", "2010-05-31", "2022-05-30", "2023-04-07") and sid != "DFF" else v] for d, v in rows]
         rng.shuffle(rows)
         end = rng.choice(sorted({d.isoformat()[:7] for d in days}))
         cases.append({"series": sid, "rows": rows, "end": end})
     browser = js({"op": "monthends", "months": months, "cases": cases})
     assert browser["ends"] == expected
     assert [ds.last_expected_day(sid, ym).isoformat() for sid, ym in months] == expected
-    waiting = 0
+    waiting = lacking = on_holidays = 0
     for case, b in zip(cases, browser["values"]):
         desktop = ds.month_end_values([(date.fromisoformat(d), v) for d, v in case["rows"]], case["series"], case["end"])
         assert b["values"] == dict(desktop), case
-        assert list(b["flags"].items()) == ([(desktop.pending, "not_final")] if desktop.pending else []), case
+        assert b["flags"] == {**{ym: "month_end_missing" for ym in desktop.missing}, **({desktop.pending: "not_final"} if desktop.pending else {})}, case
         waiting += bool(desktop.pending)
-    assert 60 < waiting < 190, waiting
+        lacking += bool(desktop.missing)
+        on_holidays += any(ym in desktop and case["series"] != "DFF" for ym in ("2018-03", "2021-05", "2024-03", "2013-03", "2010-05"))
+    assert waiting > 40 and lacking > 40 and on_holidays > 20, (waiting, lacking, on_holidays)
+    # The holidays themselves: the same last weekdays of a month on both, 1976 to 2040.
+    ends = [(f"{y:04d}-{m:02d}") for y in range(1976, 2041) for m in range(1, 13)]
+    cases = [{"series": "SP500", "rows": [[(ds.last_expected_day("SP500", ym) - timedelta(days=3 if ds.last_expected_day("SP500", ym).weekday() == 0 else 1)).isoformat(), 1.5],
+                                           [(ds.last_expected_day("SP500", ym) + timedelta(days=5)).isoformat(), 2.5]], "end": ym} for ym in ends]
+    browser = js({"op": "monthends", "months": [], "cases": cases})
+    closed = "1976-05 1982-05 1991-03 1993-05 1999-05 2002-03 2004-05 2010-05 2013-03 2018-03 2021-05 2024-03 2027-05 2029-03 2032-05 2038-05 2040-03".split()  # a calendar
+    assert [ym for ym, b in zip(ends, browser["values"]) if b["values"]] == closed
+    assert [ym for ym in ends if ds.closed_at_month_end(ds.last_expected_day("SP500", ym))] == closed
 
 
 def test_years_left_out_by_a_source_are_found_by_one_rule():
@@ -291,9 +305,10 @@ def test_parity_does_not_depend_on_the_wall_clock(monkeypatch, tmp_path):
 # implementation) whose expected CSV is worked out by hand from the series definitions:
 #   * B-L, P-S are monthly series used exactly as published (FEDFUNDS, GS10 and GS2 are
 #     already FRED's monthly averages of daily rates: nothing is re-averaged locally);
-#   * M/N/O (DFF, SP500, T10Y2Y) take the LAST VALID daily observation of each calendar
-#     month: weekends (SP500/T10Y2Y have no weekend rows, DFF has 7-day rows), market
-#     holidays and a missing last day (FRED ".") fall back to the previous valid day;
+#   * M/N/O (DFF, SP500, T10Y2Y) take the value of the LAST DAY of each calendar month:
+#     the last weekday where a series has no weekend rows (SP500/T10Y2Y; DFF has 7-day rows),
+#     the day before it when that weekday is a US market holiday, and nothing when the last
+#     day has no value (FRED ".") for another reason, whatever the next month has;
 #   * the current month (today 2024-04-10) is blank in M/N/O even though April data exist;
 #   * FRED "." and StatCan ".." are blank (never 0, never the previous month's value);
 #   * months not yet published are blank; rows are keyed YYYY-MM-01.
@@ -334,7 +349,7 @@ def _hand_fixture():
         "PCEPI": ["121.231", "121.373", "121.701", "122.000"], "PCEPILFE": ["120.987", "121.188", "121.761", "122.051"],
     }
     daily = {
-        # DFF is a 7-day series (weekend rows exist). 2023-12-31 (Sun) is ".": the 30th wins.
+        # DFF is a 7-day series (weekend rows exist). 2023-12-31 (Sun) is ".": the 30th is not the month's end.
         "DFF": [("2023-11-28", "5.32"), ("2023-11-29", "5.33"), ("2023-11-30", "5.34"),
                 ("2023-12-29", "5.32"), ("2023-12-30", "5.31"), ("2023-12-31", "."),
                 ("2024-01-30", "5.33"), ("2024-01-31", "5.32"), ("2024-02-28", "5.31"), ("2024-02-29", "5.30"),
@@ -363,7 +378,7 @@ def _hand_fixture():
 # Worked out by hand. Columns: Date, B..S. "" is an empty CSV cell.
 HAND_EXPECTED = [
     ["2023-11-01", "158.3", "158.7", "152.2", "152.4", "164.8", "307.051", "307.531", "311.38", "311.649", "3.7", "5.33", "5.34", "4567.8", "-0.36", "4.5", "4.89", "121.231", "120.987"],
-    ["2023-12-01", "157.6", "159.0", "151.9", "152.6", "", "306.746", "308.024", "310.919", "312.711", "3.7", "5.33", "5.31", "4769.83", "-0.35", "4.02", "4.46", "121.373", "121.188"],
+    ["2023-12-01", "157.6", "159.0", "151.9", "152.6", "", "306.746", "308.024", "310.919", "312.711", "3.7", "5.33", "", "4769.83", "-0.35", "4.02", "4.46", "121.373", "121.188"],
     ["2024-01-01", "158.3", "159.1", "152.6", "152.9", "165.0", "308.417", "309.685", "313.157", "313.948", "3.7", "5.33", "5.32", "4845.65", "-0.29", "4.06", "4.32", "121.701", "121.761"],
     ["2024-02-01", "158.8", "159.3", "153.0", "153.1", "165.6", "310.326", "311.054", "314.651", "315.13", "3.9", "5.33", "5.3", "5096.27", "-0.39", "4.21", "", "122.0", "122.051"],
     ["2024-03-01", "", "", "", "", "", "", "", "", "", "3.8", "5.33", "5.33", "5254.35", "-0.39", "4.21", "4.59", "", ""],

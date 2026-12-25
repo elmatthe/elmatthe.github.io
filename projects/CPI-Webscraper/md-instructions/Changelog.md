@@ -1,5 +1,16 @@
 # CPI-Webscraper — Changelog
 
+## Unreleased — 2026-12-25 (a missing last day)
+- **A value of the next month no longer makes an earlier day the month's end.** With 3.80 for 30 October, nothing for
+  31 October and 3.90 for 1 November, October was written as 3.80. M/N/O now need a value for the last day itself
+  (every calendar day for DFF, weekdays for the other two). Otherwise the cell stays blank, a stored value is kept,
+  and the completion message names the column and the month, apart from months that are only not published yet.
+- The one exception is a last weekday that is a US market holiday. Only Good Friday and Memorial Day can be: the trading
+  day before counts once a later value exists, as before.
+- A download of one old month whose last day is missing is not refused as an empty answer.
+- In FRED's full histories (1,595 month ends to November 2026) nothing changes: the only last weekdays without a value
+  are those two holidays.
+
 ## Unreleased — 2026-12-25 (month-end values)
 - **A month that has just ended no longer gets a provisional month-end value.** FRED publishes DFF on the next
   business day and SP500 and T10Y2Y in the evening, but the program took the last value it could get as soon as the

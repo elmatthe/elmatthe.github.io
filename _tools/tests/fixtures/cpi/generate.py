@@ -81,7 +81,7 @@ for i, (series, first) in enumerate(DAILY.items()):
                 else:
                     text = f"{4.5 + next(rnd):.2f}"
                 if d.day >= 29 and d.month in (12, 2):
-                    text = "."  # month ends on a holiday: the latest VALID day wins
+                    text = "."  # the month's last days have no value: its month-end cell stays blank
                 if series == "T10Y2Y" and d == date(2024, 1, 31):
                     text = "0.00"
                 if series == "T10Y2Y" and d == date(2023, 10, 31):

@@ -1,5 +1,17 @@
 # CPI-Webscraper — Decisions
 
+## 012 — A later value does not stand in for the last day — 2026-12-25 — Claude Code
+
+Corrects #010, which accepted a value "for any later day" as proof that the month's end was known. It proves only that the source has moved on. The last day can be missing for three reasons: it is not published yet, the source lacks it, or the market was closed.
+
+- **Final** needs a value on the last expected day (last calendar day for DFF, last weekday for SP500 and T10Y2Y).
+- **A holiday is the only explanation accepted**, and only with all of this: the last weekday is Good Friday or Memorial Day, the trading day before it has a value, and a later value exists. No other US market holiday can be a month's last weekday (31 December is a trading day even when New Year's Day is a Saturday). DFF has a value for every day, so nothing explains a gap there.
+- **Otherwise blank, in two kinds**: not published yet (nothing later exists; wait) and missing at the source (later values exist; the message says so). An earlier day's value is never written.
+- Checked against FRED's public histories on 2026-12-25: 869 month ends of DFF, 120 of SP500 and 606 of T10Y2Y. The last expected day has no value in 14 of them, each time one of the two holidays, listed with a blank. The stricter rule therefore changes no published month end.
+- An unscheduled closure on the last weekday of a month has not happened in these histories. It would leave the month blank and named, which is the safe side: the program cannot know what happened.
+- The merge contract (#008) is unchanged. A blank keeps the stored value, also here.
+- The Yahoo backfill (not offered) does not fill such a month either. Its own daily rows are still reduced to the last close they have; that code is not reachable and was left as it is.
+
 ## 011 — A year left out by a source is named, not refused — 2026-12-25 — Claude Code
 
 The download stops when a source fails, or has nothing at all for a period in which the series is published. In between lies an answer that is accepted but lacks a long stretch. In the canonical workbook's history no gap is longer than one month (October 2025), so twelve months or more without a value, after the series began and more than three months ago, are treated as a fault of the source.
@@ -10,7 +22,7 @@ It is a note in the completion message, not a refusal: a merge keeps the stored 
 
 M, N and O hold the last daily value of a month. Until now the previous month counted as finished once the PC's date was the 1st, so a value from two or three days before the month's end was written as final. The rule is now about what FRED has published, not about the calendar:
 
-- A month is final only when FRED has a **value** for the month's last expected day or for any later day. The last expected day is the last calendar day for DFF (a seven-day series) and the last weekday for SP500 and T10Y2Y. Holidays are not listed in the program: when the last weekday is one, the first value of the next month settles it.
+- (Corrected by #012: a later day is not enough.) A month is final only when FRED has a **value** for the month's last expected day or for any later day. The last expected day is the last calendar day for DFF (a seven-day series) and the last weekday for SP500 and T10Y2Y. Holidays are not listed in the program: when the last weekday is one, the first value of the next month settles it.
 - A "." is not proof. FRED uses it for a day without a value, and the program cannot tell a holiday from a day that is not published yet. The price is one more business day of waiting after a month that ends on a holiday.
 - No grace period. Publication can be late, and a fixed number of days would then declare a provisional value final.
 - To have later days to look at, the daily series are requested ten days past the last month (longer than any market closure since these series begin). Those days are evidence only.

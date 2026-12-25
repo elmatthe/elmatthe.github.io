@@ -292,7 +292,7 @@ async function mockMarketData(context, mode = {}) {
 // statcanHold (Promise delaying every answer), gatewayDown, keyRejected,
 // fredFail ([FRED ids, or "ID first-day" for one window] answered 502), fredDisabled ([FRED
 // ids]), gatewayHold, statcanLocked ([first months of chunks answered 409]), statcanUnusable (how many
-// answers of an unexpected shape to give first), fredDailyTo ({ id: last published day }), now
+// answers of an unexpected shape to give first), fredDailyTo ({ id: last published day }), fredLacks ({ id: [days without a value] }), now
 // (a clock function, for a test that also sets the browser's clock).
 const CPI_KEY = "cpitestkey0123456789cpitestkey01";
 const CPI_GATEWAY = "https://cpi-data-gateway.gateway.test";
@@ -319,7 +319,7 @@ function statcanBody(url, now = Date.now()) {
   })));
 }
 
-function gatewayObservations(body, now = Date.now(), dailyTo = {}) {
+function gatewayObservations(body, now = Date.now(), dailyTo = {}, lacking = {}) {
   const { series_id: id, observation_start: start, observation_end: end } = body;
   const published = ymAdd(ymOf(now), -1);
   const first = FRED_FIRST[id] || ymAdd(ymOf(now), -120);
@@ -329,7 +329,7 @@ function gatewayObservations(body, now = Date.now(), dailyTo = {}) {
       const d = new Date(t);
       const date = d.toISOString().slice(0, 10);
       if (date.slice(0, 7) < first || date > (dailyTo[id] || "9999") || ([0, 6].includes(d.getUTCDay()) && id !== "DFF")) continue;
-      obs.push({ date, value: date.endsWith("-25") ? "." : (id === "SP500" ? 4000 + (t / DAY % 900) : id === "T10Y2Y" ? -0.4 + (t / DAY % 9) / 10 : 4 + (t / DAY % 7) / 10).toFixed(2) });
+      obs.push({ date, value: date.endsWith("-25") || (lacking[id] || []).includes(date) ? "." : (id === "SP500" ? 4000 + (t / DAY % 900) : id === "T10Y2Y" ? -0.4 + (t / DAY % 9) / 10 : 4 + (t / DAY % 7) / 10).toFixed(2) });
     }
   } else {
     // FRED's own precision: three decimals for CPI and PCE indexes, one for UNRATE, two for rates.
@@ -364,7 +364,7 @@ async function mockCpiSources(context, mode = {}) {
     if (body?.api_key !== CPI_KEY || mode.keyRejected) return json(401, { error: { code: "key_rejected", message: "FRED rejected the key.", retryable: false } });
     if (mode.fredFail?.includes(body.series_id) || mode.fredFail?.includes(`${body.series_id} ${body.observation_start}`)) return json(502, { error: { code: "upstream_unavailable", message: "FRED is temporarily unavailable.", retryable: true } });
     if (mode.fredDisabled?.includes(body.series_id)) return json(403, { error: { code: "series_disabled", message: "This series is disabled by the gateway operator.", retryable: false } });
-    return json(200, gatewayObservations(body, now(), mode.fredDailyTo));
+    return json(200, gatewayObservations(body, now(), mode.fredDailyTo, mode.fredLacks));
   });
   await context.route(url => {
     const u = new URL(url);

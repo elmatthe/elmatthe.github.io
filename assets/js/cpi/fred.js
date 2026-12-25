@@ -20,7 +20,7 @@ import { DataError, createLimiter, fetchText, parseRetryAfter, validateBaseUrl, 
 export const FRED_KEY_PATTERN = /^[a-z0-9]{32}$/; // FRED: a 32-character lower-case alphanumeric string
 export const DAILY_WINDOW_MONTHS = 120;
 // Daily series are requested this many days past the last month: a value there shows that the
-// month before it is complete, also when its last weekday was a holiday. The current month is
+// source has moved on, so a last weekday that was a holiday will not get one. The current month is
 // not passed (the gateway refuses later days, and there is nothing to prove yet).
 export const DAYS_PAST_THE_MONTH = 10;
 export const GATEWAY_SCHEMA = "cpi-data-gateway.observations.v1";

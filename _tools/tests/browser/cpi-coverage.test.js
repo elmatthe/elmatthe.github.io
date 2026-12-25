@@ -149,6 +149,28 @@ const tableRows = page => page.$$eval("#cpiPanel tbody tr", rows => rows.map(r =
     await context.close();
   }
   {
+    // The last day of October has no value in FRED, and November's first days do (CPI-02): Saturday 31 for DFF,
+    // Friday 30 for the index. Neither Friday's rate nor Thursday's index is the end of the month.
+    const time = Date.parse("2026-11-04T15:00:00Z");
+    const mode = { now: () => time, fredLacks: { DFF: ["2026-10-31"], SP500: ["2026-10-30"] } };
+    const { context, page } = await open(browser, mode, { gateway: true, at: time });
+    await page.fill("#cpiKey", CPI_KEY);
+    await fetchNow(page);
+    await page.click("#cpiTab-rates");
+    const rates = (await tableRows(page))[0];
+    check(/^\d/.test(rates[1]) && rates[2] === "Last day missing" && /^-?\d/.test(rates[3]), `last day missing: no earlier rate is shown as month-end, the spread keeps its value (${rates.join(" | ")})`);
+    await page.click("#cpiTab-other");
+    check((await tableRows(page))[0][2] === "Last day missing", "last day missing: nor an earlier index");
+    const why = await page.locator("#cpiReasons").evaluate(n => n.textContent);
+    check(/FRED has later values but none for the last day of the month, and no US market holiday explains it/.test(why) && !/Not final yet/.test(why), "last day missing: explained, and not as a delay");
+    const gaps = (await csvOf(page, "lacking.csv")).text.split("\r\n")[1].split(",");
+    check(gaps[12] === "" && gaps[13] === "" && gaps[14] !== "" && gaps.length === 19, `last day missing: blank in the CSV too (${gaps.slice(12, 15).join("|")})`);
+    mode.fredLacks = {};
+    await fetchNow(page);
+    check(/^\d/.test((await tableRows(page))[0][2]), "once the source has it, the value is there");
+    await context.close();
+  }
+  {
     // 1 December 05:00 in Tokyo is 30 November 15:00 in New York: November is not over there.
     const time = Date.parse("2026-11-30T20:00:00Z");
     const { context, page } = await open(browser, { now: () => time }, { gateway: true, at: time, timezoneId: "Asia/Tokyo", width: 390, height: 844 });

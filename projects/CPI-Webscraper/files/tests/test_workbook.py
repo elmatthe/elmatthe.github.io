@@ -645,6 +645,27 @@ def test_download_uses_one_today_for_the_sources_and_the_merge(stored, config, m
     assert stats['unfinished'] is True  # and the closing message says so
 
 
+def test_a_missing_last_day_never_replaces_the_stored_month_end(stored, config, monkeypatch):
+    """October's last day has no value and November's first has: 7.1 is Thursday's value, not the month's end."""
+    monkeypatch.setattr(app, 'load_config', lambda: config)
+    monkeypatch.setattr(ds, 'fetch_all_statcan', lambda start, end: {k: {m: 5.0 for m in ds.month_range(start, end)} for k in ds.STATCAN_VECTORS})
+    monkeypatch.setattr(ds, 'fetch_fred_monthly', lambda sid, start, end, key: {m: 0.0 for m in ds.month_range(start, end)})
+    last = {'DFF': ('2026-10-31', '.'), 'SP500': ('2026-10-30', '.'), 'T10Y2Y': ('2026-10-30', '0.00')}
+
+    def answer(url, params, source, *_args, **_kwargs):
+        rows = [('2026-09-30', '7.0'), ('2026-10-29', '7.1'), last[params['series_id']], ('2026-11-02', '7.4')]
+        rows = [{'date': d, 'value': v} for d, v in rows if params['observation_start'] <= d <= params['observation_end']]
+        return {'count': len(rows), 'observations': rows}
+    monkeypatch.setattr(ds, 'request_json', answer)
+    book = stored([config.headers, stored_row(date(2026, 9, 1)), stored_row(date(2026, 10, 1), us_fed_funds_eom=3.87, us_sp500_eom=6731.42, us_10y2y_eom=0.47)])
+    _rows, _config, stats = app.download('2026-09', '2026-10', 'placeholder-key', book.path, today=date(2026, 11, 4))
+    october = book.row(date(2026, 10, 1))
+    assert (october[DFF], october[SP500]) == (3.87, 6731.42), 'the stored values are kept'
+    assert october[IDS.index('us_10y2y_eom')] == 0.0 and october[IDS.index('us_fed_funds_avg')] == 0.0, 'zero is a value and replaces'
+    assert stats['missing_ends'] == [('us_fed_funds_eom', '2026-10'), ('us_sp500_eom', '2026-10')] and stats['pending'] == []
+    assert stats['preserved'] == 2
+
+
 def test_a_month_end_not_published_yet_keeps_the_stored_value_and_is_reported(stored, config, monkeypatch):
     """October is over, FRED still lacks its last day: the cell keeps what it holds, and a new row stays blank."""
     monkeypatch.setattr(app, 'load_config', lambda: config)

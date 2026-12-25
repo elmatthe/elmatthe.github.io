@@ -22,7 +22,7 @@ import { downloadBlob } from "../shared/export-files.js";
 const KEY_SLOT = "cpi.fredKey.v1";
 const SHORT = {
   no_key: "No FRED key", gateway_unavailable: "Gateway unavailable", gateway_not_configured: "No gateway yet",
-  not_published: "Not published", before_start: "Before series", incomplete_month: "Month not over", not_final: "Not final yet",
+  not_published: "Not published", before_start: "Before series", incomplete_month: "Month not over", not_final: "Not final yet", month_end_missing: "Last day missing",
   source_unavailable: "Unavailable", restricted: "Restricted", provider_error: "Source error",
   key_rejected: "Key rejected", missing: "No value", cancelled: "Not fetched",
 };
@@ -34,6 +34,7 @@ const LONG = {
   before_start: "Before the series begins, or (S&P 500) before the roughly ten years FRED publishes.",
   incomplete_month: "The current month is not over: end-of-month values (DFF, S&P 500, 10Y–2Y) are left blank so a mid-month value is never shown as month-end.",
   not_final: "The month is over, but FRED has not published a value for its last day or a later one yet, so the month-end value is not known. Fetch again in a day or two.",
+  month_end_missing: "FRED has later values but none for the last day of the month, and no US market holiday explains it. The latest value it does have is from an earlier day, so it is not shown as the month-end value. Fetch again later; if the cell stays blank, check the series on FRED.",
   source_unavailable: "The source was temporarily unavailable after three attempts (for example Statistics Canada's overnight update, HTTP 409, or a rate limit). Try again later.",
   restricted: "Restricted: suppressed by Statistics Canada (x) or switched off by the gateway operator.",
   provider_error: "The source answered with something unexpected, so the values were not used.",

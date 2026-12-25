@@ -58,9 +58,10 @@ test("daily series: the latest valid observation of each month, whatever the ord
   assert.deepEqual(E.reduceDailyEom([["2024-01-31", null], ["2024-01-30", 3], ["2024-01-02", 2], ["2024-02-29", 5.5]]), { "2024-01": 3, "2024-02": 5.5 });
   assert.throws(() => E.reduceDailyEom([["2024-01-02", 1], ["2024-01-02", 2]]), /duplicate/);
   assert.throws(() => E.reduceDailyEom([["2024-02-30", 1]]), /Invalid/);
-  const daily = E.normalizeFredObservations([{ date: "2024-01-31", value: "." }, { date: "2024-01-30", value: "5.33" }, { date: "2024-01-02", value: "5.31" }, { date: "2024-02-01", value: "5.32" }],
-    { column: S.byId.us_fed_funds_eom, start: "2024-01-01", end: "2024-02-10", lastMonth: "2024-01" }); // 1 February shows that the 31st stays without a value
-  assert.deepEqual(daily.values, { "2024-01": 5.33 });
+  const january = last => E.normalizeFredObservations([{ date: "2024-01-31", value: last }, { date: "2024-01-30", value: "5.31" }, { date: "2024-01-02", value: "5.30" }, { date: "2024-02-01", value: "5.32" }],
+    { column: S.byId.us_fed_funds_eom, start: "2024-01-01", end: "2024-02-10", lastMonth: "2024-01" });
+  assert.deepEqual(january("5.33"), { values: { "2024-01": 5.33 }, flags: {} });
+  assert.deepEqual(january("."), { values: {}, flags: { "2024-01": "month_end_missing" } }, "1 February does not make the 30th the month's end");
   const monthly = E.normalizeFredObservations([{ date: "2024-01-01", value: "12.5" }, { date: "2024-02-01", value: "." }], { column: S.byId.us_treasury_10y_avg, start: "2024-01-01", end: "2024-02-29", lastMonth: "2024-02" });
   assert.deepEqual(monthly, { values: { "2024-01": 12.5 }, flags: { "2024-02": "missing" } });
   for (const bad of [[{ date: "2024-01-15", value: "1" }], [{ date: "2023-12-01", value: "1" }], [{ date: "2024-01-01", value: "abc" }], [{ date: "2024-01-01", value: "NaN" }], [{ date: "2024-01-01", value: true }]]) {
@@ -256,7 +257,7 @@ const obs = (body, kind) => {
   const out = [];
   for (let t = Date.parse(`${body.observation_start}T00:00:00Z`); t <= Date.parse(`${body.observation_end}T00:00:00Z`); t += 86400000) {
     const d = new Date(t).toISOString().slice(0, 10);
-    if (daily || d.endsWith("-01")) out.push({ date: d, value: daily && new Date(t).getUTCDay() % 6 === 0 ? "." : "1.25" });
+    if (daily || d.endsWith("-01")) out.push({ date: d, value: daily && body.series_id !== "DFF" && new Date(t).getUTCDay() % 6 === 0 ? "." : "1.25" }); // DFF has weekends
   }
   return { schema: "cpi-data-gateway.observations.v1", series_id: body.series_id, observation_start: body.observation_start, observation_end: body.observation_end, count: out.length, observations: out };
 };

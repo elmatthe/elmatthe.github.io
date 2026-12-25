@@ -95,13 +95,21 @@ columns (M, N, O) are blank for the current, unfinished month. "Current" is New 
 read once per fetch, so a fetch that crosses midnight or a visitor in another time zone gets
 the same months.
 
-**When a month-end value is final** (M, N, O). A month that is over is not final before FRED
+**When a month-end value is final** (M, N, O). A month that is over is final only when FRED
 has a value for its last expected day (every calendar day for DFF, weekdays for SP500 and
-T10Y2Y) or for a later day. Until then the cell is blank: "Not final yet". A `.` proves
-nothing (FRED writes it for a holiday and for a value still to come), and neither does time
-passing, so there is no grace period. A month that ends on a holiday is settled by the first
-value of the next month. The desktop follows the same rule (`month_end_values`); its merge
-keeps a value the workbook already has.
+T10Y2Y). A `.` proves nothing (FRED writes it for a holiday, for a value still to come and for
+one it lacks), and neither does time passing, so there is no grace period. A value of the next
+month does not stand in for the last day either: it shows that FRED has moved on, not what the
+last day was. Without the last day's value the cell is blank, "Not final yet" while nothing
+later exists and "Last day missing" once it does.
+
+One thing explains a missing last day: a US market holiday. Only Good Friday and Memorial Day
+can be the last weekday of a month (`holidays.js`; `closed_at_month_end` in the desktop). The
+trading day before then counts, provided it has a value itself and a later value exists. DFF has
+a value for every day, so there is no exception for it. In FRED's full histories to November 2026
+(869 month ends of DFF, 120 of SP500, 606 of T10Y2Y) the last expected day lacks a value 14
+times, each time on one of these two holidays, so the rule changes none of them. The desktop
+follows the same rule (`month_end_values`); its merge keeps a value the workbook already has.
 
 ## 4. Missing and partial data
 
@@ -118,6 +126,7 @@ zero. Every blank cell in the preview says why; in the CSV it is an empty cell.
 | Before series | Before the series' first month (S&P 500: before FRED's ~10-year window). |
 | Month not over | Current month, end-of-month columns M/N/O. |
 | Not final yet | The month is over, but its end is not published yet (section 3), columns M/N/O. |
+| Last day missing | FRED has later values but none for the month's last day, and no market holiday explains it (section 3), columns M/N/O. |
 | Unavailable | Temporarily unavailable after three attempts (e.g. Statistics Canada 409). |
 | Restricted | Statistics Canada `x` (suppressed), or a series the gateway operator disabled. |
 | Source error | The source answered with something invalid; the values were not used. |
@@ -247,5 +256,5 @@ File name: `CPI_Downloader_<start>_to_<end>.csv`.
 - Deployed gateway (2026-11-24): its health and a request with a made-up key
   (`key_rejected`) were checked.
 - **Not verified:** a real FRED key on the live page, which is the owner's test. FRED's own
-  publication hours and its `.` rows on holidays were not observed for the month-end rule; it
-  depends on neither.
+  publication hours were not observed; the month-end rule does not depend on them. Its `.` rows
+  on holidays were checked in the public CSV histories (2026-12-25).

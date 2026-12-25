@@ -6,7 +6,7 @@ from pathlib import Path
 from tkinter import messagebox, filedialog
 from cpi_config import load_config, ensure_config, save_api_key
 from data_sources import (INCOMPLETE_MONTH_NOTE, Cancelled, build_rows, current_month, eastern_today, gap_note, long_gaps,
-                          normalize_range, pending_note, request_count)
+                          missing_end_note, normalize_range, pending_note, request_count)
 from workbook_io import RECALCULATE_NOTE, write_to_workbook, write_to_csv
 
 VERSION = "0.4.0"
@@ -28,8 +28,8 @@ def download(start, end, api_key, workbook_path, csv_path=None, replace=False, p
     # One "today" (New York's) for the sources and the merge, so a run that crosses midnight at
     # a month end cannot disagree about which month is unfinished.
     today = today or eastern_today()
-    pending = []
-    rows = build_rows(start, end, api_key, add_missing_data=False, progress=progress, cancel=cancel, today=today, pending=pending)
+    pending, missing = [], []
+    rows = build_rows(start, end, api_key, add_missing_data=False, progress=progress, cancel=cancel, today=today, pending=pending, missing=missing)
     if cancel is not None and cancel():
         raise Cancelled('Download cancelled; workbook was not touched.')
     stats = write_to_workbook(rows, workbook_path, config, replace=replace, today=today)
@@ -38,7 +38,7 @@ def download(start, end, api_key, workbook_path, csv_path=None, replace=False, p
             write_to_csv(rows, csv_path, config)
         except OSError:
             raise ValueError('Excel was saved successfully, but CSV export failed. Check the CSV destination and permissions.') from None
-    return rows, config, {**stats, 'unfinished': end >= current_month(today), 'pending': pending, 'gaps': long_gaps(rows, today)}
+    return rows, config, {**stats, 'unfinished': end >= current_month(today), 'pending': pending, 'missing_ends': missing, 'gaps': long_gaps(rows, today)}
 
 
 def parse_months(mode, y, m, y2, m2, today=None):
@@ -227,6 +227,8 @@ class App:
                     msg += "\n\n" + INCOMPLETE_MONTH_NOTE
                 if stats.get('pending'):
                     msg += "\n\n" + pending_note(stats['pending'])
+                if stats.get('missing_ends'):
+                    msg += "\n\n" + missing_end_note(stats['missing_ends'])
                 msg += "\n\n" + RECALCULATE_NOTE
                 try:
                     if remember:

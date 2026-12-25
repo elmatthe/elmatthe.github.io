@@ -1,8 +1,10 @@
 // CPI web app: when a month-end value (DFF, SP500, T10Y2Y) is final (mocked gateway, no
 // network, every value synthetic). A month being over is not enough: FRED must have a value
-// for the month's last expected day (every calendar day for DFF, weekdays for the other two)
-// or for a later one. The same cases as the desktop's files/tests/test_month_end.py; expected
-// values are worked out by hand from the listed observations.
+// for the month's last expected day (every calendar day for DFF, weekdays for the other two). A
+// value of the next month does not replace it. The one exception is a last weekday that is a US
+// market holiday, Good Friday or Memorial Day: then the day before it counts, once a later value
+// shows that the holiday will not get one. The same cases as the desktop's
+// files/tests/test_month_end.py; expected values are worked out by hand from the listed observations.
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as S from "../../../assets/js/cpi/schema.js";
@@ -33,7 +35,24 @@ async function dataset(series, start, end, today) {
 }
 const cell = (ds, id, ym) => { const row = ds.rows.find(r => r.date === `${ym}-01`); return [row.values[index(id)], row.reasons[index(id)]]; };
 
+// [series, what FRED has, month, date of the fetch, value or the reason it is blank]
+const WAITS = "not_final", LACKS = "month_end_missing";
 const FINAL_CASES = [
+  // The review's two cases: the last day has no value, and one of November does not make up for it.
+  ["DFF", [["2026-10-30", "3.80"], ["2026-10-31", "."], ["2026-11-01", "3.90"]], "2026-10", "2026-11-03", LACKS],
+  ["SP500", [["2026-10-29", "100.00"], ["2026-10-30", "."], ["2026-11-02", "120.00"]], "2026-10", "2026-11-03", LACKS],
+  ["SP500", [["2026-10-29", "100.00"], ["2026-11-02", "120.00"]], "2026-10", "2026-11-03", LACKS], // the day is not listed at all
+  ["T10Y2Y", [["2026-10-29", "0.52"], ["2026-10-30", "."], ["2026-11-02", "0.48"], ["2026-11-10", "0.40"]], "2026-10", "2026-11-12", LACKS],
+  // January 2027 ends on a Sunday: Friday 29 is the last weekday. Zero is a value.
+  ["SP500", [["2027-01-28", "7000.00"], ["2027-01-29", "7010.00"], ["2027-02-01", "7020.00"]], "2027-01", "2027-02-02", 7010],
+  ["T10Y2Y", [["2026-10-29", "0.10"], ["2026-10-30", "0.00"]], "2026-10", "2026-11-02", 0],
+  // The holiday explains one day. With the day before it missing as well, nothing is known.
+  ["SP500", [["2024-03-27", "5248.49"], ["2024-03-28", "."], ["2024-03-29", "."], ["2024-04-01", "5243.77"]], "2024-03", "2024-04-02", LACKS],
+  ["T10Y2Y", [["2021-05-27", "1.46"], ["2021-05-28", "."], ["2021-05-31", "."], ["2021-06-01", "1.46"]], "2021-05", "2026-11-03", LACKS],
+  // Other holidays are never a last weekday; the last Monday of May 2022 was the 30th.
+  ["SP500", [["2022-05-27", "4158.24"], ["2022-05-30", "."], ["2022-05-31", "."], ["2022-06-01", "4101.23"]], "2022-05", "2026-11-03", LACKS],
+  // DFF has a value for every day, holidays included: nothing explains a missing one.
+  ["DFF", [["2021-05-30", "0.05"], ["2021-05-31", "."], ["2021-06-01", "0.05"]], "2021-05", "2026-11-03", LACKS],
   // October 2026 ends on a Saturday: DFF has a value for it, the weekday series end on Friday 30.
   ["DFF", [["2026-10-28", "3.83"], ["2026-10-29", "3.83"]], "2026-10", "2026-11-02", null],
   ["DFF", [["2026-10-29", "3.83"], ["2026-10-30", "3.87"]], "2026-10", "2026-11-02", null], // Friday's value; Saturday's is not out
@@ -50,13 +69,14 @@ const FINAL_CASES = [
   ["SP500", [["2024-03-28", "5254.35"], ["2024-03-29", "."], ["2024-04-01", "5243.77"]], "2024-03", "2024-04-02", 5254.35],
   ["T10Y2Y", [["2021-05-27", "1.46"], ["2021-05-28", "1.44"], ["2021-06-01", "1.46"]], "2021-05", "2026-11-03", 1.44], // Memorial Day, no row
   ["DFF", [["2023-12-29", "5.32"], ["2023-12-30", "5.31"], ["2023-12-31", "."]], "2023-12", "2024-01-02", null],
-  ["DFF", [["2023-12-29", "5.32"], ["2023-12-30", "5.31"], ["2023-12-31", "."], ["2024-01-01", "5.33"]], "2023-12", "2024-01-03", 5.31],
-];
+  ["DFF", [["2023-12-29", "5.32"], ["2023-12-30", "5.31"], ["2023-12-31", "."], ["2024-01-01", "5.33"]], "2023-12", "2024-01-03", LACKS],
+].map(c => (c[4] === null ? [...c.slice(0, 4), WAITS] : c));
 for (const [id, rows, ym, today, value] of FINAL_CASES) {
-  test(`${id} ${ym} asked on ${today} with ${rows.at(-1).join(" ")} last: ${value === null ? "not final yet, blank with its reason" : value}`, async () => {
+  test(`${id} ${ym} asked on ${today} with ${rows.at(-1).join(" ")} last: ${typeof value === "string" ? `blank, ${value}` : value}`, async () => {
     const ds = await dataset({ [id]: [...rows].reverse() }, ym, ym, today); // the order of the answer does not matter
-    assert.deepEqual(cell(ds, id, ym), value === null ? [null, "not_final"] : [value, null]);
-    assert.equal(E.toCsv(ds).split("\r\n")[1].split(",")[index(id) + 1], value === null ? "" : E.pyFloat(value));
+    const blank = typeof value === "string";
+    assert.deepEqual(cell(ds, id, ym), blank ? [null, value] : [value, null]);
+    assert.equal(E.toCsv(ds).split("\r\n")[1].split(",")[index(id) + 1], blank ? "" : E.pyFloat(value));
   });
 }
 
@@ -91,6 +111,17 @@ test("later days are evidence, never values, and the requests stay inside the ga
   assert.ok(plan.every(p => days(p) <= LIMITS.maxDailySpanDays), `${days(plan.at(-1))} days in the longest window`);
 });
 
+test("a missing last day is not a failed request, and has its own words", async () => {
+  const ds = await dataset({ SP500: [["2026-09-30", "6688.46"], ["2026-10-29", "6702.10"], ["2026-10-30", "."], ["2026-11-02", "6740.00"]] }, "2026-09", "2026-10", "2026-11-03");
+  assert.deepEqual([cell(ds, "SP500", "2026-09"), cell(ds, "SP500", "2026-10")], [[6688.46, null], [null, "month_end_missing"]]);
+  assert.deepEqual(E.fetchFailures(ds).filter(f => f.id === "us_sp500_eom"), []);
+  assert.equal(E.REASONS.month_end_missing, "Month-end value missing at the source");
+  assert.notEqual(E.REASONS.month_end_missing, E.REASONS.not_final);
+});
+
+// Good Fridays and Memorial Days that are the last weekday of their month, from a calendar.
+const CLOSED_LAST_WEEKDAYS = ["2018-03-30", "2021-05-31", "2024-03-29", "2027-05-31"];
+
 test("random histories cut at random days: every value shown is the one of the complete history", async () => {
   let seed = 20261225;
   const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
@@ -111,15 +142,20 @@ test("random histories cut at random days: every value shown is the one of the c
     const { series } = await client({ [id]: rows.filter(([d]) => d <= cut).map(([d, v]) => [d, v === null ? "." : String(v)]) }).fetchRange(months[0], end, KEY, { today: "2028-01-10" });
     const { values, flags } = series[COLUMN[id].id];
     for (const ym of months.filter(m => m <= end)) {
-      const inMonth = rows.filter(([d]) => d.startsWith(ym));
-      if (ym in values) {
+      // Reference: the value of the month's last day in the complete history, by plain search; for a last
+      // weekday that is a holiday the day before it, once a later day has a value.
+      const [[, before], [end, atEnd]] = rows.filter(([d]) => d.startsWith(ym)).slice(-2);
+      const later = rows.find(([d, v]) => d > end && v !== null)?.[0] || "9999";
+      const holiday = atEnd === null && id !== "DFF" && CLOSED_LAST_WEEKDAYS.includes(end);
+      const [value, from] = holiday ? [before, later] : [atEnd, end];
+      if (value !== null && from <= cut) {
         checked += 1;
-        assert.equal(values[ym], inMonth.filter(([, v]) => v !== null).at(-1)[1], `${id} ${ym} cut at ${cut}`); // reference: plain search in the complete history
+        assert.equal(values[ym], value, `${id} ${ym} cut at ${cut}`);
       } else {
         blank += 1;
-        const last = rows.filter(([d, v]) => d <= cut && v !== null).at(-1)?.[0] || first;
-        assert.ok(last < inMonth.at(-1)[0], `${id} ${ym} cut at ${cut}: a month the source has reached the end of must have its value`);
-        if (last.startsWith(ym)) assert.equal(flags[ym], "not_final");
+        assert.ok(!(ym in values), `${id} ${ym} cut at ${cut}: its last day has no value`);
+        const newest = rows.filter(([d, v]) => d <= cut && v !== null).at(-1)?.[0] || first;
+        if (rows.some(([d, v]) => d.startsWith(ym) && d <= cut && v !== null)) assert.equal(flags[ym], newest > end ? "month_end_missing" : "not_final", `${id} ${ym} cut at ${cut}`);
       }
     }
   }

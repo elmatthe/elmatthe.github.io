@@ -1,5 +1,6 @@
 """Published economic series; no interpolation or substitute history."""
 from datetime import date, datetime, timedelta, timezone
+from dateutil.easter import easter
 from dateutil.relativedelta import relativedelta
 from dateutil.tz import gettz
 from itertools import groupby
@@ -30,7 +31,7 @@ FRED_DAILY_EOM_SERIES = {
 # DFF has a value for every calendar day, the other two for weekdays.
 FRED_SEVEN_DAY_SERIES = {'DFF'}
 # Daily series are requested this many days past the last month: a value there shows that the
-# month before it is complete, also when its last weekday was a holiday.
+# source has moved on, so a last weekday that was a holiday will not get a value any more.
 DAYS_PAST_THE_MONTH = 10
 EXPECTED_STARTS = {
     'ca_cpi_headline_nsa': '1914-01', 'ca_cpi_headline_sa': '1992-01',
@@ -71,21 +72,33 @@ EOM_NAMES = {'us_fed_funds_eom': 'DFF', 'us_sp500_eom': 'S&P 500', 'us_10y2y_eom
 
 
 class MonthEnds(dict):
-    """{month: month-end value}; `pending` is the month the source is still in, or None."""
-    def __init__(self, values=(), pending=None):
+    """{month: month-end value}; `pending` is the month the source is still in, or None, and
+    `missing` the months whose last day has no value although later days have one."""
+    def __init__(self, values=(), pending=None, missing=()):
         super().__init__(values)
         self.pending = pending
+        self.missing = list(missing)
+
+
+def _by_month(blanks):
+    months = {}
+    for key, ym in blanks:
+        months.setdefault(ym, []).append(EOM_NAMES[key])
+    return '; '.join(f"{', '.join(names)} for {ym}" for ym, names in sorted(months.items()))
 
 
 def pending_note(pending):
     """What to say about month-end values left blank although their month is over."""
-    months = {}
-    for key, ym in pending:
-        months.setdefault(ym, []).append(EOM_NAMES[key])
-    which = '; '.join(f"{', '.join(names)} for {ym}" for ym, names in sorted(months.items()))
-    return (f'Not final yet: {which}. The month is over, but FRED has not published a value for its last day or a later one, '
+    return (f'Not final yet: {_by_month(pending)}. The month is over, but FRED has not published a value for its last day or a later one, '
             'so the month-end value was left blank. When months are merged, a value already stored there is kept; it may not be '
             'the final one. Download the month again in a day or two.')
+
+
+def missing_end_note(missing):
+    """What to say about month-end values left blank because their last day has no value for good, as it seems."""
+    return (f'No month-end value: {_by_month(missing)}. FRED has later values but none for the last day of the month, and no US market '
+            'holiday explains it. The latest value it does have is from an earlier day, so the month-end value was left blank. When months are '
+            'merged, a value already stored there is kept. Download the month again later; if it stays blank, check the series on FRED.')
 
 
 def eastern_today(now=None):
@@ -225,27 +238,45 @@ def reduce_daily_eom(observations):
 
 
 def last_expected_day(series_id, ym):
-    """The last day of a month a daily series can have a value for. Holidays are not known here."""
+    """The last calendar day of a month, or its last weekday for a series without weekends."""
     last = last_day_of_month(ym_to_date(ym))
     return last if series_id in FRED_SEVEN_DAY_SERIES else last - timedelta(days=max(0, last.weekday() - 4))
+
+
+def closed_at_month_end(day):
+    """Whether the last weekday of a month is a US market holiday. Only two can be: Good Friday and
+    Memorial Day (the last Monday of May). In FRED's histories since 1976 no other is without a value."""
+    return day == easter(day.year) - timedelta(days=2) or (day.month, day.day, day.weekday()) == (5, 31, 0)
 
 
 def month_end_values(observations, series_id, end_ym):
     """Daily observations -> the month-end values up to `end_ym` that are final.
 
-    A month's end is known only once the source has a value for the last expected day or for a
-    later one, however long ago the month ended. A '.' is no proof: it also stands for a day
-    that is not published yet.
+    A month's end is known only once its last expected day has a value, however long ago the month
+    ended. A '.' is no proof: it stands for a day that is not published yet, for one the source
+    lacks and for a holiday. A value of the next month says that the source has moved on, not
+    what the last day was. So a missing last day is explained by one thing only: the day is a US
+    market holiday, the trading day before it has a value and a later value exists.
     """
     values = reduce_daily_eom(observations)
-    if not values:
-        return MonthEnds()
-    newest = max(d for d, value in observations if value is not None)
-    pending = newest.isoformat()[:7]
-    if newest >= last_expected_day(series_id, pending):
-        pending = None
-    return MonthEnds({ym: v for ym, v in values.items() if ym <= end_ym and ym != pending},
-                     pending if pending is not None and pending <= end_ym else None)
+    latest = {}
+    for d in sorted(d for d, value in observations if value is not None):
+        latest[d.isoformat()[:7]] = newest = d
+    ends = MonthEnds()
+    for ym, value in sorted(values.items()):
+        if ym > end_ym:
+            continue
+        end = last_expected_day(series_id, ym)
+        moved_on = newest > end
+        holiday = series_id not in FRED_SEVEN_DAY_SERIES and closed_at_month_end(end)
+        before = end - timedelta(days=3 if end.weekday() == 0 else 1)
+        if latest[ym] >= end or (moved_on and holiday and latest[ym] == before):
+            ends[ym] = value
+        elif moved_on:
+            ends.missing.append(ym)
+        else:
+            ends.pending = ym
+    return ends
 
 
 def parse_yahoo_daily(payload, start, end):
@@ -341,8 +372,9 @@ def fetch_sp500(start_ym, end_ym, api_key, add_missing_data=False, today=None):
     sample = completed[:6]
     yahoo = fetch_yahoo_sp500(min(start_ym, boundary), max(end_ym, sample[-1]))
     validate_sp500_overlap(reference, yahoo, sample)
-    pending = getattr(fred, 'pending', None)  # FRED is about to publish this month: not a gap to fill
-    return MonthEnds(merge_sp500_history(fred, {m: v for m, v in yahoo.items() if m != pending}, start_ym, end_ym), pending)
+    # A month whose end FRED has not published, or lacks, is not a gap to fill: it stays blank and is named.
+    pending, missing = getattr(fred, 'pending', None), getattr(fred, 'missing', [])
+    return MonthEnds(merge_sp500_history(fred, {m: v for m, v in yahoo.items() if m != pending and m not in missing}, start_ym, end_ym), pending, missing)
 
 
 def fetch_statcan_vector_range(vector_id, start_ym, end_ym, max_retries=3):
@@ -459,13 +491,15 @@ def validate_sources(data, start, end, today=None):
             if not start <= ym <= end:
                 raise SourceError('Source returned dates outside the requested range.')
             numeric(value)
-        if not observations and established_months(key, start, end, today):
+        # A month whose last day alone is missing was answered: it stays blank and is named.
+        if not observations and not getattr(observations, 'missing', None) and established_months(key, start, end, today):
             raise SourceError('A required source returned no observations in an established historical interval; workbook was not touched.')
 
 
-def build_rows(start_ym, end_ym, api_key, add_missing_data=False, progress=None, cancel=None, today=None, pending=None):
-    """One row per month. `pending`, a list, receives (column id, month) of the month-end values
-    left blank because their month is over but its end is not published yet."""
+def build_rows(start_ym, end_ym, api_key, add_missing_data=False, progress=None, cancel=None, today=None, pending=None, missing=None):
+    """One row per month. Two lists receive (column id, month) of month-end values left blank although
+    their month is over: `pending` those whose end is not published yet, `missing` those whose last
+    day has no value although later days have one."""
     # One "today" (New York's) for the whole download, so a run that crosses midnight cannot
     # clamp, blank and validate against different months.
     today = today or eastern_today()
@@ -486,5 +520,7 @@ def build_rows(start_ym, end_ym, api_key, add_missing_data=False, progress=None,
         waiting = getattr(data[key], 'pending', None)
         if pending is not None and waiting is not None and waiting != unfinished:
             pending.append((key, waiting))
+        if missing is not None:
+            missing.extend((key, ym) for ym in getattr(data[key], 'missing', []))
     validate_sources(data,start_ym,end_ym,today)
     return [{'date':ym_to_date(ym), **{key:data[key].get(ym) for key in SUPPORTED_IDS[1:]}} for ym in month_range(start_ym,end_ym)]

@@ -279,6 +279,55 @@ def test_blank_downloads_keep_stored_values_in_excel(tmp_path):
     assert all(after[line][i]==i+0.5 for line in lines for i in range(1,19) if i not in kept)
     assert_write_preserved(before,preservation_view(target),config.sheet_name,{line+2 for line in lines})
 
+@pytest.mark.skipif(os.environ.get('CPI_EXCEL_REGRESSION') != '1', reason='Opt-in desktop Excel test')
+def test_a_missing_last_day_keeps_the_stored_month_end_in_excel(tmp_path,monkeypatch):
+    """CPI-02 from the source's answer to the saved workbook, with real Excel. FRED (mocked) lacks 31 July 2024
+    for DFF and the S&P 500 and has 1 August: the value of 30 July, 99.99, must not be written anywhere.
+    A value of zero is one and replaces. Stored values are never printed."""
+    import cpi_webscraper as app
+    import data_sources as ds
+    source=Path(os.environ.get('CPI_EXCEL_WORKBOOK') or ROOT/'files/CPI.xlsx')
+    initial=hashlib.sha256(source.read_bytes()).hexdigest()
+    target=tmp_path/'CPI-last-day.xlsx'
+    shutil.copy2(source,target)
+    config=load_config(ROOT/'scripts/config-default.toml')
+    ids=[c.id for c in config.columns]
+    dff,sp500,curve=(ids.index(i) for i in ('us_fed_funds_eom','us_sp500_eom','us_10y2y_eom'))
+    lacking=[('2024-06-28','5.33'),('2024-06-30','5.34'),('2024-07-30','99.99'),('2024-07-31','.'),('2024-08-01','5.35')]
+    answers={'DFF':lacking,'SP500':[row for row in lacking if row[0]!='2024-06-30'],'T10Y2Y':[('2024-06-28','0.10'),('2024-07-31','0.00')]}
+    def answer(url,params,source,*_args,**_kwargs):
+        rows=[{'date':d,'value':v} for d,v in answers[params['series_id']] if params['observation_start']<=d<=params['observation_end']]
+        return {'count':len(rows),'observations':rows}
+    monkeypatch.setattr(app,'load_config',lambda:config)
+    monkeypatch.setattr(ds,'request_json',answer)
+    monkeypatch.setattr(ds,'fetch_all_statcan',lambda start,end:{k:{m:1.5 for m in ds.month_range(start,end)} for k in ds.STATCAN_VECTORS})
+    monkeypatch.setattr(ds,'fetch_fred_monthly',lambda sid,start,end,key:{m:2.5 for m in ds.month_range(start,end)})
+    def raw():
+        wb=openpyxl.load_workbook(target,read_only=True,data_only=True)
+        rows={r[0].date():tuple(r) for r in wb[config.sheet_name].iter_rows(min_row=2,max_col=19,values_only=True)}
+        wb.close()
+        return rows
+    before,stored=preservation_view(target),raw()
+    june,july=date(2024,6,1),date(2024,7,1)
+    lines={list(stored).index(d)+2 for d in (june,july)}
+    _rows,_config,stats=app.download('2024-06','2024-07','placeholder',target,today=date(2026,11,3))
+    after=raw()
+    assert stats['missing_ends']==[('us_fed_funds_eom','2024-07'),('us_sp500_eom','2024-07')] and stats['pending']==[]
+    assert stored[july][dff] is not None and all(after[july][i]==stored[july][i] for i in (dff,sp500)), 'a stored month end changed'
+    assert after[july][curve]==0 and after[july][ids.index('us_pce_sa')]==2.5
+    assert [after[june][i] for i in (dff,sp500,curve)]==[5.34,5.33,0.1]
+    assert not any(99.99 in row for row in after.values()), 'the value of an earlier day was written'
+    assert {d:r for d,r in after.items() if d not in (june,july)}=={d:r for d,r in stored.items() if d not in (june,july)}
+    assert_write_preserved(before,preservation_view(target),config.sheet_name,lines)
+    # Once FRED has the last day, its value replaces what was kept.
+    answers['DFF']=[('2024-07-30','99.99'),('2024-07-31','5.33'),('2024-08-01','5.35')]
+    answers['SP500']=[('2024-07-30','99.99'),('2024-07-31','5522.3'),('2024-08-01','5446.68')]
+    stats=app.download('2024-07','2024-07','placeholder',target,today=date(2026,11,3))[2]
+    assert (raw()[july][dff],raw()[july][sp500],stats['missing_ends'],stats['preserved'])==(5.33,5522.3,[],0)
+    # Opened again after a write, Excel calculates the model from the new values, by design: its results are not compared.
+    assert_write_preserved({**before,'recalculates_on_open':True},preservation_view(target),config.sheet_name,lines)
+    assert hashlib.sha256(source.read_bytes()).hexdigest()==initial, 'the workbook the copy was made from changed'
+
 # ---------------------------------------------------------------- text in the raw sheet, real Excel
 # A small invented workbook; the texts are harmless arithmetic. Text that looks like a formula,
 # a number, a date, a logical value or an error must come back as the same text.
