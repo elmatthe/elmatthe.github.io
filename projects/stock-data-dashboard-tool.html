@@ -79,7 +79,7 @@ sections:
             <div id="sddCsvField" class="sdd-field" hidden>
               <label for="sddCsvFiles">Price files (.csv, read in your browser)</label>
               <input id="sddCsvFiles" type="file" accept=".csv,text/csv" multiple>
-              <small class="muted">Columns <code>Date, Ticker, Close, Adj Close, Currency</code> (one file), or one file per ticker named like <code>XIU.TO.csv</code> with <code>Date, Close, Adj Close, Currency</code>. Dates YYYY-MM-DD; daily, weekly or monthly. Same format as the desktop app's offline mode.</small>
+              <small class="muted">Columns <code>Date, Ticker, Close, Adj Close, Currency</code> (one file), or one file per ticker named like <code>XIU.TO.csv</code> with <code>Date, Close, Adj Close, Currency</code>. Dates YYYY-MM-DD, prices with a decimal point (12.50); daily, weekly or monthly. Anything that could be read two ways is refused with its line. Same format as the desktop app's offline mode.</small>
             </div>
           </fieldset>
           <fieldset class="sdd-fieldset">

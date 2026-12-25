@@ -181,6 +181,25 @@ def test_an_unquoted_thousands_separator_cannot_shift_the_columns(tmp_path, head
     assert "AAA.csv, line 2" in message and f"{cells} cells" in message and "3 columns" in message
 
 
+def test_a_decimal_comma_that_fills_close_and_adjusted_close_is_recognised(tmp_path):
+    """12,50 / 12,60 / 12,70 without quotes under Date,Close,Adj Close: no row has a cell too
+    many, and the program measured adjusted closes of 50, 60 and 70 (MDW-02)."""
+    message = refusal(write(tmp_path, "Date,Close,Adj Close\n2026-01-02,12,50\n2026-01-05,12,60\n2026-01-06,12,70\n", "XIU.TO.csv"))
+    assert message.startswith("XIU.TO.csv: XIU.TO: Close and Adj Close look like the two halves of one number (12 and 50 on 2026-01-02)")
+    assert "decimal point" in message
+    assert "AAA" in refusal(write(tmp_path, "Date,Ticker,Close,Adj Close,Currency\n2026-01-02,AAA,12,5,CAD\n2026-01-05,AAA,12,6,CAD\n2026-01-06,AAA,12,7,CAD\n2026-01-07,AAA,13,1,CAD\n", "XIU.TO.csv"))
+
+
+@pytest.mark.parametrize("rows", [
+    "2026-01-28,2850,2810\n2026-01-29,2900,2859\n2026-01-30,2880,2880\n2026-02-02,2895,2895",  # whole prices, one dividend (Tokyo)
+    "2026-01-30,20.10,12.05\n2026-02-27,19.05,12.41\n2026-03-31,18.20,12.90\n2026-04-30,17.44,13.41",  # a fund that pays 8 % a month
+    "2026-01-02,12,50\n2026-01-05,13,60",  # two rows prove nothing
+])
+def test_real_adjusted_closes_are_not_mistaken_for_one(tmp_path, rows):
+    data = load_offline_csv_folder(str(write(tmp_path, f"Date,Close,Adj Close\n{rows}\n", "AAA.csv")))
+    assert data["AAA"]["Close"].tolist() == [float(r.split(",")[1]) for r in rows.split("\n")]
+
+
 def test_empty_rows_short_rows_and_line_numbers(tmp_path):
     text = "Date,Close,Note\n\n2024-01-12,100\n,,\n2024-01-15,101,\"two\nlines\"\n2024-01-16,x,\n"
     assert "AAA.csv, line 7" in refusal(write(tmp_path, text, "AAA.csv"))

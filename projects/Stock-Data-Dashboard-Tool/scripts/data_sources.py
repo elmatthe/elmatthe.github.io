@@ -316,6 +316,19 @@ def _parse_column(frame: pd.DataFrame, column: str, parse, where: str, place, co
     return values
 
 
+def _split_by_decimal_commas(frame: pd.DataFrame) -> pd.Series | None:
+    """Whether Close and Adj Close are the two halves of one number: 12,50 without quotes fills
+    both columns, as 12 and 50. Then every value is a whole number and the second one has no
+    steady relation to the first, while a real adjusted close moves with the close except on the
+    few days of a split or dividend. Returns the first such row, or None (price-import.js)."""
+    both = frame[["Close", "Adj Close"]].dropna()
+    if len(both) < 3 or not (both % 1 == 0).all(axis=None):
+        return None
+    factor = both["Adj Close"] / both["Close"]
+    jumps = ((factor / factor.shift(1) - 1).abs() > 0.05).sum()
+    return both.iloc[0] if jumps * 2 > len(both) - 1 else None
+
+
 def _currency_cell(cell: object) -> str:
     text = str(cell).strip()
     if text in MINOR_UNIT_CURRENCIES or (re.fullmatch(r"[A-Za-z]{3}", text) and (text.upper() != "GBP" or text in ("GBP", "gbp"))):
@@ -377,6 +390,11 @@ def normalize_price_frame(df: pd.DataFrame, ticker: str, file_name: str | None =
     frame = frame.sort_index()
     frame.index.name = "Date"
     result = frame[["Ticker", "Close", "Adj Close", "Currency"]]
+    for name, part in result.groupby("Ticker"):
+        first = _split_by_decimal_commas(part)
+        if first is not None:
+            raise DataSourceError(f"{where}: {name}: Close and Adj Close look like the two halves of one number ({first['Close']:.0f} and {first['Adj Close']:.0f} on {first.name.date()}): "
+                                  "a decimal comma without quotes fills two columns. Write prices with a decimal point.")
     result.attrs["warnings"] = warnings
     return result
 
