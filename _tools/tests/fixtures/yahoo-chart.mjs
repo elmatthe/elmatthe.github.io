@@ -77,17 +77,18 @@ export function fixturePrice(symbol, dayMs) {
 }
 
 // Weekdays (UTC midnight of the local date) from `days` before now up to the last
-// weekday strictly before today in the listing's time zone.
-export function fixtureSessions(tz, now, days) {
+// weekday strictly before today in the listing's time zone, or up to today with `running`:
+// Yahoo includes the session that is still trading, with the last trade so far as its close.
+export function fixtureSessions(tz, now, days, running = false) {
   const today = Date.parse(`${localDay(now, tz)}T00:00:00Z`);
   const out = [];
-  for (let t = today - days * DAY; t < today; t += DAY) if (![0, 6].includes(new Date(t).getUTCDay())) out.push(t);
+  for (let t = today - days * DAY; running ? t <= today : t < today; t += DAY) if (![0, 6].includes(new Date(t).getUTCDay())) out.push(t);
   return out;
 }
 
-function chartBody(symbol, listing, { range, now, quote }) {
+function chartBody(symbol, listing, { range, now, quote, running }) {
   const tz = listing.tz;
-  const sessions = fixtureSessions(tz, now, RANGE_DAYS[range] || 31);
+  const sessions = fixtureSessions(tz, now, RANGE_DAYS[range] || 31, running);
   const last = sessions[sessions.length - 1];
   const timestamp = sessions.map(t => Math.round((t + BAR_HOUR[tz] * 3600000) / 1000));
   const close = sessions.map((t, i) => {
@@ -140,7 +141,7 @@ export function yahooChartResponse(url, { now = Date.now(), mode = {} } = {}) {
     // so the reported latest session is exactly `sessions[...]`.
     asOf = sessions[sessions.length - 1 - mode.staleSessions] + DAY + 12 * 3600000;
   }
-  return { status: 200, body: chartBody(symbol, listing, { range, now: asOf, quote: range === "5d" }) };
+  return { status: 200, body: chartBody(symbol, listing, { range, now: asOf, quote: range === "5d", running: Boolean(mode.running) && range !== "5d" }) };
 }
 
 // A fetch() stand-in for the gateway's upstream. `hang: true` never answers until aborted.

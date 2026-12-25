@@ -506,6 +506,35 @@ async function noHorizontalScroll(page, widths) {
     await first.context.close();
   }
 
+  /* ---------- S2b. a price taken while the market was open never becomes a close by waiting ---------- */
+  {
+    const at = Date.parse("2026-11-20T17:30:00Z"); // a Friday, 12:30 in New York
+    let offset = at - Date.now();
+    const mode = { yahoo: { running: true }, now: () => Date.now() + offset };
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await context.clock.install({ time: at });
+    const { page, calls } = await open(browser, SD + WITH_GATEWAY, mode, { context });
+    await setTickers(page, ["AAPL", "MSFT"]);
+    await page.selectOption("#sddHorizon", "1M");
+    await run(page);
+    const lastDays = async () => (await metricCells(page, 9)).map(t => t.slice(-10));
+    check((await lastDays()).join() === "2026-11-19,2026-11-19" && !/still trading when/.test(await page.locator("#sddCompareWarnings").innerText()), `S2b during the session its price is left out, as always (${await lastDays()})`);
+    const hours = 11 * 3600000 + 40 * 60000; // Saturday 00:10 in New York; the gateway's copy is 11 h 40 min old
+    offset += hours;
+    await context.clock.fastForward(hours);
+    const upstream = calls.yahoo.length;
+    await run(page);
+    check(calls.yahoo.length === upstream, "S2b after midnight both copies are still the one from 12:30");
+    check((await lastDays()).join() === "2026-11-19,2026-11-19", `S2b and its last price is still not Friday's close (${await lastDays()})`);
+    const said = await page.locator("#sddCompareWarnings").innerText();
+    check(/AAPL: the 2026-11-20 session was still trading when Yahoo Finance was asked \(2026-11-20 17:3\d UTC\), so its price then is not a close and is left out\. The close is used once it can be fetched\./.test(said) && /MSFT: the 2026-11-20 session/.test(said), "S2b the page says which session is missing, when it was asked for and what happens next");
+    offset += 3600000; // more than 12 hours after 12:30: the gateway asks again
+    await context.clock.fastForward(3600000);
+    await run(page);
+    check((await lastDays()).join() === "2026-11-20,2026-11-20" && !/still trading when/.test(await page.locator("#sddCompareWarnings").innerText()), `S2b then Friday's close is fetched and used (${await lastDays()})`);
+    await context.close();
+  }
+
   /* ---------- S3. a reused ticker: prices from before the listing date appear nowhere ---------- */
   {
     const LISTED = "2026-06-12"; // SPCX's listedFrom: an older security used the ticker before that
