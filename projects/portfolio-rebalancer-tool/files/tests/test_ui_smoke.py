@@ -206,6 +206,7 @@ def test_a_typed_rate_stays_with_its_reporting_currency():
     assert value() == pytest.approx(in_usd)
     type_rate("CAD", "0.70")
     assert value() == pytest.approx(typed_usd) and any("Exchange rates you entered: CAD." in n for n in app.run["notes"]["attention"])
+    assert "value US$28,446.56" in app.summary.cget("text"), "the total above the plan uses the same rate: 10,000 + 16,000 / 1.3978 + 7,000"
 
     app.reporting.set("CAD")
     assert value() == pytest.approx(in_cad), "back in CAD: the official rates, unchanged"
