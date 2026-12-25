@@ -52,6 +52,8 @@ function init() {
     return node;
   }
   const isNum = v => typeof v === "number" && Number.isFinite(v);
+  // The exchange a ticker names (after md.ready()): it decides which gaps are market closures.
+  const micOf = symbol => { try { return md.resolve(symbol).mic; } catch (_) { return null; } };
   const pct = (v, digits = 2) => (isNum(v) ? `${(v * 100).toFixed(digits)}%` : "—");
   const signedPct = (v, digits = 2) => (isNum(v) ? `${v > 0 ? "+" : ""}${v.toFixed(digits)}%` : "—");
   const num = (v, digits = 2) => (isNum(v) ? v.toFixed(digits) : "—");
@@ -457,6 +459,7 @@ function init() {
     let done = 0;
     const aborted = () => controller.signal.aborted;
     try {
+      if (source === "csv") await md.ready();
       // Live requests run one at a time (the provider allows about one per second).
       for (const symbol of symbols) {
         if (aborted()) break;
@@ -491,9 +494,9 @@ function init() {
               sourceOrder: prov.sourceOrder || requestOrder,
             };
           }
-          const chosen = selectBasis(history, basis);
+          const chosen = selectBasis(history, basis, { since: range.start });
           seriesByTicker[symbol] = {
-            ticker: symbol, currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis,
+            ticker: symbol, mic: micOf(symbol), currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis,
             frequency: history.frequency || "daily", basisWarning: chosen.warning, listingNote: history.listing?.note || null, unfinishedNote: prov.unfinishedNote || null,
             identity: { name: history.name, instrumentType: history.instrumentType, exchange: history.exchange, unitScale: history.unitScale, rawCurrency: history.rawCurrency },
             adjustmentNote: chosen.priceBasis === "adjusted_close" ? history.adjustment?.adjClose : history.adjustment?.close,
@@ -623,7 +626,7 @@ function init() {
         requestedStart: A.isoDate(range.start), requestedEnd: A.isoDate(range.end),
         completedAt: new Date().toISOString(), source: demo ? "Synthetic demo" : source === "csv" ? "Your CSV file" : usedSources.length === 1 ? usedSources[0] : `Several sources (${usedSources.join(", ")})`,
         series: usable.map(s => histories[s]), metrics: result.metrics, matrix: result.matrix, counts: result.counts,
-        returns: result.returns, warnings: allWarnings, failures: failures.map(f => f.message),
+        returns: result.returns, warnings: allWarnings, notes: result.notes, failures: failures.map(f => f.message),
         provenance: usedProv, regression: null,
       };
       progress.value = 100;
@@ -698,9 +701,9 @@ function init() {
       const converted = m.nativeCurrency && m.currency && m.nativeCurrency !== m.currency;
       const labels = [...$("sddMetricsTable").querySelectorAll("thead th")].map(h => h.textContent);
       const cell = (text, cls, i) => { const td = el("td", text, cls); td.dataset.label = labels[i]; return td; };
-      // Annualized figures from under six months of data are marked ≈ (unstable);
-      // a single return is not annualized at all.
-      const approx = v => (v === "—" || !m.shortSample ? v : `≈ ${v}`);
+      // Annualized figures from under six months of data (unstable) or from a series with a gap
+      // are marked ≈; a single return, or a series without a price for every period, has none.
+      const approx = v => (v === "—" || !m.approximate ? v : `≈ ${v}`);
       tr.append(th, cell(converted ? `${m.currency} (from ${m.nativeCurrency})` : m.currency ?? "Unknown", "", 1), cell(BASIS_LABEL[m.priceBasis] || "—", "", 2));
       [pct(m.totalReturn), approx(pct(m.annualizedReturn)), approx(pct(m.annualizedVolatility)), approx(num(m.sharpe)), pct(m.maxDrawdown), String(m.returnObservations)]
         .forEach((v, i) => tr.append(cell(v, "num", i + 3)));
@@ -781,7 +784,8 @@ function init() {
     const c = state.comparison;
     if (!c) return;
     const benchmark = $("sddBenchmark").value;
-    const rows = c.tickers.filter(t => t !== benchmark).map(t => ({ ticker: t, ...A.regression(c.returns[t], c.returns[benchmark], c.riskFree, c.periodsPerYear) }));
+    const mic = t => c.series.find(s => s.ticker === t)?.mic || null;
+    const rows = c.tickers.filter(t => t !== benchmark).map(t => ({ ticker: t, ...A.regression(c.returns[t], c.returns[benchmark], c.riskFree, c.periodsPerYear, mic(t) === mic(benchmark) ? mic(t) : null) }));
     c.regression = { benchmark, rows };
     const stars = p => (isNum(p) ? (p < 0.01 ? " ***" : p < 0.05 ? " **" : p < 0.1 ? " *" : "") : "");
     const host = $("sddRegression");
@@ -790,7 +794,7 @@ function init() {
       rows.map(r => [r.ticker, pct(r.alphaAnnualized), `${num(r.beta, 3)}${stars(r.p)}`, num(r.r2, 3), num(r.p, 4), String(r.n)]),
       { numeric: [1, 2, 3, 4, 5] },
     ));
-    rows.filter(r => r.note).slice(0, 1).forEach(r => host.append(el("p", r.note, "sdd-different")));
+    [...new Set(rows.map(r => r.note).filter(Boolean))].forEach(note => host.append(el("p", note, "sdd-different")));
     host.append(el("p", `Excess ${c.frequency} log returns over identical intervals; alpha annualized × ${c.periodsPerYear}. Beta significance: * p<0.10, ** p<0.05, *** p<0.01.${c.mixedCurrencies ? " The series are in different currencies, so betas include exchange-rate moves." : ""}`, "muted"));
   }
   $("sddBenchmark").addEventListener("change", renderRegression);
@@ -904,18 +908,19 @@ function init() {
         series = { ...demo, frequency: "daily" };
         source = { source: "Synthetic demo", via: "generated in your browser", retrievedAt: now.toISOString(), cached: false };
       } else if (state.imported[symbol]) {
+        await md.ready();
         const h = state.imported[symbol];
-        const chosen = selectBasis(h, "adjusted");
-        series = { ticker: symbol, currency: h.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: h.frequency, identity: { displayName: null, assetType: null, exchange: null }, market: {} };
+        const chosen = selectBasis(h, "adjusted", { since: range.start });
+        series = { ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, currency: h.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: h.frequency, identity: { displayName: null, assetType: null, exchange: null }, market: {} };
         source = { source: "Your CSV file", via: h.fileName, retrievedAt: null, cached: false };
       } else {
         // Latest price and history both from the first source in the list that has both.
         const snap = await md.snapshotBySources(symbol, range, { signal: controller.signal });
         const history = snap.history;
-        const chosen = selectBasis(history, "adjusted");
+        const chosen = selectBasis(history, "adjusted", { since: range.start });
         const free = snap.sourceId === KEYLESS_ID;
         series = {
-          ticker: symbol, currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: history.frequency,
+          ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: history.frequency,
           identity: { displayName: snap.quote.name || history.name, assetType: snap.quote.instrumentType || history.instrumentType, exchange: snap.quote.exchange || history.exchange },
           market: { price: snap.quote.price, sessionDate: snap.quote.sessionDate, previousClose: snap.quote.previousClose, dayHigh: snap.quote.dayHigh, dayLow: snap.quote.dayLow, volume: snap.quote.volume, freshness: snap.freshness, quoteCached: snap.quoteProvenance.cached, priceTime: snap.quote.priceTime },
         };
@@ -960,7 +965,9 @@ function init() {
     ]);
     const now = new Date();
     const prepared = A.prepareHistory(series, "1Y", A.resolveHorizon("1Y", now), now);
-    const [metrics] = prepared.observations.length >= 2 ? A.runComparison({ [series.ticker]: prepared }).metrics : [null];
+    const analysed = prepared.observations.length >= 2 ? A.runComparison({ [series.ticker]: prepared }) : null;
+    const metrics = analysed?.metrics[0] || null;
+    const notes = [series.basisWarning, ...prepared.warnings, ...(analysed?.warnings || [])].filter(Boolean);
     const last = series.observations[series.observations.length - 1];
     fillDl($("sddSnapshotMarket"), [
       ["Latest price", isNum(m.price) ? money(m.price, series.currency) : last ? `${money(last.price, series.currency)} (last ${series.frequency === "weekly" ? "weekly" : ""} close)` : "Unavailable"],
@@ -970,10 +977,10 @@ function init() {
       ["Previous close", isNum(m.previousClose) ? money(m.previousClose, series.currency) : "Unavailable"],
       ["Volume", isNum(m.volume) ? big(m.volume) : "Unavailable"],
       ["1Y total return", metrics ? pct(metrics.totalReturn) : "—"],
-      ["1Y volatility", metrics ? pct(metrics.annualizedVolatility) : "—"],
+      ["1Y volatility", isNum(metrics?.annualizedVolatility) ? `${metrics.approximate ? "≈ " : ""}${pct(metrics.annualizedVolatility)}` : "—"],
       ["1Y max drawdown", metrics ? pct(metrics.maxDrawdown) : "—"],
     ]);
-    $("sddSnapshotSource").textContent = `${provenance.source}${provenance.via ? ` (${provenance.via})` : ""}${provenance.retrievedAt ? ` · retrieved ${localTime(provenance.retrievedAt)}` : ""}${provenance.cached ? " (cached)" : ""}${provenance.stale ? " · saved copy; the latest refresh failed" : ""}${provenance.delayed ? " · may be delayed" : ""}.${provenance.triedFirst?.length ? ` Tried first: ${provenance.triedFirst.join("; ")}.` : ""}${provenance.skipped?.length ? ` Skipped: ${provenance.skipped.join("; ")}.` : ""}${provenance.listingNote ? ` ${provenance.listingNote}` : ""}`;
+    $("sddSnapshotSource").textContent = `${provenance.source}${provenance.via ? ` (${provenance.via})` : ""}${provenance.retrievedAt ? ` · retrieved ${localTime(provenance.retrievedAt)}` : ""}${provenance.cached ? " (cached)" : ""}${provenance.stale ? " · saved copy; the latest refresh failed" : ""}${provenance.delayed ? " · may be delayed" : ""}.${provenance.triedFirst?.length ? ` Tried first: ${provenance.triedFirst.join("; ")}.` : ""}${provenance.skipped?.length ? ` Skipped: ${provenance.skipped.join("; ")}.` : ""}${provenance.listingNote ? ` ${provenance.listingNote}` : ""}${notes.length ? ` ${notes.join(" ")}` : ""}`;
     const points = series.observations;
     makeChart("snapshot", "sddChartSnapshot", lineConfig(points.map(p => A.isoDate(p.date)), [{
       label: series.ticker, data: points.map(p => p.price), borderColor: PALETTE[0], backgroundColor: PALETTE[0], pointRadius: 0, borderWidth: 2, tension: 0.1,

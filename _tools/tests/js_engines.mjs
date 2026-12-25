@@ -127,6 +127,12 @@ if (request.tool === "monte-carlo") {
         } else if (c.fn === "sessions") {
           const S = await import(pathToFileURL(path.join(site, "assets/js/market-data/sessions.js")));
           out.push({ close: S.SESSION_CLOSE, settle: S.SETTLE_MINUTES, from: a.cases.map(([mic, zone, at]) => S.unfinishedFrom(mic, zone, at)), notes: a.notes.map(n => S.unfinishedNote(...n)) });
+        } else if (c.fn === "spacing") {
+          const S = await import(pathToFileURL(path.join(site, "assets/js/market-data/spacing.js")));
+          out.push({
+            series: a.series.map(s => { const r = S.spacingOf(s.pairs, s.frequency, s.mic); return { ...r, note: S.spacingNote("X", r) }; }),
+            edges: a.edges.map(([dates, frequency, mic]) => S.edgesOf(dates, frequency, mic)),
+          });
         } else throw new Error(`unknown sources fn ${c.fn}`);
       }
       else if (c.op === "catalog") out.push({ catalog, version: C.CATALOG_VERSION });

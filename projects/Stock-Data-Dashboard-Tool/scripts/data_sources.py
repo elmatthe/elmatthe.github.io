@@ -55,6 +55,7 @@ class PriceDataResult:
     tried: list[str] = field(default_factory=list)  # sources that failed first, with the reason
     skipped: list[str] = field(default_factory=list)  # sources not asked, with the reason
     incomplete: Optional[str] = None  # "Partial: ..." when prices of the selected period are missing
+    mic: Optional[str] = None  # the listing's exchange, when known: it decides which gaps are closures
 
 
 class BaseDataSource:
@@ -369,15 +370,11 @@ def normalize_price_frame(df: pd.DataFrame, ticker: str, file_name: str | None =
     def on_day(position: int) -> str:
         return f" on {days[position].isoformat()}"
 
-    warnings = []
     for column in ("Close", "Adj Close"):
-        if column in frame.columns:
-            frame[column] = pd.Series(_parse_column(frame, column, _parse_positive, where, place, on_day, NUMBER_HELP), index=frame.index, dtype=float)
-    if "Close" not in frame.columns:
-        frame["Close"] = frame["Adj Close"]
-    if "Adj Close" not in frame.columns:
-        frame["Adj Close"] = frame["Close"]
-        warnings.append(f"{normalize_ticker_symbol(ticker)} CSV does not include Adjusted Close. Falling back to Close.")
+        # A column the file does not have is empty, never a copy of the other one: which of the
+        # two a series uses is decided for the whole period (_one_kind_of_price).
+        cells = _parse_column(frame, column, _parse_positive, where, place, on_day, NUMBER_HELP) if column in frame.columns else [None] * len(frame)
+        frame[column] = pd.Series(cells, index=frame.index, dtype=float)
     if "Ticker" not in frame.columns or all(_is_blank(t) for t in frame["Ticker"]):
         frame["Ticker"] = normalize_ticker_symbol(ticker)
     else:
@@ -395,7 +392,6 @@ def normalize_price_frame(df: pd.DataFrame, ticker: str, file_name: str | None =
         if first is not None:
             raise DataSourceError(f"{where}: {name}: Close and Adj Close look like the two halves of one number ({first['Close']:.0f} and {first['Adj Close']:.0f} on {first.name.date()}): "
                                   "a decimal comma without quotes fills two columns. Write prices with a decimal point.")
-    result.attrs["warnings"] = warnings
     return result
 
 
@@ -414,9 +410,7 @@ def load_offline_csv_folder(folder_path: str) -> dict[str, pd.DataFrame]:
         normalized = normalize_price_frame(_read_table(csv_file), inferred_ticker, csv_file.name)
         for ticker, ticker_frame in normalized.groupby("Ticker", dropna=False):
             ticker_key = normalize_ticker_symbol(ticker)
-            part = ticker_frame.drop(columns=["Ticker"])
-            part.attrs["warnings"] = list(normalized.attrs.get("warnings", []))
-            frames_by_ticker.setdefault(ticker_key, []).append(part)
+            frames_by_ticker.setdefault(ticker_key, []).append(ticker_frame.drop(columns=["Ticker"]))
 
     result = {}
     for ticker, parts in frames_by_ticker.items():
@@ -425,10 +419,6 @@ def load_offline_csv_folder(folder_path: str) -> dict[str, pd.DataFrame]:
         if len(duplicated):
             raise DataSourceError(f"{ticker}: the CSV files contain more than one row for {', '.join(sorted({d.date().isoformat() for d in duplicated})[:5])}. "
                                   "Keep one price per date (a duplicate row creates a false return).")
-        warnings = []
-        for part in parts:
-            warnings.extend(part.attrs.get("warnings", []))
-        combined.attrs["warnings"] = warnings
         result[ticker] = combined
     return result
 
@@ -529,11 +519,42 @@ def _resample_prices(frame: pd.DataFrame, frequency: str, today: dt.date | None 
     return last_rows[complete.values].dropna(how="all")
 
 
+def _one_kind_of_price(frame: pd.DataFrame, price_type: str, ticker: str, unavailable: str = "Adjusted Close was requested but not available. Falling back to Close.") -> tuple[pd.DataFrame, list[str]]:
+    """`frame` with one kind of price in the requested column, and what to say. Plain closes stand
+    in for adjusted ones only when the period has none at all; a series never steps from one kind
+    to the other, which would not be a return (as the website's selectBasis)."""
+    plain, adjusted = frame["Close"].notna().any(), frame["Adj Close"].notna().any()
+    if not plain and not adjusted:
+        raise DataSourceError(f"{ticker} is missing usable values for requested price type: {price_type}.")
+    if _canonical_price_column(price_type) == "Close":
+        if not plain:
+            raise DataSourceError(f"{ticker} has adjusted closes only, and Close was requested. Choose Adjusted Close as the price type to include it.")
+    elif not adjusted:
+        return frame.assign(**{"Adj Close": frame["Close"]}), [f"{ticker}: {unavailable}"]
+    return frame, []
+
+
+def _priced_bars(frame: pd.DataFrame, price_column: str, frequency: str, ticker: str, today: dt.date | None = None) -> tuple[pd.DataFrame, list[str], str | None]:
+    """The bars that have a price, what to say about rows without one, and the short form for
+    "Data Completeness" when a bar is missing or has another date because of them."""
+    missing = frame.index[frame[price_column].isna()]
+    priced = _resample_prices(frame.loc[frame[price_column].notna()], frequency, today)
+    if not len(missing):
+        return priced, [], None
+    affected = len(_resample_prices(frame, frequency, today).index.difference(priced.index))
+    listed = ", ".join(d.date().isoformat() for d in missing[:5]) + (", …" if len(missing) > 5 else "")
+    other = "Close" if price_column == "Adj Close" else "Adjusted Close"
+    use = f" Choose {other} as the price type to use them." if frame.loc[missing, ["Close", "Adj Close"]].notna().any(axis=None) else ""
+    return (priced, [f"{ticker}: {len(missing)} of {len(frame)} rows in the selected period have no {price_column} ({listed}). They are left out and nothing is filled in.{use}"],
+            f"Partial: {affected} price{'' if affected == 1 else 's'} missing" if affected else None)
+
+
 class OfflineCsvSource(BaseDataSource):
     name = "Offline CSV"
 
-    def __init__(self, folder_path: str | None = None):
+    def __init__(self, folder_path: str | None = None, market=None):
         self.folder_path = folder_path
+        self.md = market
         self._cache: dict[str, pd.DataFrame] | None = None
 
     def is_configured(self) -> bool:
@@ -580,7 +601,6 @@ class OfflineCsvSource(BaseDataSource):
             )
         # Units are settled on the whole series, so they do not depend on the dates selected.
         frame, currency, unit_warnings = _settle_units(data[ticker_key], ticker_key)
-        warnings = list(data[ticker_key].attrs.get("warnings", []))
         available_start = frame.index.min()
         available_end = frame.index.max()
         selected_start = pd.to_datetime(start_date)
@@ -592,25 +612,10 @@ class OfflineCsvSource(BaseDataSource):
                 f"Selected range: {selected_start.date()} to {selected_end.date()}\n"
                 f"Available range: {available_start.date()} to {available_end.date()}"
             )
-        price_column = _canonical_price_column(price_type)
-        if frame[price_column].dropna().empty:
-            if price_column == "Adj Close" and not frame["Close"].dropna().empty:
-                frame["Adj Close"] = frame["Close"]
-                warnings.append(f"{ticker_key}: Adjusted Close was requested but not available. Falling back to Close.")
-            else:
-                raise DataSourceError(f"{ticker_key} is missing usable values for requested price type: {price_type}.")
-        warnings.extend(unit_warnings)
-        incomplete = None
-        missing = frame.index[frame[price_column].isna()]
-        priced = _resample_prices(frame.loc[frame[price_column].notna()], frequency)
-        if len(missing):
-            # Bars that would have had another date (every missing price in daily data).
-            affected = len(_resample_prices(frame, frequency).index.difference(priced.index))
-            if affected:
-                incomplete = f"Partial: {affected} price{'' if affected == 1 else 's'} missing"
-            listed = ", ".join(d.date().isoformat() for d in missing[:5]) + (", …" if len(missing) > 5 else "")
-            warnings.append(f"{ticker_key}: {len(missing)} of {len(frame)} rows in the selected period have no {price_column} ({listed}). They are left out and nothing is filled in.")
-        return PriceDataResult(ticker_key, ticker_key, currency, priced, warnings, incomplete=incomplete)
+        frame, basis_warnings = _one_kind_of_price(frame, price_type, ticker_key)
+        priced, missing_warnings, incomplete = _priced_bars(frame, _canonical_price_column(price_type), frequency, ticker_key)
+        mic = self.md.resolve(ticker_key).get("mic") if self.md else None
+        return PriceDataResult(ticker_key, ticker_key, currency, priced, basis_warnings + unit_warnings + missing_warnings, incomplete=incomplete, mic=mic)
 
     def fetch_fx_rate(
         self,
@@ -664,17 +669,16 @@ class SourceListHistorySource(BaseDataSource):
         warnings.append(f"{identity['displayTicker']}: from {h['sourceName']}. {h['basisNote']}")
         if tried:
             warnings.append(f"{identity['displayTicker']}: {h['sourceName']} was used because {'; '.join(tried)}.")
-        price_column = _canonical_price_column(price_type)
-        if price_column == "Adj Close" and not h["hasAdjusted"]:
-            frame["Adj Close"] = frame["Close"]
-            warnings.append(f"{identity['displayTicker']}: adjusted closes are not available from {h['provider']} for this window; plain closes (price return) are used.")
+        frame, basis_warnings = _one_kind_of_price(frame, price_type, identity["displayTicker"], f"adjusted closes are not available from {h['provider']} for this window; plain closes (price return) are used.")
+        warnings.extend(basis_warnings)
         left_out = unfinished_note(identity["displayTicker"], h["provider"], h.get("unfinishedSession"), h.get("retrievedAt"))
         if left_out:
             warnings.append(left_out)
         # A week or month ends on its last day with the price that is used. It is over on the
         # exchange's calendar, and not before a session this answer was taken too early for.
         final_until = h.get("unfinishedSession") or date_in(self.md.now() * 1000, identity.get("timeZone"))
-        frame = _resample_prices(frame[frame[price_column].notna()], frequency, dt.date.fromisoformat(final_until))
+        frame, missing_warnings, incomplete = _priced_bars(frame, _canonical_price_column(price_type), frequency, identity["displayTicker"], dt.date.fromisoformat(final_until))
+        warnings.extend(missing_warnings)
         # history_by_sources has already removed prices from before the listing's date.
         if (h.get("listing") or {}).get("note"):
             warnings.append(h["listing"]["note"])
@@ -682,7 +686,7 @@ class SourceListHistorySource(BaseDataSource):
         if currency:
             frame["Currency"] = currency
         return PriceDataResult(identity["displayTicker"], identity.get("name") or identity["displayTicker"], currency, frame, warnings,
-                               source=h["sourceName"], tried=tried, skipped=skipped, incomplete=None if coverage["complete"] else coverage["label"])
+                               source=h["sourceName"], tried=tried, skipped=skipped, incomplete=incomplete if coverage["complete"] else coverage["label"], mic=identity.get("mic"))
 
     def prepare_fx(self, currencies, target: str, start_date: str, end_date: str) -> list[str]:
         """Fetches the official daily rates for every listing currency of this comparison in
@@ -740,7 +744,7 @@ class SourceListHistorySource(BaseDataSource):
 def get_data_source(name: str, offline_folder: str | None = None, market=None) -> BaseDataSource:
     """Offline CSV, or market data from the user's ordered source list."""
     if name == OfflineCsvSource.name:
-        return OfflineCsvSource(offline_folder)
+        return OfflineCsvSource(offline_folder, market)
     if name == MARKET_SOURCE:
         return SourceListHistorySource(market)
     raise DataSourceError(f"Unknown data source: {name}")

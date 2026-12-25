@@ -25,6 +25,8 @@ from analytics import (
     normalize_price_frames_to_currency,
     run_all_pairwise_regressions,
     run_benchmark_regressions,
+    series_spacing,
+    spacing_warnings,
 )
 from config import (
     DEFAULT_CURRENCY,
@@ -513,6 +515,7 @@ class StockAnalyticsApp(tk.Tk):
             failed_tickers: dict[str, str] = {}
             series_sources: dict[str, str] = {}
             incomplete: dict[str, str] = {}
+            mics: dict[str, str | None] = {}
             # The order as it stands now: a later reorder must not rewrite this run's record.
             request_order = self.market.describe_order() if self.market else ""
             for ticker_info in settings["tickers"]:
@@ -520,6 +523,7 @@ class StockAnalyticsApp(tk.Tk):
                 try:
                     result = source.fetch_prices(ticker, settings["start"], settings["end"], settings["price_type"], settings["frequency"])
                     price_frames[ticker] = result.prices
+                    mics[ticker] = result.mic
                     selected_currencies[ticker] = ticker_info["currency"]
                     if result.currency:
                         currencies[ticker] = _normalize_currency(result.currency)
@@ -571,6 +575,11 @@ class StockAnalyticsApp(tk.Tk):
                     price_frames, currencies, target_currency, _fx_provider
                 )
                 warnings.extend(fx_warnings)
+                if not price_frames:
+                    self._write_logs(warnings)
+                    messagebox.showwarning("Nothing to compare", f"None of the securities can be shown in {target_currency}:\n\n" + "\n".join(fx_warnings)
+                                           + "\n\nSwitch currency normalization off to analyse each one in its own currency.")
+                    return
                 for ticker, frame in price_frames.items():
                     dropped = frame.attrs.get("fx_dropped")
                     if dropped:
@@ -587,12 +596,14 @@ class StockAnalyticsApp(tk.Tk):
             price_column = "Adj Close" if settings["price_type"].startswith("Adjusted") else "Close"
             prices = align_price_series(price_frames, price_column)
             prices.attrs["currencies"] = effective_currencies
+            prices.attrs["mics"] = mics
             returns = compute_returns(prices, settings["return_type"])
             # Correlation, beta and regression pair only returns over identical intervals.
             paired = compute_interval_returns(prices, settings["return_type"], settings["frequency"])
             periods_per_year = get_periods_per_year(settings["frequency"])
             metrics = compute_dashboard_metrics(prices, returns, periods_per_year, settings["risk_free_rate"], settings["return_type"],
                                                 window=(settings["start"], settings["end"]), incomplete=incomplete)
+            warnings.extend(spacing_warnings(prices, settings["frequency"]))
             # The dates each ticker's figures describe, for the exported Settings.
             settings["dates_covered"] = " | ".join(
                 f"{row['Ticker']}: {prices[row['Ticker']].first_valid_index():%Y-%m-%d} to {prices[row['Ticker']].last_valid_index():%Y-%m-%d} ({row['Data Completeness']})"
@@ -724,12 +735,16 @@ class StockAnalyticsApp(tk.Tk):
         return_type: str,
     ) -> tuple[pd.DataFrame, pd.DataFrame, int, int, str]:
         """(returns for rolling volatility, interval-paired returns for rolling correlation,
-        periods per year, window, label)."""
+        periods per year, window, label). Rolling volatility is annualized, so a ticker without a
+        price for every period of the chart is not in it."""
+        def even(table: pd.DataFrame, chart_prices: pd.DataFrame, chart_frequency: str) -> pd.DataFrame:
+            return table.drop(columns=[t for t in table.columns if series_spacing(chart_prices, t, chart_frequency)["uneven"]])
         normalized = frequency.strip().lower()
         if normalized == "daily":
             monthly_prices = prices.resample("ME").last().dropna(how="all")
-            return (compute_returns(monthly_prices, return_type), compute_interval_returns(monthly_prices, return_type, "monthly"),
+            return (even(compute_returns(monthly_prices, return_type), monthly_prices, "monthly"), compute_interval_returns(monthly_prices, return_type, "monthly"),
                     12, 12, "12-month window")
+        returns = even(returns, prices, frequency)
         paired = compute_interval_returns(prices, return_type, frequency)
         if normalized == "weekly":
             return returns, paired, 52, 26, "26-week window"

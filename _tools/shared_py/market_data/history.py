@@ -37,17 +37,10 @@ from .errors import DataError
 from .fx import BOC_BASE, BOC_CURRENCIES, BOC_PROVIDER, ECB_BASE, ECB_CURRENCIES, ECB_PROVIDER
 from .gateway import GATEWAY_ID, HISTORY_BUCKETS
 from .sessions import closes_only
+from .spacing import EDGE, HOLIDAY_SHARE, closed_weekdays, weekdays
 
 DAILY_WINDOW_DAYS = 135
 HISTORY_PROVIDERS = ["yahoo", "alphavantage", "marketstack", "alpaca"]
-# Consecutive weekdays without a price that a market closure can explain; more is a gap.
-# New York closed for four in September 2001; mainland China closes for up to seven around
-# the Lunar New Year and National Day, and Tokyo closed for six in 2019.
-CLOSED_WEEKDAYS = 4
-CLOSED_WEEKDAYS_BY_MIC = {"XSHG": 7, "XSHE": 7, "XTKS": 7}
-# Weekdays without a price in all, beside one such closure and a day: public holidays take up to
-# 8% of a year's weekdays (Tokyo and Shanghai; about 4% in New York). More are missing prices.
-HOLIDAY_SHARE = 0.08
 _FINENESS = {"daily": 0, "weekly": 1, "monthly": 2}
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -68,17 +61,6 @@ def _today(md, identity: dict) -> str:
     return date_in(md.now() * 1000, identity.get("timeZone"))
 
 
-def _weekday_number(day: dt.date) -> int:
-    """Weekdays before `day` since 0001-01-01, a Monday."""
-    weeks, rest = divmod(day.toordinal() - 1, 7)
-    return weeks * 5 + min(rest, 5)
-
-
-def _weekdays(first: dt.date, last: dt.date) -> int:
-    """Weekdays from `first` to `last`, both included; 0 when `last` is earlier."""
-    return max(0, _weekday_number(last + dt.timedelta(days=1)) - _weekday_number(first))
-
-
 def coverage_of(h: dict, identity: dict, start: str, end: str, today: str, adjusted: bool = False) -> dict:
     """How much of the window [start, end] a series covers.
 
@@ -87,7 +69,7 @@ def coverage_of(h: dict, identity: dict, start: str, end: str, today: str, adjus
     Only prices of the kind that will be used count: adjusted closes with `adjusted`, when the
     source has any. They are due from the start date (or the listing date on file, when later)
     to the end date (or yesterday, when earlier). Weekends and closures are not gaps: only more
-    than CLOSED_WEEKDAYS consecutive weekdays without a price are (three more for weekly prices,
+    than a closure's consecutive weekdays without a price are (three more for weekly prices,
     so that one missing week is a gap), or more in all than HOLIDAY_SHARE allows. "gaps" lists
     the dates on either side of each hole inside the series. "label" is the short form for a
     table; "note" the full sentence."""
@@ -106,15 +88,15 @@ def coverage_of(h: dict, identity: dict, start: str, end: str, today: str, adjus
     if not dates:
         return {**out, "label": "No data", "note": f"{name} has no prices for {ticker} from {start} to {end}.{limit}"}
     weekly = h.get("frequency") == "weekly"
-    allowed = CLOSED_WEEKDAYS_BY_MIC.get(identity.get("mic"), CLOSED_WEEKDAYS) + (3 if weekly else 0)
+    allowed = closed_weekdays(identity.get("mic")) + EDGE["weekly" if weekly else "daily"]
     last_due = min(day(end), day(today) - one)
     first, last = dates[0], dates[-1]
-    before, after = _weekdays(day(first_due), day(first) - one), _weekdays(day(last) + one, last_due)
+    before, after = weekdays(day(first_due), day(first) - one), weekdays(day(last) + one, last_due)
     late = before > (0 if limit else allowed)  # a limit of the source is not a closure
     early = after > allowed
-    between = {(a, b): _weekdays(day(a) + one, day(b) - one) for a, b in zip(dates, dates[1:])}
+    between = {(a, b): weekdays(day(a) + one, day(b) - one) for a, b in zip(dates, dates[1:])}
     gaps = [pair for pair, n in between.items() if n > allowed]
-    due = _weekdays(day(first_due), last_due)
+    due = weekdays(day(first_due), last_due)
     missing = sum(max(0, n - (4 if weekly else 0)) for n in (before, after, *between.values()))
     out.update({"from": first, "to": last, "gaps": gaps, "weekdays": max(0, due - missing)})
     if not (late or early or gaps or missing > allowed + 1 + HOLIDAY_SHARE * due):

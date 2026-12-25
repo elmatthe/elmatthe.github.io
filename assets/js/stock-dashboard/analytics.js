@@ -13,9 +13,13 @@
 //   * Sharpe ratio on the same log-return basis: (mean x P - ln(1 + rf)) / volatility;
 //   * max drawdown from the running peak of the chosen price basis;
 //   * OLS regression of excess log returns against a chosen benchmark.
+// Annualized figures count one period per return, so a series without a price for every period
+// gets none (or approximate ones, with one gap): see ../market-data/spacing.js.
 // An observation for a period that may still be in progress (today's daily bar,
 // this week's weekly bar on a weekday, this month's monthly bar) is excluded.
 // Every series in one comparison must have the same frequency.
+
+import { edgesOf, spacingNote, spacingOf } from "../market-data/spacing.js";
 
 export const HORIZONS = ["1D", "1M", "3M", "6M", "9M", "YTD", "1Y", "3Y", "5Y"];
 export const TRADING_DAYS = 252;
@@ -104,10 +108,12 @@ export function prepareHistory(series, horizon, range, now = new Date()) {
     .filter(item => item.date >= range.start || horizon === "1D");
   if (horizon === "1D") observations = observations.slice(-2);
   const warnings = [];
-  const slack = frequency === "monthly" ? 35 : frequency === "weekly" ? 10 : 7;
-  if (observations.length && horizon !== "1D" &&
-      observations[0].date.getTime() > range.start.getTime() + slack * DAY_MS) {
-    warnings.push(`${series.ticker}: requested history is only partially available (first price ${isoDate(observations[0].date)}).`);
+  if (observations.length && horizon !== "1D") {
+    const [first, last] = [observations[0], observations[observations.length - 1]].map(o => isoDate(o.date));
+    const yesterday = isoDate(new Date(now.getTime() - DAY_MS));
+    const { late, early } = edgesOf({ first, last, from: isoDate(range.start), to: yesterday }, frequency, series.mic);
+    const missing = [late ? `first price ${first}` : "", early ? `last price ${last}` : ""].filter(Boolean).join(", ");
+    if (missing) warnings.push(`${series.ticker}: requested history is only partially available (${missing}).`);
   }
   return { ...series, observations, warnings };
 }
@@ -229,6 +235,8 @@ export function comparisonMetrics(histories, returns, riskFreeAnnual = 0, period
     const spanDays = first && last ? (last - first) / DAY_MS : 0;
     // One return cannot be annualized meaningfully (a -2% day is not "-99.6% a year").
     const onePeriod = values.length < 2;
+    const spacing = spacingOf(returns[ticker].map(row => [row.previousDate, row.currentDate]), history.frequency || "daily", history.mic);
+    const shortSample = spanDays < SHORT_SAMPLE_DAYS;
     return {
       ticker,
       currency: history.currency || null,
@@ -240,13 +248,16 @@ export function comparisonMetrics(histories, returns, riskFreeAnnual = 0, period
       actualStart: history.observations.length ? isoDate(history.observations[0].date) : null,
       actualEnd: history.observations.length ? isoDate(history.observations[history.observations.length - 1].date) : null,
       totalReturn: finite(total),
-      annualizedReturn: onePeriod ? null : finite(annual),
-      annualizedVolatility: finite(volatility),
-      sharpe: onePeriod ? null : finite(sharpe),
+      annualizedReturn: onePeriod || spacing.uneven ? null : finite(annual),
+      annualizedVolatility: spacing.uneven ? null : finite(volatility),
+      sharpe: onePeriod || spacing.uneven ? null : finite(sharpe),
       maxDrawdown: finite(maxDrawdown),
       spanDays: Math.round(spanDays),
       // Annualized figures from under six months of data are shown with a caveat.
-      shortSample: spanDays < SHORT_SAMPLE_DAYS,
+      shortSample,
+      uneven: spacing.uneven,
+      approximate: !spacing.uneven && (shortSample || spacing.gaps.length > 0),
+      note: spacingNote(ticker, spacing),
     };
   });
 }
@@ -300,8 +311,9 @@ export function tTwoTailedP(t, df) {
   return betai(df / 2, 0.5, df / (df + t * t));
 }
 
-// OLS of excess log returns (y on benchmark x) over exact shared intervals.
-export function regression(yReturns, xReturns, riskFreeAnnual = 0, periodsPerYear = TRADING_DAYS) {
+// OLS of excess log returns (y on benchmark x) over exact shared intervals. `mic` is their
+// exchange when both are listed on the same one.
+export function regression(yReturns, xReturns, riskFreeAnnual = 0, periodsPerYear = TRADING_DAYS, mic = null) {
   const rfPer = Math.log(1 + riskFreeAnnual) / periodsPerYear;
   const { x: ys0, y: xs0 } = pairReturns(yReturns, xReturns);
   const ys = ys0.map(v => v - rfPer);
@@ -327,9 +339,14 @@ export function regression(yReturns, xReturns, riskFreeAnnual = 0, periodsPerYea
   const r2 = ssTot ? 1 - ssRes / ssTot : null;
   const se = Math.sqrt(ssRes / (n - 2) / sxx);
   const t = se ? beta / se : null;
+  // Alpha is annualized like a return, so the intervals must be one period each.
+  const shared = new Set(xReturns.map(row => row.interval));
+  const frequency = Object.keys(PERIODS_PER_YEAR).find(name => PERIODS_PER_YEAR[name] === periodsPerYear) || "daily";
+  const { uneven } = spacingOf(yReturns.filter(row => shared.has(row.interval)).map(row => [row.previousDate, row.currentDate]), frequency, mic);
   return {
-    alpha: finite(alpha), alphaAnnualized: finite(alpha * periodsPerYear), beta: finite(beta),
+    alpha: finite(alpha), alphaAnnualized: uneven ? null : finite(alpha * periodsPerYear), beta: finite(beta),
     r2: finite(r2), t: finite(t), p: t === null ? null : finite(tTwoTailedP(t, n - 2)), n,
+    ...(uneven ? { note: "Alpha is not annualized for series without a price for every period; beta and R² are not affected." } : {}),
   };
 }
 
@@ -400,6 +417,8 @@ export function runComparison(histories, { riskFreeAnnual = 0, excludeSplitLike 
   }
   const { matrix, counts } = correlationMatrix(returns);
   const metrics = comparisonMetrics(histories, returns, riskFreeAnnual, periodsPerYear);
-  if (metrics.some(m => m.shortSample && m.returnObservations >= 2)) warnings.push("Annualized return, volatility and Sharpe ratio from less than six months of data are statistically unstable; they are marked ≈ and should not be compared with longer windows.");
-  return { returns, matrix, counts, metrics, currencies, mixedCurrencies: currencyLabels.length > 1, mixedBases: bases.length > 1, warnings, frequency, periodsPerYear, excluded };
+  const notes = metrics.map(m => m.note).filter(Boolean);
+  warnings.push(...notes);
+  if (metrics.some(m => m.shortSample && m.annualizedVolatility !== null)) warnings.push("Annualized return, volatility and Sharpe ratio from less than six months of data are statistically unstable; they are marked ≈ and should not be compared with longer windows.");
+  return { returns, matrix, counts, metrics, currencies, mixedCurrencies: currencyLabels.length > 1, mixedBases: bases.length > 1, warnings, notes, frequency, periodsPerYear, excluded };
 }

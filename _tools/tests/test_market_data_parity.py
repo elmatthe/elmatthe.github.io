@@ -124,6 +124,68 @@ def test_when_a_daily_price_is_final_is_the_same_rule_on_both_platforms():
     assert js["notes"] == [sessions.unfinished_note(*n) for n in notes] and js["notes"][1] is None
 
 
+def _random_series(rng, frequency):
+    """Price dates as real series have them: every period, some missing, one long hole, or several a period."""
+    first = dt.date(2019, 1, 1) + dt.timedelta(days=rng.randrange(2500))
+    days = [first + dt.timedelta(days=k) for k in range(rng.choice([12, 40, 120, 370, 800]))]
+    if rng.random() < 0.9:
+        days = [d for d in days if d.weekday() < 5]
+    if frequency != "daily":  # the last day of each week or month
+        last = {(d.isocalendar()[:2] if frequency == "weekly" else (d.year, d.month)): d for d in days}
+        days = sorted(last.values()) if rng.random() < 0.8 else sorted({*last.values(), *rng.sample(days, min(4, len(days)))})
+    drop = rng.choice([0, 0, 0.02, 0.06, 0.1, 0.5])
+    days = [d for d in days if rng.random() >= drop]
+    if len(days) > 12 and rng.random() < 0.4:
+        cut = rng.randrange(1, len(days) - 8)
+        del days[cut:cut + rng.choice([1, 4, 5, 7, 8])]
+    return days if len(days) > 1 else [first, first + dt.timedelta(days=1)]
+
+
+def test_which_series_can_be_annualized_is_one_rule_on_both_platforms():
+    """JavaScript and Python against a count made here day by day, on 1,500 series."""
+    from market_data import spacing
+    rng = random.Random(20261125)
+    series, expected, edges = [], [], []
+    for _ in range(1500):
+        frequency, mic = rng.choice(["daily", "daily", "weekly", "monthly"]), rng.choice([None, "US", "XSHG", "XTKS"])
+        days = _random_series(rng, frequency)
+        closed = 7 if mic in ("XSHG", "XTKS") else 4
+        due = missing = extra = 0
+        gaps = []
+        for a, b in zip(days, days[1:]):
+            walk = [a + dt.timedelta(days=k) for k in range(1, (b - a).days + 1)]
+            if frequency == "daily":
+                step = sum(d.weekday() < 5 for d in walk)
+            elif frequency == "weekly":
+                step = sum(d.weekday() == 0 for d in walk)
+            else:
+                step = sum(d.day == 1 for d in walk)
+            due, missing, extra = due + step, missing + max(0, step - 1), extra + (step == 0)
+            if step - 1 > (closed if frequency == "daily" else 1 if frequency == "weekly" and closed == 7 else 0):
+                gaps.append([a.isoformat(), b.isoformat()])
+        most, more, share = {"daily": (closed + 1, 1, 0.08), "weekly": (2 if closed == 7 else 0, 0, 0.05), "monthly": (0, 0, 0.05)}[frequency]
+        series.append({"pairs": [[a.isoformat(), b.isoformat()] for a, b in zip(days, days[1:])], "frequency": frequency, "mic": mic})
+        expected.append({"frequency": frequency, "from": days[0].isoformat(), "to": days[-1].isoformat(), "prices": len(days), "due": due, "missing": missing, "extra": extra, "gaps": gaps,
+                         "uneven": missing > most + share * due or extra > more + share * due})
+        start, end = days[0] - dt.timedelta(days=rng.randrange(45)), days[-1] + dt.timedelta(days=rng.randrange(45))
+        edges.append([{"first": days[0].isoformat(), "last": days[-1].isoformat(), "from": start.isoformat(), "to": end.isoformat()}, frequency, mic])
+    (js,) = run_js("market-data", [{"op": "sources", "fn": "spacing", "args": {"series": series, "edges": edges}}])
+    for case, want, browser in zip(series, expected, js["series"]):
+        desktop = spacing.spacing_of(case["pairs"], case["frequency"], case["mic"])
+        assert desktop == want, case
+        assert {**desktop, "note": spacing.spacing_note("X", desktop)} == browser, case
+    assert {(bool(w["gaps"]), w["uneven"]) for w in expected} == {(False, False), (True, False), (False, True), (True, True)}, "every outcome occurs"
+
+    def weekdays(a, b):
+        return sum((a + dt.timedelta(days=k)).weekday() < 5 for k in range(max(0, (b - a).days)))
+    for (dates, frequency, mic), browser in zip(edges, js["edges"]):
+        first, last, start, end = (dt.date.fromisoformat(dates[k]) for k in ("first", "last", "from", "to"))
+        allowed = (7 if mic in ("XSHG", "XTKS") else 4) + {"daily": 0, "weekly": 3, "monthly": 22}[frequency]
+        one = dt.timedelta(days=1)
+        want = {"late": weekdays(start, first) > allowed, "early": weekdays(last + one, end + one) > allowed}
+        assert spacing.edges_of(dates["first"], dates["last"], dates["from"], dates["to"], frequency, mic) == want == browser, (dates, frequency, mic)
+
+
 def _priorities():
     base = src.normalize_priority(None, "desktop")
     yield {"order": base["order"], "enabled": base["enabled"]}

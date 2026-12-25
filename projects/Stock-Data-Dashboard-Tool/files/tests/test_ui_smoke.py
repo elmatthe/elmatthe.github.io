@@ -184,3 +184,33 @@ def test_the_export_does_not_say_a_later_source_was_tried_first(offline_app, mon
     monkeypatch.setattr(main, "get_data_source", lambda *a: Source())
     app.run_analysis()
     assert app.current_results["settings"]["series_sources"].startswith(f"AAA: Yahoo Finance; {words}: Marketstack: network problem | BBB:")
+
+
+def test_a_hole_in_a_file_is_said_in_the_window_and_leaves_the_annualized_cells_empty(offline_app):
+    app, folder, _ = offline_app
+    hole = "".join(r + "\n" for r in _prices("AAA", "2024-01-01", "2024-12-31").splitlines() if not "2024-03-01" <= r[:10] <= "2024-08-30")
+    (folder / "p.csv").write_text("Date,Ticker,Close,Currency\n" + hole + _prices("BBB", "2024-01-01", "2024-12-31"), encoding="utf-8")
+    app.run_analysis()
+    columns = list(app.dashboard_tree["columns"])
+    shown = {v[0]: dict(zip(columns, v)) for v in (app.dashboard_tree.item(i)["values"] for i in app.dashboard_tree.get_children())}
+    assert [shown["AAA"][c] for c in ("Annualized Return", "Annualized Volatility", "Sharpe Ratio")] == ["", "", ""] and shown["AAA"]["Total Return"] != ""
+    assert shown["AAA"]["Data Completeness"] == "Partial: no prices 2024-02-29 to 2024-09-02" and shown["BBB"]["Data Completeness"] == "Complete" and shown["BBB"]["Annualized Volatility"] != ""
+    assert "AAA: annualized return, volatility and Sharpe ratio are left out." in app.logs_text.get("1.0", "end")
+    rolling, *_rest = app._rolling_chart_inputs(app.current_results["prices"], app.current_results["returns"], "Daily", "Simple")
+    assert list(rolling.columns) == ["BBB"], "the rolling-volatility chart annualizes too"
+
+
+@pytest.mark.parametrize("currencies, left", [(("EUR", "EUR"), 0), (("CAD", "EUR"), 1)])
+def test_no_ticker_convertible_gives_the_reason_and_one_left_gives_its_results(offline_app, currencies, left):
+    """It stopped with "Analysis failed: no types given"."""
+    app, folder, said = offline_app
+    rows = "".join(_prices(t, "2024-01-01", "2024-12-31").replace("USD", c) for t, c in zip(("AAA", "BBB"), currencies))
+    (folder / "p.csv").write_text("Date,Ticker,Close,Currency\n" + rows, encoding="utf-8")
+    app.normalize_currency_var.set("CAD")
+    app.run_analysis()
+    messages = " ".join(f"{title}: {text}" for title, text in said)
+    if left:
+        assert list(app.current_results["metrics"]["Ticker"]) == ["AAA"]
+    else:
+        assert "None of the securities can be shown in CAD" in messages and "EUR->CAD" in messages and "Analysis failed" not in messages
+        assert not app.current_results

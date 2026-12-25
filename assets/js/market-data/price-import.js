@@ -39,7 +39,8 @@ function splitByDecimalCommas(observations) {
   return jumps * 2 > both.length - 1 ? both[0] : null;
 }
 
-// Median spacing of the dates decides the frequency; mixed spacing is rejected.
+// Median spacing of the dates decides the frequency. A series that does not keep to it (a hole,
+// two prices a week) is still read; its annualized figures are left out (see spacing.js).
 export function detectFrequency(dates) {
   if (dates.length < 3) return "daily";
   const gaps = [];

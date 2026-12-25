@@ -10,6 +10,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from market_data.spacing import edges_of, spacing_note, spacing_of
+
 
 REQUIRED_METRIC_COLUMNS = [
     "Ticker",
@@ -221,6 +223,31 @@ def short_overlap_warnings(paired: pd.DataFrame) -> list[str]:
             for left, right in combinations(paired.columns, 2) if counts.loc[left, right] < MIN_CORRELATION_OBSERVATIONS]
 
 
+def series_spacing(prices: pd.DataFrame, ticker: str, frequency: str = "daily") -> dict:
+    """Whether the ticker has a price for every period (market_data/spacing.py): its annualized
+    figures count one period per return. `prices.attrs["mics"]` gives each ticker's exchange."""
+    days = [day.date().isoformat() for day in _positive_prices(prices, ticker).index]
+    return spacing_of(list(zip(days, days[1:])), (frequency or "daily").strip().lower(), prices.attrs.get("mics", {}).get(ticker))
+
+
+def spacing_warnings(prices: pd.DataFrame, frequency: str) -> list[str]:
+    """One sentence per ticker whose annualized figures are left out or only approximate."""
+    notes = (spacing_note(ticker, series_spacing(prices, ticker, frequency)) for ticker in prices.columns)
+    return [note for note in notes if note]
+
+
+def _spacing_label(spacing: dict) -> str | None:
+    """The short form for the "Data Completeness" column."""
+    if spacing["gaps"]:
+        return f"Partial: no prices {spacing['gaps'][0][0]} to {spacing['gaps'][0][1]}"
+    if not spacing["uneven"]:
+        return None
+    if spacing["extra"] > spacing["missing"]:
+        return f"Irregular: {spacing['extra']} extra prices"
+    periods = {"weekly": "weeks", "monthly": "months"}.get(spacing["frequency"], "weekdays")
+    return f"Partial: {spacing['missing']} of {spacing['due'] + 1} {periods} missing"
+
+
 def compute_max_drawdown(price_series: pd.Series) -> float:
     prices = pd.to_numeric(price_series, errors="coerce").dropna()
     if prices.empty:
@@ -231,9 +258,13 @@ def compute_max_drawdown(price_series: pd.Series) -> float:
 
 
 def _annualized_return(total_return: float, observations: int, periods_per_year: int) -> float:
-    if observations <= 0 or not math.isfinite(total_return) or total_return <= -1:
+    """Not defined for one return: a -2% day is not "-99.6% a year" (as on the website)."""
+    if observations < 2 or not math.isfinite(total_return) or total_return <= -1:
         return float("nan")
-    return float((1 + total_return) ** (periods_per_year / observations) - 1)
+    try:
+        return float((1 + total_return) ** (periods_per_year / observations) - 1)
+    except OverflowError:
+        return float("nan")
 
 
 def risk_free_per_period(risk_free_rate: float, periods_per_year: int, return_type: str = "simple") -> float:
@@ -261,10 +292,12 @@ def compute_dashboard_metrics(
 ) -> pd.DataFrame:
     """Return per-ticker performance and risk metrics.
 
-    Every figure of a ticker uses the same prices: the finite ones above 0. "Data
-    Completeness" compares them with `window`, the period the user selected ("YYYY-MM-DD"
-    start and end), up to yesterday when it has not ended; without `window`, only with the
-    other tickers' dates. `incomplete` gives the data source's own reason per ticker."""
+    Every figure of a ticker uses the same prices: the finite ones above 0. A ticker without a
+    price for every period (series_spacing) gets no annualized return, volatility or Sharpe
+    ratio; spacing_warnings gives the reason. "Data Completeness" compares the prices with
+    `window`, the period the user selected ("YYYY-MM-DD" start and end), up to yesterday when it
+    has not ended; without `window`, only with the other tickers' dates. It also names gaps.
+    `incomplete` gives the data source's own reason per ticker."""
     rows = []
     risk_free_rate_per_period = risk_free_per_period(risk_free_rate, periods_per_year, return_type)
     window_start = prices.index.min() if len(prices.index) else None
@@ -272,7 +305,7 @@ def compute_dashboard_metrics(
     if window:
         window_start = pd.Timestamp(window[0])
         window_end = min(pd.Timestamp(window[1]), pd.Timestamp(today or dt.date.today()) - pd.Timedelta(days=1))
-    slack = pd.Timedelta(days={252: 7, 52: 10, 12: 35}.get(periods_per_year, 7))
+    frequency = {52: "weekly", 12: "monthly"}.get(periods_per_year, "daily")
 
     for ticker in prices.columns:
         price_series = _positive_prices(prices, ticker)
@@ -282,16 +315,20 @@ def compute_dashboard_metrics(
             total_return = float(price_series.iloc[-1] / price_series.iloc[0] - 1)
         else:
             total_return = float("nan")
+        spacing = series_spacing(prices, ticker, frequency)
         annualized_return = _annualized_return(total_return, observations, periods_per_year)
         volatility = float(return_series.std(ddof=1) * math.sqrt(periods_per_year)) if observations > 1 else float("nan")
         excess_mean = return_series.mean() - risk_free_rate_per_period if observations else float("nan")
         sharpe = float(excess_mean / return_series.std(ddof=1) * math.sqrt(periods_per_year)) if observations > 1 and return_series.std(ddof=1) != 0 else float("nan")
+        if spacing["uneven"]:
+            annualized_return = volatility = sharpe = float("nan")
         # Coverage of the comparison window, judged on this ticker's own calendar.
         if price_series.empty:
             coverage = "No data"
         else:
             first, last = price_series.index.min(), price_series.index.max()
-            late, early = first > window_start + slack, last < window_end - slack
+            edges = edges_of(*(day.date().isoformat() for day in (first, last, window_start, window_end)), frequency, prices.attrs.get("mics", {}).get(ticker))
+            late, early = edges["late"], edges["early"]
             if late and early:
                 coverage = f"Partial: {first.date()} to {last.date()}"
             elif late:
@@ -299,7 +336,7 @@ def compute_dashboard_metrics(
             elif early:
                 coverage = f"Partial: to {last.date()}"
             else:
-                coverage = (incomplete or {}).get(ticker) or "Complete"
+                coverage = (incomplete or {}).get(ticker) or _spacing_label(spacing) or "Complete"
 
         rows.append(
             {

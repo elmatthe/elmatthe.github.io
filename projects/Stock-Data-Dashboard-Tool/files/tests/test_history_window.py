@@ -192,12 +192,12 @@ def test_a_reason_from_the_data_source_replaces_complete_only():
 
 
 # ------------------------------------------------ annualization factors (TST-01)
-@pytest.mark.parametrize("frequency, periods", [("Daily", 252), ("Weekly", 52), ("Monthly", 12)])
-def test_annualization_factor_of_each_frequency(frequency, periods):
+@pytest.mark.parametrize("frequency, periods, days", [("Daily", 252, ["2024-02-01", "2024-02-02", "2024-02-05", "2024-02-06"]), ("Weekly", 52, ["2024-02-02", "2024-02-09", "2024-02-16", "2024-02-23"]),
+                                                      ("Monthly", 12, ["2024-01-31", "2024-02-29", "2024-03-28", "2024-04-30"])])
+def test_annualization_factor_of_each_frequency(frequency, periods, days):
     """252, 52 and 12 (CALCULATION_METHODOLOGY.md), taken the way the program takes them. The
-    expected values are plain arithmetic on four prices."""
-    index = pd.to_datetime(["2024-01-31", "2024-02-29", "2024-03-28", "2024-04-30"])
-    prices = pd.DataFrame({"A": [100.0, 110.0, 99.0, 108.9]}, index=index)
+    expected values are plain arithmetic on four prices, one per day, week or month."""
+    prices = pd.DataFrame({"A": [100.0, 110.0, 99.0, 108.9]}, index=pd.to_datetime(days))
     row = compute_dashboard_metrics(prices, compute_returns(prices), get_periods_per_year(frequency), 0.0).iloc[0]
     returns = [0.10, -0.10, 0.10]
     mean = sum(returns) / 3
