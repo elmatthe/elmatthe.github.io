@@ -28,6 +28,11 @@ _REJECTED_HRESULTS = (-2147418111, -2147417846)
 # An error cell (#N/A, #REF!, ...) comes back from Value2 as an int, 0x800A0000 + its code
 # (2000 and up); numbers always come back as floats.
 _EXCEL_ERROR_CODES = range(-2146828288 + 2000, -2146828288 + 2100)
+# Excel reads text assigned to Value2 as if it were typed: '=1+1' becomes a formula, '2024' a
+# number, '1/2' a date. A leading apostrophe makes it keep the text exactly; it is not part of
+# the value, but it counts towards the longest text a cell can hold (32,767 characters).
+_LONGEST_TEXT = 32766
+_DEFAULT_CONFIG = ROOT / 'scripts/config-default.toml'
 EXCEL_BUSY_MESSAGE = ('Excel did not accept the request: it is busy or is showing a prompt (for example a Microsoft '
                       'privacy notice or a sign-in). Open Excel normally, answer any prompt, close Excel, then retry. '
                       'The workbook file was not changed.')
@@ -108,7 +113,7 @@ def _known_headers(config):
     two series are refused before anything is written with them.
     """
     known = {}
-    for source in (config, load_config(ROOT / 'scripts/config-default.toml')):
+    for source in (config, load_config(_DEFAULT_CONFIG)):
         for column in source.columns:
             name = column.header.strip()
             if known.setdefault(name, column.id) != column.id:
@@ -199,7 +204,41 @@ def merge_rows(existing, matrix, config, epoch=date(1899,12,30), unfinished=None
             if type(value) is int and value in _EXCEL_ERROR_CODES:
                 raise WorkbookError(f'Raw-data cell {_letter(positions[i])}{index} holds an Excel error; workbook was not changed. '
                                     'Clear the cell, or download that month again.')
+            if isinstance(value, str) and len(value) > _LONGEST_TEXT:
+                raise WorkbookError(f'Raw-data cell {_letter(positions[i])}{index} holds text longer than {_LONGEST_TEXT:,} characters, which '
+                                    'cannot be written back unchanged; workbook was not changed. Shorten or clear the cell.')
     return (tuple(header), *(merged[month] for month in sorted(merged))), stats
+
+
+def _refuse_long_headers(config):
+    for column in config.columns:
+        if len(column.header) > _LONGEST_TEXT:
+            raise WorkbookError(f'The config.toml header of column {column.id!r} is longer than {_LONGEST_TEXT:,} characters; '
+                                'workbook was not changed. Shorten the header.')
+
+
+def _assignable(values):
+    """The rows as they must be assigned to Value2 for Excel to store exactly these values.
+
+    All text gets the apostrophe, so nothing here has to know what Excel would make of it. The
+    default headers are known to stay text and go in as they are, so that the header cells of
+    an ordinary workbook do not change.
+    """
+    plain = load_config(_DEFAULT_CONFIG).headers
+    literal = lambda value: "'" + value if isinstance(value, str) else value
+    return (tuple(h if h in plain else literal(h) for h in values[0]), *(tuple(literal(v) for v in row) for row in values[1:]))
+
+
+def _refuse_changed_values(target, values, config, epoch):
+    """The last check before Save: Excel holds exactly the values it was given."""
+    kind = lambda value: type(value) if value is None or isinstance(value, (str, bool)) else float
+    key = [c.id for c in config.columns].index('date')
+    for number, (row, kept) in enumerate(zip(values, target.Value2)):
+        for header, value, found in zip(config.headers, row, kept):
+            if kind(value) is not kind(found) or value != found:
+                what = 'header {!r}'.format(header) if number == 0 else '{!r} for {}-{:02d}'.format(header, *_month(row[key], epoch))
+                raise WorkbookError(f'Excel changed the raw-data value while it was written ({what}); it was not saved and the workbook was not changed. '
+                                    'Check that cell and its number format, then retry.')
 
 
 def _refuse_merged_cells(target):
@@ -213,6 +252,7 @@ def write_to_workbook(rows, workbook_path, config, replace=False, today=None):
     `today` is the date the rows were built with; it decides which month is unfinished.
     """
     matrix = validate_rows(rows, config)
+    _refuse_long_headers(config)
     if not replace:
         _known_headers(config)
     today = today or date.today()
@@ -267,6 +307,7 @@ def write_to_workbook(rows, workbook_path, config, replace=False, today=None):
             height = max(height, len(values))
             target = sheet.Range(sheet.Cells(1,1), sheet.Cells(height,19))
             _refuse_merged_cells(target)  # added months can reach below what was checked above
+        assigned = _assignable(values)
         # Session-only Excel calculation suppression prevents dynamic-array spills
         # from changing model cells/formatting during raw-data replacement.
         # EnableCalculation is not a workbook calculation-mode change.
@@ -275,7 +316,8 @@ def write_to_workbook(rows, workbook_path, config, replace=False, today=None):
         model_sheet = None
         target.ClearContents()
         target = sheet.Range(sheet.Cells(1,1), sheet.Cells(len(values),19))
-        target.Value2 = values
+        target.Value2 = assigned
+        _refuse_changed_values(target, values, config, epoch)
         workbook.Save()
         stats['rows'] = len(values) - 1
     except WorkbookError:

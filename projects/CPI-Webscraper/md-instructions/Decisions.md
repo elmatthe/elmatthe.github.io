@@ -1,5 +1,16 @@
 # CPI-Webscraper — Decisions
 
+## 009 — Text in the raw sheet is written as literal text — 2026-12-25 — Claude Code
+
+A merge reads the raw sheet with `Value2`, clears it and assigns everything again. `Value2` returns only the value, so a cell with the text `=1+1` passes the "contains formulas" check, but Excel reads assigned text as if it were typed. Checked in desktop Excel (16.0.20625): `=…` becomes a live formula; `2024`, `3.10`, `1/2`, `Jan 2020`, `50%`, `TRUE` and `#N/A` become numbers, dates, logical values or errors, some with a new number format; a leading apostrophe is dropped. Text starting with `+`, `-`, `@`, a space, a tab or a full-width sign stays text there.
+
+- Text is preserved, not refused. The raw schema is a date and eighteen numbers, but the merge promises to keep every stored value, and an apostrophe in front makes Excel store any text exactly, whatever the cell's format. The apostrophe is Excel's own "this is text" mark: it is not part of the value and formulas do not see it.
+- Every text gets it, instead of only the texts Excel would convert: the program does not need to know Excel's (language-dependent) rules. The nineteen default headers are the exception, so that the header cells of an ordinary workbook do not change.
+- The mark counts towards Excel's 32,767-character limit, so longer text is refused with its cell or column ID before anything is cleared.
+- The raw area is read back and compared, value and type, before Save. This is a safety net for what is not known, not the validation: the refusals above come before ClearContents.
+
+Cells that hold a formula are refused as before.
+
 ## 008 — Merge cell by cell, by month and by header — 2026-12-24 — Claude Code
 
 v0.4.0 merged whole rows keyed by the exact date. A blank in a downloaded row therefore erased the stored value, and FRED returns S&P 500 values only for about ten years: re-downloading older months removed values that cannot be downloaded again. The contract is now:
@@ -10,7 +21,7 @@ v0.4.0 merged whole rows keyed by the exact date. A blank in a downloaded row th
 - Columns match by header (config.toml name, or the default template's name for that ID), because the sheet records nothing else about its order. Anything that is not a one-to-one match is refused rather than guessed; the only series that may be absent is one whose column is entirely empty, as in a v0.2.0 workbook. Headers in config.toml that could mean two series are refused even for an empty sheet, because the next merge could not read them back. An empty sheet has nothing else to match, and Replace all rows needs none of it.
 - Excel error cells arrive through Value2 as integers and would be written back as numbers, so they are refused unless the download replaces them.
 
-Known limits, unchanged by this decision: a header Excel converts when it is written (such as `10-2` or `2024`) is not recognised at the next merge and is refused; text that starts with `=` in a stored raw cell is written back as a formula; a sheet whose only content is one row without headers counts as empty.
+Known limits, unchanged by this decision: a header Excel converts when it is written (such as `10-2` or `2024`) is not recognised at the next merge and is refused; text that starts with `=` in a stored raw cell is written back as a formula (both resolved by #009); a sheet whose only content is one row without headers counts as empty.
 
 All refusals happen before the sheet is cleared. Real Excel, on disposable copies: with the old code the first three S&P 500 months were erased; now column N is unchanged, and formulas, formats, names, charts and structure are preserved.
 

@@ -51,6 +51,12 @@ def test_invalid_preserved(root, bad):
         ensure_config(root)
     assert path.read_text(encoding='utf-8') == bad
 
+@pytest.mark.parametrize('start', ['=', '+', '-', '@'])
+def test_a_header_that_could_start_a_formula_is_named(start):
+    with pytest.raises(ConfigError, match='Invalid config.toml') as error:
+        parse_config(TEMPLATE.replace('header = "SP by month US"', f'header = "{start}1+1"'))
+    assert repr(start + '1+1') in str(error.value) and "'us_sp500_eom'" in str(error.value) and 'preserved' in str(error.value)
+
 @pytest.mark.parametrize('legacy', [{'fred_api_key':'test-only-placeholder'}, {'fred_api_key':12}, {}, []])
 def test_legacy(root, legacy):
     path = root / 'files/config.json'

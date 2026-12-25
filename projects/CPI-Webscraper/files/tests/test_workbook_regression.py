@@ -13,8 +13,8 @@ from xml.etree import ElementTree as ET
 import openpyxl
 from openpyxl.worksheet.cell_range import CellRange
 import pytest
-from cpi_config import ROOT, load_config
-from workbook_io import write_to_workbook
+from cpi_config import ROOT, Column, Config, load_config
+from workbook_io import WorkbookError, write_to_workbook
 
 # files/CPI.xlsx is the canonical workbook in the CPI-Webscraper repository, and in the
 # website's download the public copy: S&P 500 values, cached results and local metadata
@@ -278,3 +278,125 @@ def test_blank_downloads_keep_stored_values_in_excel(tmp_path):
     assert changed==0, f'{changed} stored values changed'
     assert all(after[line][i]==i+0.5 for line in lines for i in range(1,19) if i not in kept)
     assert_write_preserved(before,preservation_view(target),config.sheet_name,{line+2 for line in lines})
+
+# ---------------------------------------------------------------- text in the raw sheet, real Excel
+# A small invented workbook; the texts are harmless arithmetic. Text that looks like a formula,
+# a number, a date, a logical value or an error must come back as the same text.
+TEXTS=['=1+1','=SUM(1,1)','=',"'=1+1","'quoted",'+1+1','-1+1','@SUM(1,1)',' =1+1','\t=1+1','\uff1d1+1','2024','007','3.10','1e5','10-2','1/2',
+       '2024-01-01','Jan 2020','50%','$5','(5)','1,234','TRUE','#N/A','n/a','.',' padded ','two\nlines','x'*32766]
+STYLES=('General','@','quotePrefix')
+
+def text_workbook(path,config,texts):
+    """Texts stored in every way a workbook can hold them, in a kept cell of a downloaded month
+    (column N) and in a month that is not downloaded (column R), beside numbers and blanks."""
+    wb=openpyxl.Workbook()
+    ws=wb.active
+    ws.title=config.sheet_name
+    ws.append(config.headers)
+    cases=[(t,s) for t in texts for s in STYLES]
+    for n,(text,style) in enumerate(cases):
+        for k,column in ((2*n,14),(2*n+1,18)):
+            row=k+2
+            ws.cell(row,1,date(1990+k//12,k%12+1,1))
+            for c in range(2,20):
+                ws.cell(row,c,None if c==15 else 0 if c==13 else k+c/7)
+            cell=ws.cell(row,column)
+            cell.value='text'
+            cell._value,cell.data_type=text,'s'  # literal text, never a formula
+            if style=='quotePrefix': cell.quotePrefix=True
+            else: cell.number_format=style
+    ws.cell(2*len(cases)+2,1).number_format='yyyy-mm-dd'  # the last month moves down to this row
+    ws['U2']='=1+1'  # outside the raw area
+    model=wb.create_sheet('Model')
+    model['A1']=f"=SUM({config.sheet_name}!B2:B5000)"
+    model['A2']=f"=COUNTIF({config.sheet_name}!N2:N5000,\"*\")"
+    wb.save(path)
+    wb.close()
+    return cases
+
+def stored_cells(path,sheet,right=19):
+    wb=openpyxl.load_workbook(path)
+    rows=[tuple((c.data_type if c.value is not None else None,c.value) for c in row) for row in wb[sheet].iter_rows(max_col=right)]
+    formulas={(ws.title,c.coordinate):c.value for ws in wb for row in ws.iter_rows() for c in row if c.data_type=='f'}
+    wb.close()
+    return rows,formulas
+
+def seen_by_excel(path,sheet,rows):
+    """The raw area as Excel itself reads it: (values, does any cell hold a formula)."""
+    import gc,pythoncom,win32com.client
+    excel=wb=area=None
+    pythoncom.CoInitialize()
+    try:
+        excel=win32com.client.DispatchEx('Excel.Application')
+        excel.DisplayAlerts=False
+        wb=excel.Workbooks.Open(str(path),UpdateLinks=0,ReadOnly=True,AddToMru=False)
+        area=wb.Worksheets(sheet).Range(f'A1:S{rows}')
+        return area.Value2,area.HasFormula
+    finally:
+        area=None
+        if wb is not None: wb.Close(SaveChanges=False)
+        wb=None
+        if excel is not None: excel.Quit()
+        excel=None
+        gc.collect()
+        pythoncom.CoUninitialize()
+
+def months(count,config,skip_even=False,**values):
+    return [{'date':date(1990+k//12,k%12+1,1),**{c.id:values.get(c.id,1.5) for c in config.columns if c.id!='date'}} for k in range(0,count,2 if skip_even else 1)]
+
+@pytest.mark.skipif(os.environ.get('CPI_EXCEL_REGRESSION') != '1', reason='Opt-in desktop Excel test')
+def test_stored_text_stays_the_same_text_in_excel(tmp_path):
+    config=load_config(ROOT/'scripts/config-default.toml')
+    path=tmp_path/'text.xlsx'
+    cases=text_workbook(path,config,TEXTS)
+    before,formulas=stored_cells(path,config.sheet_name)
+    # Months with text in N are downloaded without S&P 500 values; December 1989 moves every row down.
+    rows=[{**months(1,config)[0],'date':date(1989,12,1)},*months(2*len(cases),config,skip_even=True,us_sp500_eom=None)]
+    for repeat in (False,True):
+        stats=write_to_workbook(rows,path,config)
+        after,now=stored_cells(path,config.sheet_name)
+        assert now==formulas and len(formulas)==3, 'no new formula, and the ones outside the raw area unchanged'
+        assert stats['preserved']==len(cases) and stats['kept']==len(cases) and stats['rows']==2*len(cases)+1
+        wrong=[(cases[k//2],after[k+2][13 if k%2==0 else 17]) for k in range(2*len(cases)) if after[k+2][13 if k%2==0 else 17]!=('s',cases[k//2][0])]
+        assert not wrong, [(repr(t)[:30],s,kind,repr(v)[:30]) for (t,s),(kind,v) in wrong]
+        # A month that was not downloaded is unchanged as a whole: numbers, zero, blank, date.
+        assert after[3::2]==before[2::2]
+    values,has_formula=seen_by_excel(path,config.sheet_name,len(after))
+    assert has_formula is False
+    assert [values[k+2][13 if k%2==0 else 17] for k in range(2*len(cases))]==[cases[k//2][0] for k in range(2*len(cases))]
+
+@pytest.mark.skipif(os.environ.get('CPI_EXCEL_REGRESSION') != '1', reason='Opt-in desktop Excel test')
+@pytest.mark.parametrize('replace',[False,True])
+def test_configured_headers_stay_text_in_excel(tmp_path,replace):
+    # config.toml refuses the first two; the writer itself must not turn them into formulas either.
+    names=['=1+1','=SUM(1,1)','2024','10-2','1/2','Jan 2020','TRUE','#N/A',"'quoted",' =2+2','50%','007']
+    default=load_config(ROOT/'scripts/config-default.toml')
+    config=Config(default.sheet_name,'',tuple(Column(c.id,names[i-1] if 0<i<=len(names) else c.header) for i,c in enumerate(default.columns)))
+    path=tmp_path/'headers.xlsx'
+    text_workbook(path,default,['n/a'])
+    formulas=stored_cells(path,default.sheet_name)[1]
+    write_to_workbook(months(2,config),path,config,replace=replace)
+    after,now=stored_cells(path,config.sheet_name)
+    assert after[0]==tuple(('s',h) for h in config.headers) and now==formulas
+    assert write_to_workbook(months(4,config),path,config)['updated']>=2, 'the next merge knows the columns by these headers'
+    values,has_formula=seen_by_excel(path,config.sheet_name,len(after))
+    assert values[0]==config.headers and has_formula is False
+
+@pytest.mark.skipif(os.environ.get('CPI_EXCEL_REGRESSION') != '1', reason='Opt-in desktop Excel test')
+def test_a_refused_workbook_is_byte_for_byte_unchanged_in_excel(tmp_path):
+    config=load_config(ROOT/'scripts/config-default.toml')
+    path=tmp_path/'refused.xlsx'
+    text_workbook(path,config,['x'*32767])
+    original=path.read_bytes()
+    with pytest.raises(WorkbookError,match='N2 holds text longer than 32,766'):
+        write_to_workbook(months(1,config,us_sp500_eom=None),path,config)
+    assert path.read_bytes()==original
+    wb=openpyxl.load_workbook(path)
+    wb[config.sheet_name]['N2']='=1+1'  # a real formula in the raw area is still refused
+    wb.save(path)
+    wb.close()
+    original=path.read_bytes()
+    for replace in (False,True):
+        with pytest.raises(WorkbookError,match='contains formulas'):
+            write_to_workbook(months(1,config),path,config,replace=replace)
+    assert path.read_bytes()==original

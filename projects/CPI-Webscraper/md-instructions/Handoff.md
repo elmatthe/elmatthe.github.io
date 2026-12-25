@@ -1,8 +1,8 @@
 # CPI-Webscraper — Handoff
 
-## Current state — 2026-12-24
+## Current state — 2026-12-25
 
-Branch `fix/pre-ui-cpi-data-integrity` (from `main` `ce77f5d`), not merged and not released. It first adopts the website's published v0.4.0 source, which had never been brought back here, then corrects the merge (Changelog "Unreleased", Decisions #008). The website repository carries a copy of the same source, without the root `config.toml` and with the sanitized public `files/CPI.xlsx`.
+Branch `fix/pre-ui-cpi-data-integrity` (from `main` `ce77f5d`), not merged and not released. It first adopts the website's published v0.4.0 source, which had never been brought back here, then corrects the merge (Changelog "Unreleased", Decisions #008) and keeps text in the raw sheet as text (Decisions #009). The website repository carries a copy of the same source, without the root `config.toml` and with the sanitized public `files/CPI.xlsx`.
 
 Next action: owner review. Do not merge, tag or release without the owner. Everything below is the v0.3.0 record; its optional Yahoo mode is no longer offered since v0.4.0.
 

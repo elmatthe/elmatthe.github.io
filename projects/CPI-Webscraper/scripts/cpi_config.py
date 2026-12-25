@@ -62,11 +62,14 @@ def parse_config(text):
                 raise ValueError
             # Excel must receive literal headers, never formulas.
             if entry['header'].startswith(('=', '+', '-', '@')):
-                raise ValueError
+                raise ConfigError(f"Invalid config.toml: the header {entry['header']!r} of column {entry['id']!r} starts with =, +, - or @, "
+                                  'which a spreadsheet reads as a formula. Use a plain label. Existing config was preserved.')
             columns.append(Column(**entry))
         if len(columns) != len(SUPPORTED_IDS) or {c.id for c in columns} != set(SUPPORTED_IDS):
             raise ValueError
         return Config(sheet, key.strip(), tuple(columns), history['add_missing_data'])
+    except ConfigError:
+        raise
     except (ValueError, KeyError, TypeError):
         raise ConfigError('Invalid config.toml: use the template sections, a valid sheet name, a string API key, and every supported column ID exactly once with a non-empty literal header. sp500_history.add_missing_data must be true or false. Existing config was preserved.') from None
 

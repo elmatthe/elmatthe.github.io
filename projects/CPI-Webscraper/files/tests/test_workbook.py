@@ -210,9 +210,32 @@ SP500, DFF, CURVE, GS10, PCE = (IDS.index(i) for i in ('us_sp500_eom', 'us_fed_f
 TODAY = date(2026, 11, 3)
 
 
+class Formula(str):
+    """A formula in the stand-in sheet."""
+
+
+# What desktop Excel makes of text assigned to Value2: it reads it as if it were typed.
+# test_workbook_regression.py checks the same against the real application.
+TYPED = {'2024': 2024.0, '007': 7.0, '3.10': 3.1, '1e5': 100000.0, '10-2': 46297.0, '1/2': 46024.0, '2024-01-01': 45292.0,
+         'Jan 2020': 43831.0, '50%': 0.5, '(5)': -5.0, '1,234': 1234.0, 'TRUE': True, '#N/A': -2146826246}
+
+
+def as_excel_keeps(value):
+    if type(value) in (int, float):
+        return float(value)  # every number is a double and comes back as a float
+    if not isinstance(value, str):
+        return value
+    if value.startswith("'"):
+        return value[1:32767]  # the apostrophe says "text" and counts towards the longest text
+    return Formula(value) if value.startswith('=') else TYPED.get(value, value)
+
+
 class SheetRange:
-    HasFormula = False
     merged_rows = ()  # rows holding merged cells
+
+    @property
+    def HasFormula(self):
+        return any(isinstance(v, Formula) for (r, c), v in self.cells.items() if self.top <= r <= self.bottom and self.left <= c <= self.right)
 
     @property
     def MergeCells(self):
@@ -231,15 +254,15 @@ class SheetRange:
 
     @property
     def Value2(self):
-        return tuple(tuple(self.cells.get((r, c)) for c in range(self.left, self.right + 1)) for r in range(self.top, self.bottom + 1))
+        found = (((self.cells.get((r, c)) for c in range(self.left, self.right + 1))) for r in range(self.top, self.bottom + 1))
+        return tuple(tuple(2.0 if isinstance(v, Formula) else v for v in row) for row in found)
 
     @Value2.setter
     def Value2(self, values):
         assert len(values) == self.bottom - self.top + 1 and {len(v) for v in values} == {self.right - self.left + 1}
         for r, row in enumerate(values, self.top):
             for c, v in enumerate(row, self.left):
-                # Excel stores every number as a double and gives it back as a float.
-                self.cells[r, c] = float(v) if type(v) in (int, float) else v
+                self.cells[r, c] = as_excel_keeps(v)
 
 
 class StoredWorkbook:
@@ -521,6 +544,74 @@ def test_stored_excel_errors_are_not_turned_into_numbers(stored, config, code):
     assert 'N2' in refused(kept, [downloaded(date(2015, 1, 1), us_sp500_eom=None)], config, 'Excel error')
     io.write_to_workbook([downloaded(date(2015, 1, 1), us_sp500_eom=9.0)], kept.path, config, today=TODAY)
     assert kept.row(date(2015, 1, 1))[SP500] == 9.0  # a downloaded value repairs the cell
+
+
+# ---------------------------------------------------------------- text stays the same text
+TEXTS = ['=1+1', '=A1', '=', "'=1+1", "'quoted", '+1+1', '-1+1', '@SUM(1,1)', ' =1+1', '\t=1+1', '\uff1d1+1', *TYPED, 'n/a', '.', ' ', ' two\nlines ', 'x' * 32766]
+
+
+def same(found, expected):
+    return type(found) is type(expected) and found == expected
+
+
+@pytest.mark.parametrize('text', TEXTS, ids=lambda t: ascii(t)[:24])
+def test_stored_text_is_written_back_as_the_same_text(stored, config, text):
+    # One month is downloaded without this series, one is not downloaded, and an added month moves both rows.
+    book = stored([config.headers, stored_row(date(2015, 2, 1), us_sp500_eom=text), stored_row(date(2015, 3, 1), us_pce_sa=text)])
+    rows = [downloaded(date(2015, 1, 1)), downloaded(date(2015, 2, 1), us_sp500_eom=None)]
+    for repeat in (False, True):
+        stats = io.write_to_workbook(rows, book.path, config, today=TODAY)
+        assert same(book.row(date(2015, 2, 1))[SP500], text) and same(book.row(date(2015, 3, 1))[PCE], text)
+        assert not any(isinstance(v, Formula) for v in book.disk.values())
+        assert stats == {'kept': 1, 'updated': 1 + repeat, 'added': 1 - repeat, 'preserved': 1, 'rows': 3}
+    assert book.row(date(2015, 3, 1)) == stored_row(date(2015, 3, 1), us_pce_sa=text)
+
+
+def test_a_downloaded_value_still_replaces_stored_text(stored, config):
+    book = stored([config.headers, stored_row(date(2015, 1, 1), us_sp500_eom='=1+1')])
+    io.write_to_workbook([downloaded(date(2015, 1, 1), us_sp500_eom=0)], book.path, config, today=TODAY)
+    assert same(book.row(date(2015, 1, 1))[SP500], 0.0)
+
+
+@pytest.mark.parametrize('replace', [False, True])
+@pytest.mark.parametrize('header', ['=1+1', "'quoted", '2024', '10-2', 'Jan 2020', 'TRUE', '#N/A'])
+def test_a_configured_header_is_written_as_that_text(stored, config, header, replace):
+    # config.toml refuses a header that starts with "="; the writer does not depend on it.
+    named = Config(config.sheet_name, '', tuple(Column(c.id, header if c.id == 'us_pce_sa' else c.header) for c in config.columns))
+    book = stored([config.headers, stored_row(date(2015, 1, 1), us_pce_sa=98.5)])
+    io.write_to_workbook([downloaded(date(2015, 1, 1))], book.path, named, replace=replace, today=TODAY)
+    assert book.rows()[0] == named.headers and same(book.rows()[0][PCE], header)
+    # The next merge finds the column by that header.
+    io.write_to_workbook([downloaded(date(2015, 2, 1), us_pce_sa=99.5)], book.path, named, today=TODAY)
+    assert [r[PCE] for r in book.rows()] == [header, 2.0, 99.5]
+
+
+def test_text_too_long_to_be_written_safely_is_refused_with_its_cell(stored, config):
+    book = stored([config.headers, stored_row(date(2015, 1, 1)), stored_row(date(2015, 2, 1), us_sp500_eom='x' * 32767)])
+    assert 'N3' in refused(book, [downloaded(date(2014, 1, 1))], config, '32,766 characters')
+    io.write_to_workbook([downloaded(date(2015, 2, 1), us_sp500_eom=9.0)], book.path, config, today=TODAY)
+    assert book.row(date(2015, 2, 1))[SP500] == 9.0
+
+
+@pytest.mark.parametrize('replace', [False, True])
+def test_a_header_too_long_to_be_written_safely_is_refused(stored, config, replace):
+    named = Config(config.sheet_name, '', tuple(Column(c.id, 'x' * 32767 if c.id == 'us_pce_sa' else c.header) for c in config.columns))
+    refused(stored([config.headers, stored_row(date(2015, 1, 1))]), [downloaded(date(2015, 1, 1))], named, "config.toml .*'us_pce_sa'.*32,766 characters", replace=replace)
+
+
+@pytest.mark.parametrize('replace', [False, True])
+@pytest.mark.parametrize('where,kept,named', [((2, 14), 7.0, "'SP by month US' for 2015-01"), ((2, 14), None, "'SP by month US' for 2015-01"), ((2, 14), '2.0', "'SP by month US' for 2015-01"),
+                                              ((2, 14), True, "'SP by month US' for 2015-01"), ((1, 14), 17.0, "header 'SP by month US'")])
+def test_nothing_is_saved_when_excel_kept_something_else(stored, config, monkeypatch, where, kept, named, replace):
+    # Whatever the reason, a value Excel changed on the way in is found before Save.
+    write = SheetRange.Value2.fset
+
+    def changed(self, values):
+        write(self, values)
+        self.cells[where] = kept
+    monkeypatch.setattr(SheetRange, 'Value2', SheetRange.Value2.setter(changed))
+    value = 1.0 if kept is True else 2.0
+    refused(stored([config.headers, stored_row(date(2015, 1, 1))]), [downloaded(date(2015, 1, 1), value)], config, f'Excel changed .*{named}', replace=replace)
 
 
 def test_repeating_a_merge_changes_nothing(stored, config):

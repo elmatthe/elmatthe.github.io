@@ -17,6 +17,17 @@
   the unfinished month.
 - This repository now holds the website's published v0.4.0 source; its own `files/CPI.xlsx` is unchanged.
 
+## Unreleased — 2026-12-25 (text in the raw sheet)
+- **Stored text no longer turns into a formula.** A merge writes the kept cells back, and Excel read text such as
+  `=1+1` as if it had been typed: it became a live formula. Text such as `2024`, `3.10`, `1/2`, `TRUE` or `#N/A`
+  became a number, a date, a logical value or an error, and text starting with an apostrophe lost it. Kept text is
+  now written back as exactly the same text.
+- The same for headers from `config.toml`, in a merge and with "Replace all rows": a header such as `2024` stays
+  text, so the next merge recognises it instead of refusing it. A header that starts with `=`, `+`, `-` or `@` is
+  still refused, now by name.
+- Before saving, the raw area is read back from Excel; a difference stops the write with the header and month, and
+  the file is unchanged. Text longer than 32,766 characters is refused with its cell before anything is cleared.
+
 ## Unreleased — 2026-11-23 (PR 46 application fixes)
 - Public `files/CPI.xlsx`: chart caches are now kept empty (format code and point count, no values) instead of
   removed. Removing them made Excel drop chart 1's legend customizations (a hidden entry and a formatted entry)
