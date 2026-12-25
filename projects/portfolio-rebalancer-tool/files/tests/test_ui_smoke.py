@@ -253,6 +253,39 @@ def test_a_typed_rate_stays_with_its_reporting_currency():
     app._close()
 
 
+def test_holdings_import_takes_a_file_whole_or_says_what_is_missing(tmp_path, monkeypatch):
+    """RB-04: a file of 60 holdings became 50 with "Imported 50 holdings"; their targets (50 of
+    100) were then scaled to 100%. 50 rows fit, 51 do not, and a refused file changes nothing."""
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(f"no display: {error}")
+    md = MarketData(None, http=FakeProviders(), sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
+    app = RebalancerApp(root, market=md)
+
+    def imported(name, *lines):
+        path = tmp_path / name
+        path.write_text("\n".join(["ticker,shares,target_pct,account", *lines]), encoding="utf-8-sig")
+        monkeypatch.setattr("portfolio_rebalancer.ui.filedialog.askopenfilename", lambda **k: str(path))
+        app._import_holdings()
+        pump(root, 0.1)
+        return app.status.cget("text")
+
+    rows = lambda n: [f"T{i:02d},1,{1 if i <= 50 else 5}," for i in range(1, n + 1)]  # noqa: E731
+    assert imported("fifty.csv", *rows(50)) == "Imported 50 holdings. No prices were imported; press Get prices." and len(app.rows) == 50
+    before = list(app.rows)
+    for n, left_out in ((51, "1 cannot be imported (T51)"), (60, "10 cannot be imported (T51, T52, T53, T54, T55 and 5 more)")):
+        text = imported(f"{n}.csv", *rows(n))
+        assert text.startswith(f"Import failed: The file has {n} holdings and at most 50 fit, so {left_out}.") and text.endswith("The holdings on screen were not changed.")
+        assert app.rows == before
+    assert "Line 2 has 5 values for 4 columns" in imported("shifted.csv", "VEQT.TO,1,234,50,TFSA") and app.rows == before
+    text = imported("notes.csv", "VEQT.TO,10,60,tfsa", ",5,40,RRSP", "XQQ.TO,abc,40,Joint")
+    assert text == ("Imported 2 holdings. Left out: 1 row without a ticker (line 3). Account types not recognised and set to Unassigned: Joint (1 holding). "
+                    "Correct the shares or target of XQQ.TO (line 4): a number of 0 or more is needed. No prices were imported; press Get prices.")
+    assert [(r.ticker, r.shares, r.target, r.account) for r in app.rows] == [("VEQT.TO", "10", "60", "TFSA"), ("XQQ.TO", "abc", "40", "")]
+    app._close()
+
+
 def test_typed_rates_work_while_official_rates_are_unavailable():
     from portfolio_rebalancer.model import Row
 

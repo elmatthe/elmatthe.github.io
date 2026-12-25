@@ -20,6 +20,7 @@ from market_data.freshness import freshness_of
 from market_data.sources import describe_skipped, short_failure
 from portfolio_rebalancer import core
 
+MAX_ROWS = 50
 ACCOUNT_TYPES = ["", "TFSA", "RRSP", "RESP", "RRIF", "FHSA", "LIRA", "Margin", "Non-Registered", "Individual", "Crypto", "Other"]
 REPORTING = ["CAD", "USD", "EUR", "GBP", "JPY", "CNY", "HKD", "CHF", "AUD"]
 PRICE_TYPE = {"latest_trading_day": "latest price for trading day", "eod_close": "close", "previous_close": "previous close", "last_trade": "last price",

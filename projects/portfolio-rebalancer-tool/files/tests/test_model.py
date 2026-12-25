@@ -456,7 +456,9 @@ def _holdings_round_trip(monkeypatch, tmp_path, rows):
     monkeypatch.setattr(ui, "filedialog", types.SimpleNamespace(askopenfilename=lambda **k: str(source), asksaveasfilename=lambda **k: str(out)))
     ui.RebalancerApp._import_holdings(app)
     ui.RebalancerApp._export_holdings(app)
-    assert [tone for tone, _ in said] == ["ok", "ok"], said
+    # Every row is taken over as written; the import says so when the plan cannot use a value.
+    assert said[0][1].startswith(f"Imported {len(rows)} holding") and said[0][0] == ("warn" if "Correct the shares or target of" in said[0][1] else "ok"), said
+    assert said[1][0] == "ok", said
     with out.open(newline="", encoding="utf-8") as f:
         return list(csv.reader(f))
 

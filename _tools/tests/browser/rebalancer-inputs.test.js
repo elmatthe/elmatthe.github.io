@@ -1,6 +1,7 @@
-// Browser test: what the user supplies in the Portfolio Rebalancer web app (exchange rates and
-// extreme prices), with every amount checked against a value worked out here (RB-01, RB-02,
-// RB-07). Prices are the user's own; the banks are mocked with fixed rates (harness.js).
+// Browser test: what the user supplies in the Portfolio Rebalancer web app (exchange rates,
+// holdings and price files, extreme prices), with every amount checked against a value worked
+// out here (RB-01, RB-02, RB-04, RB-07, WRB-09). Prices are the user's own; the banks are
+// mocked with fixed rates (harness.js).
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -151,6 +152,47 @@ const RATES = { USD: 1.4, EUR: 1.62 }; // CAD per unit
     release();
     await shows(page, "US$7,142.86");
     check(await tile(page, "Current value") === "US$7,142.86", `then the plan in USD (${await tile(page, "Current value")})`);
+    await context.close();
+  }
+
+  /* ---------- holdings and price files (RB-04, WRB-09) ---------- */
+  {
+    const { context, page } = await open({ fxRates: { ...RATES } });
+    const status = () => page.locator("#rbStatus").innerText();
+    const table = () => page.$$eval("#rbRows .rb-row", rows => rows.map(r => [r.querySelector(".rb-ticker").value, r.querySelector(".rb-shares").value, r.querySelector(".rb-weight").value]));
+    const send = async (input, name, lines) => {
+      await page.evaluate(() => { document.querySelector("#rbStatus").textContent = ""; });
+      await page.setInputFiles(input, file(name, lines.join("\r\n")));
+      await until(page, () => document.querySelector("#rbStatus").textContent !== "");
+      return status();
+    };
+    const HEAD = "ticker,shares,target_pct,account";
+    const many = n => Array.from({ length: n }, (_, i) => `T${String(i + 1).padStart(2, "0")},1,${i < 50 ? 1 : 5},`);
+    let said = await send("#rbImportHoldings", "fifty.csv", [HEAD, ...many(50)]);
+    check((await table()).length === 50 && said === "Imported 50 holdings from fifty.csv. No prices were imported; press Get prices.", `50 holdings fit (${said})`);
+    await send("#rbImportHoldings", "two.csv", [HEAD, "AAA,1,60,", "BBB,2,40,"]);
+    const before = JSON.stringify(await table());
+    said = await send("#rbImportHoldings", "sixty.csv", [HEAD, ...many(60)]);
+    check(/^Import failed: The file has 60 holdings and at most 50 fit, so 10 cannot be imported \(T51, T52, T53, T54, T55 and 5 more\)\./.test(said) && /The holdings on screen were not changed\.$/.test(said), `60 holdings are refused with the reason (${said})`);
+    said = await send("#rbImportHoldings", "51.csv", [HEAD, ...many(51)]);
+    check(/so 1 cannot be imported \(T51\)/.test(said), "51 holdings are refused, naming the one that does not fit");
+    said = await send("#rbImportHoldings", "shifted.csv", [HEAD, "VEQT.TO,1,234,50,TFSA"]);
+    check(/Line 2 has 5 values for 4 columns, so they may be in the wrong places/.test(said), `an unquoted 1,234 is not read as 1 share and a 234 % target (${said.slice(0, 120)})`);
+    check(JSON.stringify(await table()) === before, "a refused file leaves the table as it was");
+    await page.check("#rbShowAccount");
+    said = await send("#rbImportHoldings", "notes.csv", [HEAD, "VEQT.TO,10,60,tfsa", ",5,40,RRSP", "XQQ.TO,abc,40,Joint"]);
+    check(said === "Imported 2 holdings from notes.csv. Left out: 1 row without a ticker (line 3). Account types not recognised and set to Unassigned: Joint (1 holding). Correct the shares or target of XQQ.TO (line 4): a number of 0 or more is needed. No prices were imported; press Get prices.", `whatever was not taken over is named (${said})`);
+    check((await page.$$eval("#rbRows .rb-row select", all => all.map(s => s.value))).includes("TFSA"), "tfsa is the TFSA");
+    for (const [width, height] of [[390, 844], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), `${width}x${height}: no sideways scroll with a long import message`);
+    }
+    // A price file: 1,234.56 without quotes was read as a price of 1.
+    await send("#rbImportHoldings", "one.csv", [HEAD, "AAPL,10,100,"]);
+    said = await send("#rbImportPrices", "prices.csv", ["ticker,currency,price", "AAPL,USD,1,234.56"]);
+    check(/^Import failed: Line 2 has 4 values for 3 columns/.test(said) && !/user-supplied|My price/.test(await page.locator("#rbRows .rb-line").first().innerText()), `a price file with a misplaced value is refused, and nothing is applied (${said.slice(0, 110)})`);
+    said = await send("#rbImportPrices", "prices.csv", ["ticker,currency,price", "AAPL,USD,1234.56"]);
+    check(/^Applied 1 user-supplied price/.test(said), "the same price written plainly is applied");
     await context.close();
   }
 

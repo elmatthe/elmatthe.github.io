@@ -226,6 +226,7 @@ def test_monte_carlo_same_seed_gives_same_results_in_both_apps():
 # ---------------------------------------------------------------- Rebalancer
 sys.path.insert(0, str(RB_SCRIPTS))
 from portfolio_rebalancer import core as rb_core  # noqa: E402
+from portfolio_rebalancer.holdings_file import read_holdings  # noqa: E402
 
 FX = {"USD": 1.0, "CAD": 0.73, "JPN": 0.0068, "EUR": 1.09, "GBP": 1.28, "CHY_CNH": 0.14}
 
@@ -314,6 +315,33 @@ def test_rebalancer_exchange_rates_match_and_follow_the_stated_rule():
         desktop = [rb_core.fx_quote(case["official"], case["typed"], a, b) for a, b in case["pairs"]]
         assert desktop == quotes
         assert [q and (q["rate"], q["kind"]) for q in desktop] == expected
+
+
+def test_rebalancer_holdings_files_are_read_the_same_way():
+    """Same rows, same notes, same refusals. The results themselves are worked out by hand in
+    unit/rebalancer-holdings-file.test.mjs; here the two readers face the same files."""
+    head = "ticker,shares,target_pct,account"
+    rows = lambda n: [f"T{i:03d},{i},1,TFSA" for i in range(1, n + 1)]  # noqa: E731
+    files = [[head, *rows(50)], [head, *rows(51)], [head, *rows(60)], [head, *rows(200)], [head], [""], ["ticker,shares", "A,1"], ["ticker;shares;target_pct", "A;1;2"],
+             ["ticker\tshares\ttarget_pct", "A\t1\t2"], [head, "A,1,234,50,TFSA"], [head, "A,1,2,TFSA,", "B,3,4"], [head, ",5,40,RRSP", ",,,", "", "B,1,2,"], [head, *[f",{i},1," for i in range(1, 9)], "B,1,2,"],
+             [head, "A,1,2,tfsa", "B,1,2,NON_REGISTERED", "C,1,2,unassigned", "D,1,2,Joint", "E,1,2,joint"], [head, '"A B","1,234",50,', "C,-5,,", "D,abc,1e999,", "E,+10,-0,", "F,1e3,.5,"],
+             [head, *[f"X{i},x,1," for i in range(1, 9)]], ["Symbol,Quantity,Weight,Target %,Account Type", "A,1,2,3,LIRA"], ["SYMBOL,qty,weight", "A,1,2"], ["ticker,shares,Shares,target", "A,1,2,3"],
+             ["Ticker,symbol,shares,target", "A,B,2,3"], [head, 'A,1,2,"He said ""no"""'], [" ticker , shares , target_pct ", " A , 1 , 2 "], [head, '"=1+2",1,2,', "\u00c9TF,1,2,"]]
+    texts = [sep.join(lines) for lines in files for sep in ("\n", "\r\n")] + ["\ufeff" + "\n".join([head, "A,1,2,"]), "\n".join([head, "A,1,2,"]) + "\n\n"]
+    web = run_js("rebalancer-holdings", texts)
+    for text, expected in zip(texts, web):
+        try:
+            got_rows, notes = read_holdings(text)
+            got = {"rows": [[cell.strip() for cell in r] for r in got_rows], "notes": notes}  # the web trims shares and targets
+        except ValueError as error:
+            got = {"error": str(error)}
+        assert got == expected, text[:120]
+    assert sum("error" in r for r in web) == 2 * 10, "the refused files"
+    # Damaged quotes are refused by both, each in its own reader's words.
+    for text in (f'{head}\nA,1,2,"TFSA', f'{head}\nA,"1"0,2,'):
+        assert "error" in run_js("rebalancer-holdings", [text])[0]
+        with pytest.raises(ValueError):
+            read_holdings(text)
 
 
 def test_rebalancer_refactor_matches_legacy_browser_engine():

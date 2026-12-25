@@ -28,6 +28,7 @@ import { SAMPLE_PORTFOLIO, targetTotalBasisPoints } from "./sample.js";
 import { createMarketData, KEY_STORAGE_TEXT, PROVIDERS, providerAvailable, KEYLESS_ID, KEYLESS_PROVIDER, sourceName, resolveMarketGateway, describeSkipped, shortFailure } from "../market-data/index.js";
 import { createSourceList } from "../market-data/sources-ui.js";
 import { csvRecords } from "../market-data/csv.js";
+import { readHoldings, shiftedRow } from "./holdings-file.js";
 import { buildXlsx, toCsv, downloadBlob, timestampSlug } from "../shared/export-files.js";
 
 const REPORTING = ["CAD", "USD", "EUR", "GBP", "JPY", "CNY", "HKD", "CHF", "AUD"];
@@ -1127,19 +1128,12 @@ function init() {
     try {
       const file = await readFile(event.target);
       if (!file) return;
-      const { headers, records } = csvRecords(file.text);
-      const t = pickColumn(headers, ["ticker", "symbol"]);
-      const sh = pickColumn(headers, ["shares", "quantity", "units", "qty"]);
-      const tw = pickColumn(headers, ["target_pct", "target", "target%", "targetweight", "target_weight", "weight"]);
-      const ac = pickColumn(headers, ["account", "account_type", "accounttype"]);
-      if (!t || !sh || !tw) throw new Error("The file needs ticker, shares and target_pct columns.");
-      const data = records.filter(r => r[t]).slice(0, E.MAX_ROWS).map(r => ({ ticker: r[t], shares: r[sh], targetWeight: r[tw], accountType: E.ACCOUNT_TYPES.includes(r[ac]) ? r[ac] : "" }));
-      if (!data.length) throw new Error("No holdings found in the file.");
-      setRows(data);
+      const { rows, notes } = readHoldings(file.text);
+      setRows(rows);
       resolveAll();
       afterChange();
-      setStatus(`Imported ${data.length} holdings from ${file.name}. No prices were imported; press Get prices.`, "ok");
-    } catch (error) { setStatus(`Import failed: ${error.message}`, "error"); }
+      setStatus([`Imported ${rows.length} holding${rows.length === 1 ? "" : "s"} from ${file.name}.`, ...notes, "No prices were imported; press Get prices."].join(" "), notes.length ? "warn" : "ok");
+    } catch (error) { setStatus(`Import failed: ${error.message} The holdings on screen were not changed.`, "error"); }
   });
   $("rbExportHoldings").addEventListener("click", () => {
     const rows = [["ticker", "shares", "target_pct", "account"], ...state.rows.filter(r => r.ticker).map(r => [r.ticker, r.shares, r.targetWeight, r.accountType])];
@@ -1149,11 +1143,12 @@ function init() {
     try {
       const file = await readFile(event.target);
       if (!file) return;
-      const { headers, records } = csvRecords(file.text);
+      const { headers, records, surplus } = csvRecords(file.text);
       const t = pickColumn(headers, ["ticker", "symbol"]);
       const p = pickColumn(headers, ["price", "close", "last"]);
       const c = pickColumn(headers, ["currency", "ccy"]);
       if (!t || !p || !c) throw new Error("The file needs ticker, price and currency columns.");
+      if (surplus) throw new Error(shiftedRow(surplus, headers));
       let applied = 0;
       const skipped = [];
       for (const rec of records) {

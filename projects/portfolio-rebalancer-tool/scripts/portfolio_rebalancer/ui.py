@@ -13,8 +13,6 @@ answer is checked against the holding's current revision before it is shown.
 """
 from __future__ import annotations
 
-import csv
-import io
 import queue
 import sys
 import threading
@@ -38,7 +36,8 @@ from market_data.sources import describe_skipped, short_failure, source_name
 from market_data.sources_tk import SourceListDialog, order_summary
 from portfolio_rebalancer import core
 from portfolio_rebalancer.export import write_csv_export, write_excel_export, write_holdings_csv
-from portfolio_rebalancer.model import (ACCOUNT_TYPES, REPORTING, Row, Settings, action_lines, build_plan, money, plan_source_order, qty, quote_label,
+from portfolio_rebalancer.holdings_file import read_holdings
+from portfolio_rebalancer.model import (ACCOUNT_TYPES, MAX_ROWS, REPORTING, Row, Settings, action_lines, build_plan, money, plan_source_order, qty, quote_label,
                                          rows_from_sample)
 from portfolio_rebalancer.sample import SAMPLE_PORTFOLIO, target_total_basis_points
 
@@ -508,8 +507,8 @@ class RebalancerApp:
             self._calculate(quiet=True)
 
     def _add_row(self) -> None:
-        if len(self.rows) >= 50:
-            self._status("At most 50 holdings.", "warn")
+        if len(self.rows) >= MAX_ROWS:
+            self._status(f"At most {MAX_ROWS} holdings.", "warn")
             return
         self.rows.append(Row())
         self._render_rows()
@@ -843,19 +842,15 @@ class RebalancerApp:
         if not path:
             return
         try:
-            rows = list(csv.DictReader(io.StringIO(Path(path).read_text(encoding="utf-8-sig"))))
-            pick = lambda rec, names: next((rec[k] for k in rec if k and k.strip().lower() in names), "")  # noqa: E731
-            data = [Row(pick(r, {"ticker", "symbol"}), pick(r, {"shares", "quantity", "units"}), pick(r, {"target_pct", "target", "weight"}),
-                        pick(r, {"account", "account_type"}) if pick(r, {"account", "account_type"}) in ACCOUNT_TYPES else "") for r in rows if pick(r, {"ticker", "symbol"})][:50]
-            if not data:
-                raise ValueError("No holdings found (columns: ticker, shares, target_pct, account).")
-            self.rows = data
-            for r in self.rows:
-                r.apply_identity(self.md.resolve(r.ticker))
-            self._render_rows()
-            self._status(f"Imported {len(data)} holdings. No prices were imported; press Get prices.", "ok")
-        except Exception as error:  # noqa: BLE001
-            self._status(f"Import failed: {error}", "error")
+            holdings, notes = read_holdings(Path(path).read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as error:  # ValueError includes text that is not UTF-8
+            self._status(f"Import failed: {str(error).rstrip('.')}. The holdings on screen were not changed.", "error")
+            return
+        self.rows = [Row(*holding) for holding in holdings]
+        for r in self.rows:
+            r.apply_identity(self.md.resolve(r.ticker))
+        self._render_rows()
+        self._status(" ".join([f"Imported {len(holdings)} holding{'' if len(holdings) == 1 else 's'}.", *notes, "No prices were imported; press Get prices."]), "warn" if notes else "ok")
 
     def _export_holdings(self) -> None:
         path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="holdings.csv", filetypes=[("CSV", "*.csv")])
