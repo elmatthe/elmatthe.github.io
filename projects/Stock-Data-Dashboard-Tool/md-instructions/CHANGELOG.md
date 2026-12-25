@@ -1,5 +1,32 @@
 # Stock Comparison & Analytics Tool - Changelog
 
+## Unreleased — 2026-12-25 (annualized figures and prices; web and desktop)
+- **Annualized figures need a price for every period.** Every return counted as one trading day,
+  week or month, whatever its length: a year with a six-month hole was annualized at 23.96%
+  instead of 11.20%, and three adjusted closes in 210 rows at 9,812,898%. A series with more holes
+  than holidays explain now has no annualized return, volatility, Sharpe ratio or annualized alpha
+  (on the desktop also no rolling volatility), with the reason and dates; one gap leaves them
+  approximate. Total return, drawdown, correlation, beta and every figure of a complete series are
+  unchanged.
+- **One kind of price per series.** Prices without the chosen kind (adjusted or plain) are left out
+  with their number and dates. Two offline files of one ticker, one without adjusted closes, are no
+  longer mixed (+106% in one case), and an adjusted close is never shown as a plain one.
+- **An unfinished day is not a close.** The price of a session that was still trading when the
+  source was asked became its close after midnight. The time of the request decides now, with the
+  exchange's closing time. Alpha Vantage, Marketstack and Alpaca gave the running price at once.
+- Website: 1D compares the two latest sessions only; a price from months ago was compared as
+  today's return. One security left out no longer ends the comparison with "Unexpected error". A
+  split needs evidence: ordinary weekly and monthly moves, and closes already adjusted for splits,
+  no longer exclude a security.
+- Website: imported prices follow the desktop's rules. `"12,50"` was read as 1250; it is refused
+  with its line. A row with more cells than the header is refused.
+- Desktop: "Data Completeness" sees gaps inside offline files and allows for each exchange's own
+  closures. One return is not annualized. A decimal comma without quotes that fills the next column
+  (12 | 50) is recognised in files with three prices or more.
+- Marketstack: a unit that changes within a series is refused; a currency the source does not state
+  stays unknown.
+- Website: CSV exports start no formula, whichever separator the spreadsheet uses, as on the desktop.
+
 ## Unreleased — 2026-12-25 (CSV export)
 - The CSV files are also safe to open with another separator. Text was checked at its first
   character only, but a spreadsheet that separates at `;` (the list separator in much of Europe)

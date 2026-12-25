@@ -1,5 +1,47 @@
 # Release notes: web tools on /projects/
 
+## 2026-12-25 (candidate, not released): correct figures from incomplete data
+
+Nothing below is investment advice. Figures of complete data are unchanged; each change below
+replaces a figure or a message that was wrong. The desktop tools have the same corrections where
+they had the same defect (their changelogs; candidate ZIPs rebuilt, no version, tag or release).
+
+### Stock Comparison
+- **No annualized figures from a series with holes.** Annualized return, volatility and Sharpe
+  ratio assume a price for every trading day, week or month. A series with more holes than
+  holidays explain now shows none, with the reason; a single gap marks them with ≈.
+- **1D compares the two latest sessions.** A security whose last price is months old is left out
+  with its date instead of being compared as today's return.
+- **One security that cannot be used no longer stops the comparison.** The others keep their
+  results, and it is listed with its reason.
+- **A split needs evidence.** Ordinary weekly and monthly moves, and prices already adjusted for
+  splits, are no longer taken for a split.
+- **An unfinished day is not a close**, also when a saved copy is read after midnight.
+- **Price files:** `"12,50"` was read as 1250. A number that could be read two ways, or a row with
+  more cells than the header, is refused with its line, as in the desktop tool.
+
+### Portfolio Rebalancer
+- **Whole shares never cost more than the cash**, also with a very cheap stock beside a very
+  expensive one.
+- **A rate you type stays with the currency you typed it for.** It used to change every other rate
+  after switching the reporting currency, still labelled "Bank of Canada".
+- **Holdings files:** more than 50 holdings, or misplaced values, are refused instead of importing
+  a part and saying "Imported 50 holdings"; anything left out is named. The page reads its own
+  holdings file back.
+- A holding in the reporting currency, and a typed rate, work while official rates are unavailable.
+
+### CPI Web Scraper
+- **Month-end values wait for the month's end.** The last value available on the first days of a
+  month was shown as the month-end value of the month before; the cell now says "Not final yet"
+  until FRED has published the month's last day.
+- **What could not be fetched is named.** Ten years of a missing column under "complete dataset"
+  is now "partially populated", with the columns and months.
+- **A failed answer is asked for again.** One damaged answer from Statistics Canada kept every
+  retry failing for 30 minutes.
+
+### All CSV downloads
+- No text starts a formula in a spreadsheet, whichever separator it uses. Checked in desktop Excel.
+
 ## 2026-11-04 (latest, candidate on PR 46): Yahoo Finance with no key, and your own source order
 
 Nothing below is investment advice. No calculation engine changed.

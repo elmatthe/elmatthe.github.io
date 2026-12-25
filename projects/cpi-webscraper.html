@@ -145,7 +145,7 @@ sections:
 
 <section class="pj-section" id="data" aria-labelledby="data-h">
   <h2 id="data-h">Data sources</h2>
-  <p>The web app and the desktop tool use the same columns, sources and rules, checked by automated tests against each other (their CSV files are byte-identical for the same data). Monthly rows are keyed to the first day of each month from January 1913. History before a series begins stays blank: nothing is interpolated, forward-filled, or replaced by a proxy series. Daily FRED series (DFF, SP500, T10Y2Y) use the last valid observation of each month; for the current, unfinished month these three columns are left blank until the month ends, so a mid-month value is never written as a month-end value.</p>
+  <p>The web app and the desktop tool use the same columns, sources and rules, checked by automated tests against each other (their CSV files are byte-identical for the same data). Monthly rows are keyed to the first day of each month from January 1913. History before a series begins stays blank: nothing is interpolated, forward-filled, or replaced by a proxy series. Daily FRED series (DFF, SP500, T10Y2Y) use the last valid observation of each month. For the current month these three columns stay blank until the month ends and FRED has published a value for its last day (or a later one), so neither a mid-month value nor the latest one available so far is written as a month-end value.</p>
   <p><strong>Where the web app gets the data:</strong> Statistics Canada's Web Data Service answers requests from any website, so your browser fetches the five Canadian series directly, with no key, in requests of up to 120 months. FRED's API does not answer requests from other websites, so the thirteen US series go through a small data gateway run for this site on Cloudflare's free tier: it accepts only these thirteen series and valid dates, forwards your own key to FRED, and stores nothing. Each source's status, request count and retrieval time is shown with the results.</p>
   <div class="pj-table-wrap">
     <table class="pj-table">
@@ -206,11 +206,11 @@ sections:
   </details>
   <details class="pj-details">
     <summary>Web app: “Unavailable” or HTTP 409 from Statistics Canada</summary>
-    <div class="pj-details-body"><p>Statistics Canada locks its tables during its daily update, usually between midnight and 08:30 Eastern time. The page tries three times, then marks only those months unavailable. Fetch again after 08:30 ET.</p></div>
+    <div class="pj-details-body"><p>Statistics Canada locks its tables during its daily update, usually between midnight and 08:30 Eastern time. The page tries three times, then marks only those months unavailable, names them and calls the dataset partial. Fetch again after 08:30 ET.</p></div>
   </details>
   <details class="pj-details">
     <summary>Web app: the latest months are blank</summary>
-    <div class="pj-details-body"><p><em>Not published</em> means the source has not released that month yet (Canadian CPI for a month is published in the middle of the next month). <em>Month not over</em> appears in the end-of-month columns for the current month, by design.</p></div>
+    <div class="pj-details-body"><p><em>Not published</em> means the source has not released that month yet (Canadian CPI for a month is published in the middle of the next month). <em>Month not over</em> appears in the end-of-month columns for the current month, by design. <em>Not final yet</em> means the month is over but FRED has not published its last day: fetch again in a day or two.</p></div>
   </details>
   <details class="pj-details">
     <summary>“The workbook is open” or the write fails</summary>

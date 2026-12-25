@@ -4,8 +4,9 @@ Maintainer reference for how the Portfolio Rebalancer and the Stock Comparison &
 Analytics web apps get prices and exchange rates, why they get them that way, and how
 to test, operate and extend that path. Not published (Jekyll ignores `_tools/`).
 Evidence in sections 1–13 was gathered on 2026-11-02. **Section 0 (2026-11-04) is the
-current design; sections 0.1 and 0.2 (2026-11-03) still describe the providers and the
-gateway contract, but where any older text disagrees with section 0, section 0 wins.**
+current design, with the price and rate rules of 2026-12-25 in section 0.3; sections 0.1 and
+0.2 (2026-11-03) still describe the providers and the gateway contract, but where any older
+text disagrees with sections 0 and 0.3, those win.**
 Provider eligibility: `PROVIDER_MATRIX.md` (Yahoo Finance gateway: §10). Listing
 identity: `INSTRUMENT_IDENTITY.md`. Gateway operations: `_services/market-data-gateway/README.md`.
 
@@ -101,6 +102,9 @@ into the Rebalancer and Stock desktop apps by `_tools/sync_shared_py.py`, `--che
 | `providers/quote-adapters.js` | Marketstack, Finnhub (and Massive, deferred) quote adapters with venue and currency checks. |
 | `scheduler.js` | Per-provider, per-key request pacing shared across tabs. |
 | `http.js` | `DataError` (`md.data-error.v1`) with `kind`, `quotaScope`, `retryable`, redacted provider notice and hint. |
+| `sessions.js` | Closing time per exchange: whether a daily price is a close (section 0.3). |
+| `spacing.js` | Whether a series has a price for every period its annualized figures count (section 0.3). |
+| `csv.js`, `price-import.js` | Files the visitor imports: numbers, dates and units read as written or refused with their line. |
 | `index.js` | `createMarketData()`: keys, plans, routing, cache, `priceInstrument`, `estimate`, `crossCheck`, `checkAgain`, FX. |
 
 **Providers.** Alpha Vantage, Marketstack, Finnhub: browser and desktop. Alpaca: desktop
@@ -146,6 +150,40 @@ Investigate with likely causes (different session, venue, currency or adjustment
 contacts a CDN. The browser test harness mocks the Bank of Canada, ECB, Alpha Vantage,
 Marketstack and Finnhub, runs the real market-data gateway code for `md.gateway.test`, and
 fails on any other host.
+
+## 0.3 Price and rate rules (2026-12-25)
+
+The formulas are in `CALCULATION_METHODOLOGY.md`; this is how the data reaches them. Each rule
+is the same module or function on both platforms, compared by `test_market_data_parity.py`,
+`test_engine_parity.py` or `test_spreadsheet_text.py`.
+
+- **A daily price is a close only if the source was asked after that session**
+  (`sessions.js` / `sessions.py`): the exchange's regular closing time plus two hours, in its
+  own time zone. The time of retrieval decides (the gateway's `retrievedAt`, also for its
+  cached answers; the copy's own time on the desktop), never the time of reading: an unfinished
+  price in a saved copy does not become a close at midnight. It is left out and named, and a
+  copy that ends with one is asked for again once that session is over. Without a time zone the
+  UTC date is used, which is never later than a session trading at that moment. A copy without
+  a usable retrieval time is not trusted. A half day only makes this more cautious.
+- **Desktop:** the same for Alpha Vantage, Marketstack and Alpaca histories, which gave the
+  running price as the day's close at once.
+- **Currency and unit** come from the provider or the file and are never assumed. Unknown
+  stays unknown, and a unit that changes within a series is refused or converted row by row
+  (`test_provider_currency.py`, `providers.test.mjs`).
+- **One kind of price per series** (`selectBasis` / `_one_kind_of_price`): rows without the
+  chosen kind are left out, counted and dated; plain closes stand in only when the period has
+  no adjusted close at all.
+- **A price for every period** (`spacing.js` / `spacing.py`): what counts as a gap, and when
+  annualized figures are withheld or approximate. The website shows it, the desktop writes it
+  to the log, the warnings and "Data Completeness", also for offline files.
+- **Exchange rates in the Rebalancer** (`fxQuote` / `fx_quote`): official rates are stored as
+  published and never rewritten. A typed rate is stored for its pair ("USD per 1 CAD" while
+  reporting in USD) and used for nothing else. *Reload official rates* replaces typed rates only
+  once official ones have arrived. The app asks for the currencies it does not have yet, so after a
+  passing failure one rate can combine a Bank of Canada and an ECB value; its label then names
+  both banks.
+- **CSV exports:** no text starts a formula, whichever separator the spreadsheet uses (`toCsv`;
+  `market_data/spreadsheet_text.py` on the desktop).
 
 ## 0.1 Yahoo Finance through the site's market-data gateway (2026-11-03; updated 2026-11-04)
 
@@ -199,8 +237,9 @@ is refused), `quoteUnit` (`GBp` → GBP ÷100), `notes` (delay). Never labelled 
 and chosen to reach the window's start; on the desktop, whose windows may end in the past, the
 answer is also checked against the window: see "Coverage" below), both `close` (split-adjusted, not dividend-adjusted) and `adjClose` (splits and
 distributions) kept apart; `selectBasis` uses adjusted closes only when the source has
-them and otherwise says it used closes, so mixed bases are flagged "Not comparable". The
-running session is dropped; missing days stay missing. Provenance per series (source,
+them and otherwise says it used closes, so mixed bases are flagged "Not comparable". A session
+that was still trading when Yahoo Finance was asked is dropped (section 0.3); missing days stay
+missing. Provenance per series (source,
 via, symbol, retrieval time, gateway or browser cache age) appears in the sources list,
 the metrics/prices CSVs ("Source" column per row), the JSON and the workbook.
 
@@ -220,8 +259,9 @@ always end today and are inside every source's reach.
 shares, targets, accounts, cookies or credentials leave the page. The gateway holds no
 key; exports never contain its settings.
 
-**Caching.** Gateway: quotes 5 min, history 6 h, in memory per isolate and through the
-Cache API (functional on a custom domain). Browser: quotes 10 min, history 6 h. Ages are
+**Caching.** Gateway: quotes 10 min, history 12 h, in memory per isolate and through the
+Cache API (functional on a custom domain). Browser and desktop: the same times; a history's
+12 hours count from the time Yahoo Finance was asked, wherever the copy was kept. Ages are
 always shown; there is no stale-if-error for the free source.
 
 **Tests.** `market-gateway.test.mjs` (Worker), `keyless.test.mjs` (adapter + routing,
@@ -353,7 +393,9 @@ bring-your-own-key provider.
     like-for-like.
   - Several series with different bases are flagged, and "Best total return" reads
     "Not comparable".
-  - One-period moves above +80% / −44% are flagged as a possible unadjusted split.
+  - One-period moves above +80% / −44% are flagged. A move near a common split ratio excludes
+    the series only when its closes are, or may be, as traded (`CALCULATION_METHODOLOGY.md`,
+    section 2).
 - **Frequency.** 252, 52 or 12 periods per year. Weekly returns are aligned by ISO
   week. The period that may still be trading is excluded. One comparison never mixes
   frequencies.
@@ -477,8 +519,9 @@ bring-your-own-key provider.
   never reaches another address. Requests without a key never go from https to http
   (`service.py` `redirect_allowed`, `test_http_transport.py`).
 - **CSV import and exports.** Imported CSVs are read locally, limited to 8 MB and
-  200,000 rows, and parsed as text. Exports neutralize spreadsheet formulas (a leading
-  `= + - @` tab or CR is prefixed with `'`).
+  200,000 rows, and parsed as text. Exports neutralize spreadsheet formulas (section 0.3): a
+  leading `= + - @`, tab or line break is prefixed with `'`, and in CSV files also one after a
+  separator inside a text.
 - **Hosts.** The pages contact only `www.bankofcanada.ca`, `data-api.ecb.europa.eu`,
   `www.alphavantage.co` (with a key) and `cdn.jsdelivr.net` (Chart.js). The browser
   tests block and fail on any other host.
@@ -501,8 +544,9 @@ bring-your-own-key provider.
   "Live prices" panel or the Stock tool's Settings tab.
 - **Outages.**
   - Bank of Canada down: the ECB is used automatically.
-  - Both down: the last saved rates (≤ 7 days, labelled) are used. In the Rebalancer,
-    built-in rates dated 2026-10-30 are flagged in the plan and can be overwritten.
+  - Both down: the last saved rates (≤ 7 days, labelled) are used on the website. Without any,
+    the Rebalancer values holdings in the reporting currency and those whose rate the user
+    types; the others withhold the plan. No built-in rate is used.
   - Alpha Vantage down or out of quota: typed prices, CSV files and the demo keep
     working. Saved copies are labelled.
 - **Refreshing the built-in FX estimates.** These are used only before official rates

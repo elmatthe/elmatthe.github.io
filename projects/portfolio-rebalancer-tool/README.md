@@ -44,8 +44,11 @@ downloading anything: <https://elmatthe.github.io/projects/portfolio-rebalancer/
   Holdings with 0 shares and a 0% target are left out.
 - **Two modes, three invariants:** New Money (buy only, never over budget) and
   Rebalance (sells fund buys), with cross-account funding warnings. Optional whole
-  shares (rounded down, then topped up with leftover cash).
-- **Official exchange rates** from the Bank of Canada (ECB fallback), editable.
+  shares (rounded down, then topped up with leftover cash; never over the cash available).
+- **Official exchange rates** from the Bank of Canada (ECB fallback), editable. A rate you
+  type applies while you report in that currency and is labelled as yours.
+- **Holdings files** (`ticker,shares,target_pct,account`), up to 50 holdings: imported whole
+  or refused with the reason; anything left out is named.
 - **CSV and Excel export** with the provider, symbol, price type, trading date,
   retrieval time and currency evidence for every holding, the exchange rates and
   their sources, warnings and a disclaimer. Excel files are written as a new
@@ -184,6 +187,7 @@ portfolio-rebalancer-tool/
       core.py               <- buy/sell/hold math, three invariants, valuation gate, whole shares
       model.py              <- holdings, prices, readiness and the plan (no GUI)
       sample.py             <- the 14-holding sample portfolio (no prices)
+      holdings_file.py      <- reads a holdings CSV
       export.py             <- CSV / Excel export with sources
       ui.py                 <- the tkinter window
     market_data/            <- providers, identity reference, exchange rates (shared with the

@@ -238,3 +238,57 @@ earlier could clear an incident the owner never reviewed. Single use alone did n
   would put marks into ordinary sentences.
 - The workbook export is unchanged: it has no separators. The website's CSV files and the Rebalancer's
   exports are not changed here.
+
+## 2026-12-25 — Planning acceptance; financial correctness on the web and in the shared code (P02)
+
+**Verdicts of the independent planning review (ChatGPT, through GitHub):** P00 accepted. P01-R1 and
+P01 accepted, qualified pass. P02 approved for implementation. 13 of the 91 audit findings are
+addressed and accepted and 78 were open at the start of P02; accepted progress stays at 30% until
+P02 is reviewed. The wider CSV-export gaps found in P01-R1 were assigned to P02.
+
+- **Final prices (MDW-01).** The time a source was asked decides whether a price is a close: the
+  exchange's regular closing time plus two hours, from one table for both platforms. The date of
+  reading was the defect. No exchange calendar and no gateway change: the gateway already states
+  `retrievedAt`, and a half day only makes the rule more cautious. A copy without a usable time is
+  not trusted.
+- **Imported numbers (MDW-02).** The website takes over the desktop's grammar, as decided in P01. A
+  decimal comma split over two cells (12 | 50) has no surplus cell, so it is recognised by its
+  values; with one or two prices it cannot be told from two real columns.
+- **Annualized figures (SW-04).** They are withheld when a series lacks more prices than closures
+  explain. Rescaling returns by their length was rejected: it puts an assumption about the missing
+  prices into volatility and Sharpe. One gap leaves them approximate, because a trading halt is not
+  a broken file. Total return, drawdown, correlation, beta and regression are untouched. Limits:
+  `spacing.js` / `spacing.py`.
+- **Kind of price.** Adjusted closes that exist stay in use when some are missing (accepted in P01).
+  Switching such a series to plain closes was rejected: it would turn a total return into a price
+  return because of a hole.
+- **1D, exclusions, splits (WSW-02, SW-01, SW-02).** 1D means the two latest sessions. An excluded
+  security never ends a comparison. A price move alone never proves a split: the series' own
+  adjusted closes do, or, without them, the move is checked only on daily closes that are or may be
+  as traded.
+- **Month ends (CPI-02).** A month is final when FRED has a value for its last expected day or a
+  later one. A grace period was rejected: a fixed number of days is wrong whenever FRED is late.
+  Corrected first in `elmatthe/CPI-Webscraper` (Decisions #010 and #011 there).
+- **Complete or partial (CPI-03).** Decided by failed requests, not by whether a series has any value.
+  An accepted answer without twelve months or more in a row of a published series is a failed part
+  on the web and is named on the desktop. The desktop does not refuse it: a merge loses nothing.
+- **Statistics Canada answers (WEB-01).** Only an answer that passed every check is kept; after a
+  rejected one the next request also passes over the browser's HTTP cache.
+- **Whole shares (RB-01).** The rules are unchanged (reduce the largest buy, then top up the holding
+  furthest below its target). Their steps are taken together by searching for the size at which they
+  stop, instead of a higher cap or a closed formula: a cap fails again at a wider price spread, and
+  a formula would choose other shares.
+- **Typed exchange rates (RB-02, RB-07).** A typed rate belongs to its pair and reporting currency.
+  Storing it on the reporting currency, as the audit suggested, was rejected: it would also change
+  the rate of every third currency, which nobody typed. Its inverse is not used either. Rates typed
+  for another reporting currency are kept and the panel says so.
+- **Holdings files (RB-04).** Over 50 holdings or misplaced values: refused, nothing changes. A
+  partial import with a warning was rejected, because the message is gone when the plan is made.
+- **CSV exports.** The Stock desktop rule of P01-R1 now lives in the shared desktop package and in the
+  web's `toCsv`; the Rebalancer's two files and every web CSV follow it. A holdings file keeps signed
+  numbers as typed. Not covered: a space, `|` or another separator chosen by hand; spreadsheet
+  programs other than Excel were not tried.
+- Not changed, and recorded for later: rates are still asked for in several requests, so one rate
+  can combine the Bank of Canada and the ECB (now its label says so: MDW-03, MDD-04); the rest of
+  MDD-09; the desktop has no split check; CPI series already received are dropped if the gateway
+  becomes unreachable in the middle of a fetch (the page says so).

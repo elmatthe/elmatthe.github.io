@@ -1,16 +1,17 @@
 # CPI Web Scraper: data, architecture, security and operations (web app)
 
-Dated 2026-11-03. How the browser version of the CPI Web Scraper
+Dated 2026-11-03, updated 2026-12-25. How the browser version of the CPI Web Scraper
 (<https://elmatthe.github.io/projects/cpi-webscraper/#web-app>) gets its data, what its
 CSV contains, how a visitor's FRED key is handled, and how the optional data gateway is
 deployed and kept inside Cloudflare's free tier. The Windows desktop tool
-(`projects/CPI-Webscraper/`, a copy of `elmatthe/CPI-Webscraper`) is unchanged and remains
-the way to write into an existing Excel model.
+(`projects/CPI-Webscraper/`, a copy of `elmatthe/CPI-Webscraper`) remains the way to write
+into an existing Excel model.
 
 Code: `assets/js/cpi/` (browser), `_services/cpi-data-gateway/` (gateway Worker; deployment
-steps in its `README.md`). Tests: `_tools/tests/unit/cpi-engine.test.mjs`,
-`_tools/tests/unit/gateway.test.mjs`, `_tools/tests/test_cpi_parity.py`,
-`_tools/tests/browser/cpi.test.js` and `cpi-coverage.test.js`.
+steps in its `README.md`). Tests: `_tools/tests/unit/cpi-*.test.mjs` (engine, month ends,
+missing parts, Statistics Canada's cache), `_tools/tests/unit/gateway.test.mjs`,
+`_tools/tests/test_cpi_parity.py`, `_tools/tests/browser/cpi.test.js` and
+`cpi-coverage.test.js`.
 
 ## 1. Owner decisions implemented
 
@@ -36,13 +37,18 @@ visitor's browser (https://elmatthe.github.io)
   request), so a full history from 1913 is 12 requests, sent one after another 250 ms apart
   (WDS allows 25 requests per second per IP). HTTP 409 (tables locked during the
   00:00–08:30 Eastern update), 429, 5xx and network failures get three attempts with
-  backoff; a chunk that still fails marks only its own months "Unavailable". Answers are
-  kept in the page's memory for 30 minutes (WDS's own `Cache-Control: max-age=1800`), and
-  **Clear** empties that cache.
+  backoff; a chunk that still fails marks only its own months "Unavailable". An answer that
+  passed every check is kept in the page's memory for 30 minutes (WDS's own `Cache-Control:
+  max-age=1800`) with the time it was retrieved; **Clear** empties that cache. An answer that
+  failed a check is not kept, and the next request for it also goes past the browser's own
+  copy (`cache: "reload"`), so a recovered source works at the next fetch. Every request is
+  counted, repeats included.
 - **FRED, through the gateway.** FRED's API sends no CORS headers, so a browser cannot read
   it. The gateway forwards approved requests only (section 5). The browser sends one
   request per monthly series for the whole range and one per window of at most ten years
-  for the three daily series (DFF, SP500, T10Y2Y), at most two at a time. A rejected key,
+  for the three daily series (DFF, SP500, T10Y2Y), at most two at a time. The last window of
+  a daily series asks for ten days past its last month, never past the current month (the
+  gateway refuses that); those days only show whether the month is final. A rejected key,
   a refused origin or an unreachable gateway stops every remaining request.
 - **Why not more of it in the browser?** FRED cannot be called from another site, and the
   terms forbid sharing one key among users ("All users of an application shall use their
@@ -73,9 +79,9 @@ from `projects/CPI-Webscraper/scripts/` (`config-default.toml`, `cpi_config.py`,
 | J | Core CPI - Seasonally Adjusted US | FRED CPILFESL | monthly | 1957-01 | index 1982-84=100 |
 | K | Unemployment Rate - Seasonally Adjusted US | FRED UNRATE | monthly | 1948-01 | % |
 | L | Monthly Effective Fed Fund Rate US | FRED FEDFUNDS | monthly average (as published) | 1954-07 | % |
-| M | Monthly Fed Fund Rate - EOP US | FRED DFF | latest valid daily value in the month | 1954-07 | % |
-| N | SP by month US | FRED SP500 | latest valid daily close in the month | rolling ~10 years | index |
-| O | 10yr vs 2yr US | FRED T10Y2Y | latest valid daily value in the month | 1976-06 | percentage points |
+| M | Monthly Fed Fund Rate - EOP US | FRED DFF | latest valid daily value in the month (below) | 1954-07 | % |
+| N | SP by month US | FRED SP500 | latest valid daily close in the month (below) | rolling ~10 years | index |
+| O | 10yr vs 2yr US | FRED T10Y2Y | latest valid daily value in the month (below) | 1976-06 | percentage points |
 | P | 10-Year Treasury Yield - Monthly Average US | FRED GS10 | monthly | 1953-04 | % |
 | Q | 2-Year Treasury Yield - Monthly Average US | FRED GS2 | monthly | 1976-06 | % |
 | R | PCE - Seasonally Adjusted US | FRED PCEPI | monthly | 1959-01 | index 2017=100 |
@@ -85,7 +91,17 @@ Month rules (`dates.js`, same as the desktop's `parse_months`/`normalize_range`)
 year and month 1–12; a start before January 1913 becomes 1913-01 (a single month too); a
 range ending before 1913 is rejected; an end after the current month becomes the current
 month; a start after it, and a reversed range, are rejected. The three end-of-month
-columns (M, N, O) are blank for the current, unfinished month.
+columns (M, N, O) are blank for the current, unfinished month. "Current" is New York's date,
+read once per fetch, so a fetch that crosses midnight or a visitor in another time zone gets
+the same months.
+
+**When a month-end value is final** (M, N, O). A month that is over is not final before FRED
+has a value for its last expected day (every calendar day for DFF, weekdays for SP500 and
+T10Y2Y) or for a later day. Until then the cell is blank: "Not final yet". A `.` proves
+nothing (FRED writes it for a holiday and for a value still to come), and neither does time
+passing, so there is no grace period. A month that ends on a holiday is settled by the first
+value of the next month. The desktop follows the same rule (`month_end_values`); its merge
+keeps a value the workbook already has.
 
 ## 4. Missing and partial data
 
@@ -101,10 +117,21 @@ zero. Every blank cell in the preview says why; in the CSV it is an empty cell.
 | Not published | After the latest month the source has published (release lag). |
 | Before series | Before the series' first month (S&P 500: before FRED's ~10-year window). |
 | Month not over | Current month, end-of-month columns M/N/O. |
+| Not final yet | The month is over, but its end is not published yet (section 3), columns M/N/O. |
 | Unavailable | Temporarily unavailable after three attempts (e.g. Statistics Canada 409). |
 | Restricted | Statistics Canada `x` (suppressed), or a series the gateway operator disabled. |
 | Source error | The source answered with something invalid; the values were not used. |
 | No value | A genuine missing observation inside the series' history (FRED `.`, StatCan `..`). |
+
+**Complete or partial.** A dataset is complete only if every requested series has data and no
+request failed. Blanks caused by a failed request (Unavailable, Source error, Key rejected,
+Gateway unavailable, or cancelled) are counted and named by column and months in the status line, the
+"Values not fetched" tile, the source status, a data-quality note and the download message;
+the dataset is then "partially populated". Blanks the source explains itself (before a series
+begins, not published yet, month not over, not final yet, no observation) are not failures. An
+accepted answer that leaves out twelve months or more in a row of a published series is a
+failed part too (in the history checked, no gap inside these series is longer than a month). The CSV
+keeps its 19 columns in every case. A fetch replaced by a newer one says nothing.
 
 **Canadian-only mode:** without a key (or without a gateway) the five Canadian series are
 fetched, the thirteen US columns stay blank with their reason, the results and status say
@@ -217,7 +244,8 @@ File name: `CPI_Downloader_<start>_to_<end>.csv`.
 - Live, 2026-11-03: the page fetched real Statistics Canada data in Chromium (35 months,
   5 series, CSV with 19 headers); the gateway ran in Cloudflare's local runtime (workerd,
   Wrangler 4.157.0) and a real FRED request with a made-up key returned `key_rejected`.
-- **Not verified:** a deployed gateway, a real FRED key, and the GitHub Pages origin
-  against a deployed gateway. They need the owner's Cloudflare account and key
-  (`_services/cpi-data-gateway/README.md`, steps 4–6). Until then the live page works in
-  Canadian-only mode and says so.
+- Deployed gateway (2026-11-24): its health and a request with a made-up key
+  (`key_rejected`) were checked.
+- **Not verified:** a real FRED key on the live page, which is the owner's test. FRED's own
+  publication hours and its `.` rows on holidays were not observed for the month-end rule; it
+  depends on neither.

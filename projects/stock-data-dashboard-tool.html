@@ -135,7 +135,7 @@ sections:
               <tbody></tbody>
             </table>
           </div>
-          <p class="muted">Annualized figures extrapolate the average log return to a year (252 periods for daily prices, 52 for weekly, 12 for monthly), so they overstate what short horizons can tell you. Yahoo Finance gives daily prices for every horizon. Alpha Vantage gives daily closes (as traded, not adjusted) for windows up to about four months and weekly adjusted closes for longer ones; one comparison never mixes daily and weekly prices, so a source that would is skipped for that run, with the reason shown.</p>
+          <p class="muted">Annualized figures extrapolate the average log return to a year (252 periods for daily prices, 52 for weekly, 12 for monthly), so they overstate what short horizons can tell you. They need a price for every period: a series with more holes than holidays explain gets none, with the reason, and a single gap marks them with ≈. 1D compares the two latest sessions only. Yahoo Finance gives daily prices for every horizon. Alpha Vantage gives daily closes (as traded, not adjusted) for windows up to about four months and weekly adjusted closes for longer ones; one comparison never mixes daily and weekly prices, so a source that would is skipped for that run, with the reason shown.</p>
           <div id="sddCompareWarnings"></div>
         </div>
         <div class="sdd-grid">

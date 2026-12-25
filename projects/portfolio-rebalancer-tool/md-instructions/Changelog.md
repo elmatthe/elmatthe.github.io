@@ -1,5 +1,27 @@
 # Portfolio Rebalancer — Changelog
 
+## Unreleased — 2026-12-25 (cash, exchange rates and files; web and desktop)
+- **Whole shares never cost more than the cash.** The plan was adjusted one share at a time, at most 100,000 times,
+  and then left as it was: a 4,000 share sold beside a 2-cent stock listed 13,000 of buys for 12,000 of sells, and a
+  745,000 share that cannot be sold in part, 92,896 of buys for nothing. The same steps are now taken together, so
+  none is left out. Budgets from about 100 million that fit exactly are spent in full. A price too small to count
+  its shares exactly is refused with the reason. Every other plan is unchanged.
+- **A typed exchange rate stays with the currency it was typed for.** "USD per 1 CAD", typed while reporting in USD,
+  changed the base of every rate: back in CAD all foreign holdings were revalued (40,816.33 instead of 40,200.00) at
+  rates still labelled "Bank of Canada". A typed rate now applies to its pair in that reporting currency only.
+- Without official rates, holdings in the reporting currency are valued (no rate is needed) and a typed rate works.
+  Both were refused. "Reload official rates" keeps the rates in use when nothing arrives; the desktop dropped them.
+- An emptied box goes back to the official rate, and the desktop says when a typed rate is not a number. A CAD
+  holding names the bank as the source of its rate instead of "base", and a rate from two banks names both.
+- **A holdings file is imported whole or refused.** A file of 60 holdings became 50 with "Imported 50 holdings", and
+  the plan scaled the remaining targets to 100%. More than 50 holdings, or a row with more values than columns
+  (`1,234` without quotes), is refused and the list stays as it is. Rows without a ticker, unknown account types and
+  unusable numbers are named. `tfsa` is the TFSA, and a target column goes before a weight column.
+- **CSV files:** the plan and the holdings file start no formula in a spreadsheet that separates at `;` or tabs, or
+  whose text import ends a row at a line break inside quotes. The website's holdings file keeps "+10" as typed, so
+  it can be read back.
+- Prices: an unfinished session's price in a saved copy is not used as its close later on (shared market-data code).
+
 ## Unreleased — 2026-12-24 (export and key safety, desktop)
 - "Export holdings" neutralises text a spreadsheet would run as a formula (a ticker, share count or target
   that came from an imported file), as the plan export and the website already did, and also where a

@@ -10,7 +10,11 @@ that was wrong (CPI current-month end-of-month values). Nothing here is investme
 
 **Units.** Prices are in the listing's major currency unit (London pence × 0.01). Values
 are converted to the reporting currency with official Bank of Canada daily rates (CAD per
-unit, ECB as fallback), or rates the user typed: `value = shares × price × fx`.
+unit, ECB as fallback), or rates the user typed: `value = shares × price × fx`. `fx` is 1 for
+the reporting currency, else the rate typed for exactly that pair of currencies, else the
+official cross rate through CAD. A typed rate is used only while reporting in the currency it
+was typed for. It never changes an official rate and is labelled "Entered by you" in the plan
+and exports; a rate built from two banks names both.
 
 **Modes and invariants (unchanged).**
 - *New Money*: buy-only; buys toward targets are scaled down to fit the budget.
@@ -36,8 +40,16 @@ Zero-share, zero-target rows are "not valued" and never block.
 **Whole shares (option, off by default).** Buys and sells are floored to whole shares;
 while the floored buys exceed the available cash, the largest buy is reduced by one share;
 leftover cash then buys one more share of the holding with the largest remaining
-shortfall, repeatedly, while it fits. `cashLeft` is reported. Fractional shares remain the
-default (unchanged results).
+shortfall, repeatedly, while it fits. A cheap share beside an expensive one can need millions
+of such steps; most are taken together, with the same result, and none is left out. So the
+buys never cost more than the cash (within rounding, 1e-12 of it), and a price that fits
+exactly is bought. A count above 2^53 cannot be exact and is refused. `cashLeft` is reported.
+Fractional shares remain the default (unchanged results).
+
+**Holdings files.** Taken over whole or refused: with part of a portfolio the plan would scale
+the targets that are left to 100%. More than 50 holdings, or a row with more values than
+columns, is refused; rows without a ticker, unknown account types, and shares or targets the
+plan cannot use are named by line.
 
 **Parity.** Same inputs give identical plans in both engines
 (`test_engine_parity.py`, `test_financial_reference.py`, `test_market_data_parity.py`).
@@ -54,15 +66,41 @@ sum to match JavaScript bit for bit.
   chosen price basis; OLS beta and alpha of excess log returns against a benchmark.
 - Correlations only over identical intervals, at least 3 shared returns, and not defined
   when either series has a standard deviation below 1e-9 (constant series).
-- **New:** on unadjusted closes, a one-period ratio within 2.5% of a common split ratio
-  (5:4, 4:3, 3:2, 2, 2.5, 3, 4, 5, 8, 10, 20, or their reverses) excludes the series with
-  the reason, by default (`excludeSplitLike`), instead of reporting a fictitious crash.
-  No synthetic adjustment factors are applied.
-- **New:** spans under 182 days mark annualized figures with ≈ and a caveat; a 1-day
-  horizon shows no annualized return, volatility or Sharpe (a single return).
-- In-progress bars (today, this week, this month) are excluded. Price basis (adjusted
+- A close that moves by a common split ratio (5:4, 4:3, 3:2, 2, 2.5, 3, 4, 5, 8, 10, 20, or
+  their reverses, within 2.5%) excludes the series, by default (`excludeSplitLike`), only when
+  there is evidence that the closes are as traded. The series' own adjusted closes prove a
+  split or rule it out, at any frequency; without them only daily closes that are, or may be,
+  as traded are checked. Weekly and monthly moves, closes the source says are adjusted for
+  splits (Yahoo Finance) and moves across a hole are price moves. No synthetic adjustment
+  factors are applied. The desktop has no such check.
+- A security that is left out is listed with its reason; the others keep their results.
+- Spans under 182 days mark annualized figures with ≈ and a caveat. A 1-day horizon compares
+  the two latest sessions and shows no annualized return, volatility or Sharpe (a single
+  return): a security whose last price is older than a market closure explains, or that has no
+  price for the session before, is left out with its date, and returns of different days are
+  named with their dates.
+- In-progress bars (today, this week, this month) are excluded. A daily price is a close only
+  if the source was asked after that session: the exchange's closing time plus two hours. The
+  time of retrieval decides, never the time of reading a saved copy. Price basis (adjusted
   close = total return where the provider defines it; close = price return) is chosen and
   shown per series.
+
+**Both platforms: annualized figures need a price for every period** (`spacing.js`,
+`spacing.py`). They count every return as one of 252 trading days, 52 weeks or 12 months.
+- A series is *uneven* when it lacks more prices than closures explain (daily: over one closure
+  and a day plus 8% of its weekdays; weekly and monthly: over 5% of its weeks or months, and two
+  weeks more in mainland China and Tokyo), or when too many of its prices share a period with
+  another (daily: over one plus 8%; weekly and monthly: over 5%). It gets no annualized return,
+  volatility, Sharpe ratio or annualized alpha, and the reason is given with the dates.
+- One gap (more than 4 weekdays in a row without a price, 7 in Shanghai, Shenzhen and Tokyo)
+  in an otherwise complete series leaves them approximate.
+- Total return, drawdown, correlation, beta and regression do not count periods and stay.
+- Irregular returns are not rescaled by their length: that would put an assumption about the
+  missing prices into the result.
+- One kind of price per series: rows without the chosen kind (adjusted or plain) are left out,
+  counted and dated. Plain closes stand in only when the period has no adjusted close at all.
+  Two files of one ticker are never mixed across kinds, and an adjusted close is never shown
+  as a plain one.
 
 **Desktop (`Stock-Data-Dashboard-Tool/scripts/analytics.py`, v0.5.0).**
 - Each ticker's returns are computed on its **own** price series, so another market's
@@ -78,16 +116,20 @@ sum to match JavaScript bit for bit.
 - Correlation needs at least 3 shared observations and non-zero variance; regression
   against a constant benchmark returns a note instead of a fictitious beta.
 - All figures of a ticker use the same prices (finite and above 0). "Data Completeness"
-  compares their dates with the period selected, up to yesterday, with 7 calendar days of
-  slack for daily, 10 for weekly and 35 for monthly prices (as on the website). Market data is
-  also checked for gaps (MARKET_DATA.md, "Coverage"); a gap inside an offline file is not
-  detected, only its empty cells are counted.
-- CSV input: dates only as YYYY-MM-DD; prices and exchange rates only as unambiguous numbers
-  above 0; anything else, a duplicate (ticker, date) row or two currencies in one ticker is
-  refused with its place. Empty prices are left out and counted. Pence, cents and agorot are
-  converted by the unit each row names. Exports neutralise formula injection (the
-  CSV files also for a spreadsheet that separates at `;` or tabs) and include Prices, Returns
-  and Settings.
+  compares their dates with the period selected, up to yesterday. A series starts late or stops
+  early beyond one closure (4 weekdays, 7 in Shanghai, Shenzhen and Tokyo), plus 3 weekdays for
+  weekly and 22 for monthly prices, as on the website. Gaps inside are counted by the rule
+  above, in offline files too.
+- CSV exports include Prices, Returns and Settings.
+
+**Price files, both platforms.** Dates only as YYYY-MM-DD; prices only as unambiguous numbers
+above 0, with a decimal point and a comma only as a thousands separator that cannot be read
+otherwise (`"1,234.56"`, not `"12,50"` or `"1,234"`); the same for the desktop's exchange rates.
+Anything else, a row with more cells than the header, a duplicate (ticker, date) row or two
+currencies in one ticker is refused with its place. Empty prices are left out and counted.
+Pence, cents and agorot are converted by the unit each row names. A decimal comma without
+quotes that fills the next column (12 | 50) is recognised from the third price on; in a file
+with fewer prices it cannot be told from two columns.
 
 ## 3. Monte Carlo Retirement Simulator (engine 2.0.0, web and desktop)
 
@@ -128,6 +170,10 @@ byte for byte (`test_cpi_parity.py`); details in `CPI_DATA.md`.
   forward-fill. Daily FRED series (DFF, SP500, T10Y2Y) → last valid observation of the
   month; **the current, unfinished month is left blank** for these three columns (it was
   a mid-month value labelled month-end).
+- **A month is final only once FRED has a value for its last expected day** (every calendar day
+  for DFF, weekdays for SP500 and T10Y2Y) or for a later day. Until then the cell is blank ("Not
+  final yet"). A "." is no proof, and neither is time passing. The date is New York's, and one
+  date is used for a whole download, so midnight in between changes nothing.
 - The end month is clamped to the current month (no requests for future months).
 - Writes **merge** into the raw sheet cell by cell: a downloaded value replaces, a blank keeps
   the stored value (FRED no longer returns S&P 500 months older than about ten years), and
@@ -140,7 +186,20 @@ byte for byte (`test_cpi_parity.py`); details in `CPI_DATA.md`.
 - Series identities (5 StatCan vectors, 13 FRED IDs) were verified against official
   metadata in the audit (Appendix F.3).
 
-## 5. Known limitations
+## 5. Files for a spreadsheet
+
+Text that a spreadsheet would read as a formula gets an apostrophe before it. In a CSV file the
+reader chooses the separator, so text is also marked inside, wherever a cell of its own could
+start with a formula: after a comma, `;`, a tab or a line break, with or without quotes in
+between (Excel's text import ends a row at a line break inside quotes). This holds for the Stock
+and Rebalancer tools on both platforms and for the Monte Carlo web app; the two versions of the
+rule are compared by `test_spreadsheet_text.py`. The CPI files hold only fixed headers, dates and
+numbers. Numbers are never marked, and a holdings file keeps "+10" or "-5" as typed, so the app
+reads its own file back. Checked in desktop Excel: opened directly, with `sep=;`, and by text
+import split at comma, semicolon, tab and all three. Not covered: a space, `|` or another
+character chosen by hand as the separator, and other spreadsheet programs were not tried.
+
+## 6. Known limitations
 
 - Exchange holidays are not modelled in price freshness (Rebalancer).
 - Stock: the web app always uses log returns; the desktop offers simple or log returns

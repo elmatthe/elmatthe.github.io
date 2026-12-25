@@ -93,6 +93,11 @@ the whole period, the series with the most prices is used, the log names the dat
 Completeness** says `Partial: from …` instead of `Complete`. A period no source reaches is
 refused with the reason. Prices are never filled in and two sources are never joined.
 
+Annualized return, volatility, Sharpe ratio and rolling volatility assume a price for every
+trading day, week or month. A series with more holes than holidays explain has none, with the
+reason in the log and the warnings; one longer gap makes them approximate, which is said too.
+The price of a day that was still trading when the source was asked is not used as its close.
+
 | Source | Coverage | Daily history | Free plan |
 |---|---|---|---|
 | Yahoo Finance (no key) | US, Toronto, TSX Venture, Cboe Canada, London, Xetra, Paris, Amsterdam, SIX, Tokyo, Shanghai, Shenzhen, Hong Kong, ASX | close (split-adjusted) and adjusted close, up to 5 years | no key; requests one at a time and paused after any "slow down" answer |

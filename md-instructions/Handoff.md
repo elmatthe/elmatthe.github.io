@@ -1,3 +1,33 @@
+# Handoff - P02: financial correctness on the web and in the shared code (2026-12-25)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P01-R1
+`e1a8902`. Resolve this commit's SHA with Git. Not merged, not released, not deployed; the ZIPs here
+are candidates.
+
+- P00, P01 and P01-R1 are accepted (Decisions, 2026-12-25). P02 is implemented and awaits independent
+  planning review; do not count it as accepted before that.
+- Implemented with regression tests: MDW-01, MDW-02, TSTB-06, SW-01, SW-02, SW-04, WSW-02, CPI-02,
+  CPI-03, WEB-01, RB-01, RB-02, RB-04, and TST-01, 02, 03, 05. Directly related: RB-07, RB-09, WRB-09.
+  In part: MDD-09, MDW-03, MDD-04. CSV exports of the Rebalancer and of the web apps follow the
+  accepted Stock rule.
+- CPI: the source of truth is `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`,
+  revision `d4fcf51`; the copy here is identical except for the root `config.toml` and the public
+  workbook. Its `main` is still v0.3.0.
+- New modules: `sessions`, `spacing` (JavaScript and Python), `spreadsheet_text.py`,
+  `holdings-file.js` / `holdings_file.py`. New browser suites (in CI): `stock-files`,
+  `cpi-coverage`, `rebalancer-inputs`.
+- Behaviour users will notice: figures left out with a reason where data has holes; "Not final yet"
+  for last month's end in the CPI tool during the first days of a month; holdings files over 50 rows
+  and ambiguous numbers are refused.
+- No gateway, provider, provider order or hosting changed. No live provider was contacted. macOS not
+  exercised.
+
+Next action: independent planning review of P02. Do not merge, release, deploy or start P03 or UI
+work before it.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - P01-R1: desktop spreadsheet integrity and export security (2026-12-25)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P01
