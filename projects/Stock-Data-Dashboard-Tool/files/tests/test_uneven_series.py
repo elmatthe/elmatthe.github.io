@@ -117,8 +117,11 @@ def test_one_return_is_not_annualized_however_large(tmp_path):
     """(1 + 20) ** 252 overflowed and stopped the whole analysis; the website shows no figure for one return."""
     write(tmp_path, "TWO.csv", [("2026-11-19", 1, "USD"), ("2026-11-20", 21, "USD")])
     write(tmp_path, "THREE.csv", [("2026-11-18", 1, "USD"), ("2026-11-19", 1, "USD"), ("2026-11-20", 2000, "USD")])
+    write(tmp_path, "DAY.csv", [("2026-11-19", 100, "USD"), ("2026-11-20", 98, "USD")])
     row, _ = analyse(tmp_path, "TWO", "2026-11-19", "2026-11-20")
     assert row["Total Return"] == 20 and math.isnan(row["Annualized Return"]) and math.isnan(row["Sharpe Ratio"])
+    row, _ = analyse(tmp_path, "DAY", "2026-11-19", "2026-11-20")
+    assert row["Total Return"] == pytest.approx(-0.02) and math.isnan(row["Annualized Return"]), "not -99.4% a year"
     row, _ = analyse(tmp_path, "THREE", "2026-11-18", "2026-11-20")
     assert row["Total Return"] == 1999 and math.isnan(row["Annualized Return"]), "2000 ** 126 is beyond any number"
 

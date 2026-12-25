@@ -214,3 +214,15 @@ def test_no_ticker_convertible_gives_the_reason_and_one_left_gives_its_results(o
     else:
         assert "None of the securities can be shown in CAD" in messages and "EUR->CAD" in messages and "Analysis failed" not in messages
         assert not app.current_results
+
+
+def test_the_window_knows_which_exchange_a_ticker_is_from(offline_app):
+    """National Day 2023 closed mainland China for six weekdays, from the first day of this period."""
+    app, folder, _ = offline_app
+    for row, ticker in zip(app.ticker_rows, ["600519.SS", "AAA"]):
+        row["ticker"].set(ticker)
+    (folder / "p.csv").write_text("Date,Ticker,Close,Currency\n" + _prices("600519.SS", "2023-10-09", "2023-12-29") + _prices("AAA", "2023-10-09", "2023-12-29"), encoding="utf-8")
+    app.start_var.set("2023-09-29")
+    app.end_var.set("2023-12-29")
+    app.run_analysis()
+    assert app.current_results["metrics"].set_index("Ticker")["Data Completeness"].to_dict() == {"600519.SS": "Complete", "AAA": "Partial: from 2023-10-09"}

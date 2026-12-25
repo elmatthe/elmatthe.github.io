@@ -501,6 +501,7 @@ function init() {
             identity: { name: history.name, instrumentType: history.instrumentType, exchange: history.exchange, unitScale: history.unitScale, rawCurrency: history.rawCurrency },
             adjustmentNote: chosen.priceBasis === "adjusted_close" ? history.adjustment?.adjClose : history.adjustment?.close,
             currencyVerified: history.currencyVerified !== false,
+            splits: A.provenSplits(history, range.start), splitAdjusted: A.closesSplitAdjusted(history),
           };
           provenance.push({ ticker: symbol, ...prov, basis: BASIS_LABEL[chosen.priceBasis], frequency: history.frequency });
           chip(symbol, prov.stale ? "error" : "ok", `${prov.stale ? "saved copy (refresh failed)" : prov.cached ? (prov.cacheWhere === "gateway" ? "gateway copy" : "cached") : source === "csv" ? "from file" : "fetched"}${prov.sourceId ? ` · ${sourceName(prov.sourceId)}` : ""}`);
@@ -525,14 +526,14 @@ function init() {
         const series = seriesByTicker[symbol];
         if (!series) continue;
         const prepared = A.prepareHistory(series, horizon, range, now);
+        if (prepared.reason) failures.push({ symbol, message: prepared.reason });
+        else histories[symbol] = prepared;
         warnings.push(...prepared.warnings);
         if (series.basisWarning) warnings.push(series.basisWarning);
         if (series.listingNote) warnings.push(series.listingNote);
         if (series.unfinishedNote) warnings.push(series.unfinishedNote);
         if (series.identity?.unitScale && series.identity.unitScale !== 1) warnings.push(`${symbol}: prices quoted in ${series.identity.rawCurrency} (minor units) were converted to ${series.currency}.`);
         if (!series.currencyVerified) warnings.push(`${symbol}: the provider did not confirm the listing currency; it is treated as unknown.`);
-        if (prepared.observations.length >= 2) histories[symbol] = prepared;
-        else failures.push({ symbol, message: `${symbol}: fewer than two completed ${series.frequency === "weekly" ? "weeks" : series.frequency === "monthly" ? "months" : "sessions"} in the ${horizon} window.` });
       }
       const frequencies = [...new Set(Object.values(histories).map(h => h.frequency))];
       if (frequencies.length > 1) throw new DataError(`Your files mix ${frequencies.join(" and ")} prices; use one frequency per comparison.`, { kind: "invalid" });
@@ -579,11 +580,17 @@ function init() {
       }
       if (aborted()) throw new DataError("Comparison cancelled.", { kind: "aborted" });
 
-      const usable = symbols.filter(s => histories[s] && histories[s].observations.length >= 2);
-      if (usable.length < MIN_COMPARE_TICKERS) {
+      const loaded = symbols.filter(s => histories[s] && histories[s].observations.length >= 2);
+      const result = A.runComparison(Object.fromEntries(loaded.map(s => [s, histories[s]])), { riskFreeAnnual: riskFree });
+      // A series the analysis leaves out is skipped with its reason; the others keep their results.
+      failures.push(...result.excluded.map(e => ({ symbol: e.ticker, message: `${e.ticker} was left out: ${e.reason}` })));
+      const usable = loaded.filter(s => !result.excluded.some(e => e.ticker === s));
+      // Prices of only one ticker could be loaded: nothing to compare, and worth another try.
+      const onlyOne = usable.length === 1 && symbols.filter(s => seriesByTicker[s]).length === 1;
+      if (!usable.length || onlyOne) {
         const allNetwork = failures.length && failures.every(f => f.error && !f.error.definitive && f.error.kind !== "not_configured");
         discardComparison();
-        setStatus(status, usable.length ? "Only one ticker returned usable data; a comparison needs at least two." : "No usable price history was returned.", "error");
+        setStatus(status, onlyOne ? "Only one ticker returned usable data; a comparison needs at least two." : Object.keys(seriesByTicker).length ? `None of the ${symbols.length} tickers can be analysed for this period.` : "No usable price history was returned.", "error");
         showNotice(notice, {
           title: allNetwork ? "Prices could not be retrieved." : "The comparison could not be completed.",
           items: failures.map(f => f.message),
@@ -595,7 +602,10 @@ function init() {
         progress.value = 0;
         return;
       }
-      const result = A.runComparison(Object.fromEntries(usable.map(s => [s, histories[s]])), { riskFreeAnnual: riskFree });
+      if (horizon === "1D") {
+        const note = A.sessionNote(Object.fromEntries(usable.map(s => [s, histories[s]])));
+        if (note) warnings.unshift(note);
+      }
       // Series from different sources are calculated differently (for example Alpha
       // Vantage daily closes are as traded, Yahoo Finance closes are split-adjusted):
       // said plainly, never mixed silently.
@@ -632,7 +642,7 @@ function init() {
       progress.value = 100;
       renderComparison();
       const partial = failures.length ? ` ${failures.length} ticker${failures.length === 1 ? "" : "s"} skipped.` : "";
-      setStatus(status, `Comparison complete: ${usable.length} securities, ${horizon}, ${result.frequency} prices.${partial}`, failures.length ? "warn" : "ok");
+      setStatus(status, `${usable.length === 1 ? `Only ${usable[0]} could be analysed, so there is nothing to compare it with (${horizon}, ${result.frequency} prices).` : `Comparison complete: ${usable.length} securities, ${horizon}, ${result.frequency} prices.`}${partial}`, failures.length ? "warn" : "ok");
       if (failures.length) {
         showNotice(notice, { tone: "warn", title: "Some tickers were skipped.", items: failures.map(f => f.message), actions: [{ label: "Retry", onClick: () => runComparison() }] });
       }
@@ -911,7 +921,7 @@ function init() {
         await md.ready();
         const h = state.imported[symbol];
         const chosen = selectBasis(h, "adjusted", { since: range.start });
-        series = { ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, currency: h.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: h.frequency, identity: { displayName: null, assetType: null, exchange: null }, market: {} };
+        series = { ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, splits: A.provenSplits(h, range.start), splitAdjusted: A.closesSplitAdjusted(h), currency: h.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: h.frequency, identity: { displayName: null, assetType: null, exchange: null }, market: {} };
         source = { source: "Your CSV file", via: h.fileName, retrievedAt: null, cached: false };
       } else {
         // Latest price and history both from the first source in the list that has both.
@@ -920,7 +930,7 @@ function init() {
         const chosen = selectBasis(history, "adjusted", { since: range.start });
         const free = snap.sourceId === KEYLESS_ID;
         series = {
-          ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: history.frequency,
+          ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, splits: A.provenSplits(history, range.start), splitAdjusted: A.closesSplitAdjusted(history), currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: history.frequency,
           identity: { displayName: snap.quote.name || history.name, assetType: snap.quote.instrumentType || history.instrumentType, exchange: snap.quote.exchange || history.exchange },
           market: { price: snap.quote.price, sessionDate: snap.quote.sessionDate, previousClose: snap.quote.previousClose, dayHigh: snap.quote.dayHigh, dayLow: snap.quote.dayLow, volume: snap.quote.volume, freshness: snap.freshness, quoteCached: snap.quoteProvenance.cached, priceTime: snap.quote.priceTime },
         };
@@ -967,7 +977,7 @@ function init() {
     const prepared = A.prepareHistory(series, "1Y", A.resolveHorizon("1Y", now), now);
     const analysed = prepared.observations.length >= 2 ? A.runComparison({ [series.ticker]: prepared }) : null;
     const metrics = analysed?.metrics[0] || null;
-    const notes = [series.basisWarning, ...prepared.warnings, ...(analysed?.warnings || [])].filter(Boolean);
+    const notes = [series.basisWarning, prepared.reason, ...prepared.warnings, ...(analysed?.warnings || [])].filter(Boolean);
     const last = series.observations[series.observations.length - 1];
     fillDl($("sddSnapshotMarket"), [
       ["Latest price", isNum(m.price) ? money(m.price, series.currency) : last ? `${money(last.price, series.currency)} (last ${series.frequency === "weekly" ? "weekly" : ""} close)` : "Unavailable"],

@@ -102,6 +102,7 @@ python3 -m http.server 4000 --bind 127.0.0.1 --directory /tmp/site &
 cd _tools/tests/browser
 node pages.test.js        # project pages, guides, /projects/, redirects, ZIP links, phone width
 node stock.test.js        # Stock web app: visitor key, CSV import, demo, FX normalization, exports
+node stock-files.test.js  # Stock web app: files with holes, old prices, half-filled columns and splits
 node rebalancer.test.js   # Rebalancer web app: official FX, provenance, visitor key, failures, exports
 node montecarlo.test.js   # Monte Carlo web app, seeded runs, no network, exports
 node cpi.test.js          # CPI web app: Canadian-only, mocked gateway, failures, 12-month pages, CSV, layout

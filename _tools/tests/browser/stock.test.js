@@ -245,6 +245,16 @@ function sampleCsv() {
   const splitText = await page.locator("#sddCompareWarnings").innerText();
   check(splitText.includes(expectedSplit), `a 3-for-2 split on as-traded closes excludes the ticker with the exact synthetic-data reason (${expectedSplit})`);
   check(!(await page.locator("#sddMetricsTable tbody").innerText()).includes("SPLITX"), "the excluded ticker has no metrics row");
+  // The comparison of the others is complete (it used to stop with "Unexpected error").
+  check(await status() === "Comparison complete: 2 securities, 3M, daily prices. 1 ticker skipped." && await page.locator("#sddCompareStatus").getAttribute("data-tone") === "warn", `the other two are compared (${await status()})`);
+  check(await page.locator("#sddCompareResult").isVisible() && await page.locator("#sddMetricsTable tbody tr").count() === 2 && await page.locator("#sddCorrelation td.sdd-corr-cell").count() === 4 && await page.locator("#sddRegression tbody tr").count() === 1, "with metrics, correlation and regression");
+  check((await page.locator("#sddCompareNotice").innerText()).includes(expectedSplit) && !/Unexpected error/i.test(await page.locator("#sdd-app").innerText()), "and the notice gives the reason");
+  await page.click("#sddTab-export");
+  const [splitCsv] = await Promise.all([page.waitForEvent("download"), page.click("#sddExportMetrics")]);
+  await splitCsv.saveAs(path.join(OUT, "split.csv"));
+  const splitRow = fs.readFileSync(path.join(OUT, "split.csv"), "utf8").split(/\r?\n/).find(l => l.startsWith("#provenance,SPLITX,"));
+  check(/^#provenance,SPLITX,not used,/.test(splitRow) && splitRow.includes("SPLITX was left out: its unadjusted closes move by a split-like ratio"), `the export records why (${String(splitRow).slice(0, 120)})`);
+  await page.click("#sddTab-compare");
   check(/≈/.test(await page.locator("#sddMetricsTable tbody").innerText()) && /less than six months/.test(splitText), "3M annualized figures are marked ≈ with a caveat");
   await page.selectOption("#sddHorizon", "1D");
   await page.click("#sddRunCompare");

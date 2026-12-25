@@ -127,6 +127,9 @@ jobs:
       - name: Stock Comparison web app
         working-directory: _tools/tests/browser
         run: node stock.test.js
+      - name: Stock Comparison web app, price files (holes, old prices, splits)
+        working-directory: _tools/tests/browser
+        run: node stock-files.test.js
       - name: Portfolio Rebalancer web app
         working-directory: _tools/tests/browser
         run: node rebalancer.test.js

@@ -108,4 +108,3 @@ def edges_of(first: str, last: str, start: str, end: str, frequency: str = "dail
     allowed = closed_weekdays(mic) + EDGE[frequency]
     one = dt.timedelta(days=1)
     return {"late": weekdays(_day(start), _day(first) - one) > allowed, "early": weekdays(_day(last) + one, _day(end)) > allowed}
-

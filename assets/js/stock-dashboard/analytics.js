@@ -59,7 +59,7 @@ export function resolveHorizon(horizon, now = new Date()) {
   const end = new Date(now.getTime());
   let start;
   // Ten calendar days reliably spans weekends and ordinary exchange holidays; the
-  // comparison later keeps only the latest two proven-complete observations.
+  // comparison later keeps only the latest two proven-complete observations (prepareHistory).
   if (horizon === "1D") start = new Date(end.getTime() - 10 * DAY_MS);
   else if (horizon === "YTD") start = new Date(Date.UTC(end.getUTCFullYear(), 0, 1));
   else if (horizon.endsWith("M")) start = monthsAgo(end, parseInt(horizon, 10));
@@ -97,25 +97,41 @@ export function completedObservations(observations, now = new Date(), frequency 
   return observations.filter(item => isoDate(item.date) < today);
 }
 
-// Shapes one fetched/offline series for a horizon: completed periods only, trimmed
-// to the requested start, and the last two observations for 1D (daily data only).
+// Shapes one fetched/offline series for a horizon: completed periods only, trimmed to the
+// requested start. 1D (daily data only) takes the two latest sessions: the last price must be as
+// recent as the exchange's closures allow, and the one before it from the session before. A
+// series that cannot be used has no observations and says why in `reason`.
 export function prepareHistory(series, horizon, range, now = new Date()) {
   const frequency = series.frequency || "daily";
-  if (horizon === "1D" && frequency !== "daily") {
-    return { ...series, observations: [], warnings: [`${series.ticker}: the 1D horizon needs daily prices; this series is ${frequency}.`] };
+  const unusable = reason => ({ ...series, observations: [], warnings: [], reason: `${series.ticker}: ${reason}` });
+  if (horizon === "1D" && frequency !== "daily") return unusable(`the 1D horizon needs daily prices; this series is ${frequency}.`);
+  const completed = completedObservations(series.observations, now, frequency);
+  const latest = completed.length ? isoDate(completed[completed.length - 1].date) : null;
+  const yesterday = isoDate(new Date(now.getTime() - DAY_MS));
+  const edges = first => edgesOf({ first, last: latest, from: isoDate(range.start), to: yesterday }, frequency, series.mic);
+  const periods = frequency === "weekly" ? "weeks" : frequency === "monthly" ? "months" : "sessions";
+  if (horizon === "1D") {
+    if (latest && edges(latest).early) return unusable(`its latest price is from ${latest}. A 1D return needs the two latest sessions, so it is left out.`);
+    if (completed.length < 2) return unusable(`fewer than two completed ${periods} in the 1D window.`);
+    const observations = completed.slice(-2);
+    const [previous] = observations.map(o => isoDate(o.date));
+    if (spacingOf([[previous, latest]], frequency, series.mic).gaps.length) return unusable(`its two latest prices are from ${previous} and ${latest}, too far apart for a 1D return, so it is left out.`);
+    return { ...series, observations, warnings: [], reason: null };
   }
-  let observations = completedObservations(series.observations, now, frequency)
-    .filter(item => item.date >= range.start || horizon === "1D");
-  if (horizon === "1D") observations = observations.slice(-2);
-  const warnings = [];
-  if (observations.length && horizon !== "1D") {
-    const [first, last] = [observations[0], observations[observations.length - 1]].map(o => isoDate(o.date));
-    const yesterday = isoDate(new Date(now.getTime() - DAY_MS));
-    const { late, early } = edgesOf({ first, last, from: isoDate(range.start), to: yesterday }, frequency, series.mic);
-    const missing = [late ? `first price ${first}` : "", early ? `last price ${last}` : ""].filter(Boolean).join(", ");
-    if (missing) warnings.push(`${series.ticker}: requested history is only partially available (${missing}).`);
-  }
-  return { ...series, observations, warnings };
+  const observations = completed.filter(item => item.date >= range.start);
+  if (observations.length < 2) return unusable(`fewer than two completed ${periods} in the ${horizon} window${latest ? `; its latest price is from ${latest}` : ""}.`);
+  const first = isoDate(observations[0].date);
+  const { late, early } = edges(first);
+  const missing = [late ? `first price ${first}` : "", early ? `last price ${latest}` : ""].filter(Boolean).join(", ");
+  return { ...series, observations, warnings: missing ? [`${series.ticker}: requested history is only partially available (${missing}).`] : [], reason: null };
+}
+
+// What to say when 1D returns are not for the same day (one exchange was closed, or one price is
+// late); null when they are.
+export function sessionNote(histories) {
+  const sessions = Object.values(histories).map(h => ({ ticker: h.ticker, days: h.observations.slice(-2).map(o => isoDate(o.date)).join(" to ") }));
+  if (new Set(sessions.map(s => s.days)).size < 2) return null;
+  return `The latest sessions are not the same, so these 1D returns are for different days: ${sessions.map(s => `${s.ticker} ${s.days}`).join("; ")}.`;
 }
 
 export function alignLogReturns(histories) {
@@ -145,19 +161,62 @@ export function largeMoves(returnRows, threshold = LARGE_MOVE_LOG) {
   return returnRows.filter(r => Math.abs(r.value) > threshold).map(r => ({ date: r.currentDate, change: Math.exp(r.value) - 1 }));
 }
 
-// One-period moves on unadjusted closes that match a split or reverse-split ratio
-// within SPLIT_TOLERANCE, e.g. a 3-for-2 split (-33.3%) or 5-for-4 (-20%).
-export function splitLikeMoves(returnRows) {
-  const out = [];
-  for (const r of returnRows) {
-    const ratio = Math.exp(r.value);
-    for (const s of SPLIT_RATIOS) {
-      const [n, d] = splitFraction(s);
-      if (Math.abs(ratio * s - 1) <= SPLIT_TOLERANCE) { out.push({ date: r.currentDate, change: ratio - 1, split: `${n}-for-${d} split` }); break; }
-      if (Math.abs(ratio / s - 1) <= SPLIT_TOLERANCE) { out.push({ date: r.currentDate, change: ratio - 1, split: `${d}-for-${n} reverse split` }); break; }
-    }
+// The split or reverse split whose ratio a price ratio matches within SPLIT_TOLERANCE, such as
+// "3-for-2 split" for 0.667 (-33.3%) or "5-for-4 split" for 0.8 (-20%); null for any other.
+function splitOf(ratio) {
+  for (const s of SPLIT_RATIOS) {
+    const [n, d] = splitFraction(s);
+    if (Math.abs(ratio * s - 1) <= SPLIT_TOLERANCE) return `${n}-for-${d} split`;
+    if (Math.abs(ratio / s - 1) <= SPLIT_TOLERANCE) return `${d}-for-${n} reverse split`;
   }
-  return out;
+  return null;
+}
+
+// One-period moves on unadjusted closes that match a split or reverse-split ratio.
+export function splitLikeMoves(returnRows) {
+  return returnRows.map(r => ({ date: r.currentDate, change: Math.exp(r.value) - 1, split: splitOf(Math.exp(r.value)) })).filter(move => move.split);
+}
+
+// What the source says about a history's closes: true when they are already adjusted for splits
+// (Yahoo Finance), false when they are as traded (Alpha Vantage), null when nothing is known (a
+// file).
+export function closesSplitAdjusted(history) {
+  const says = history.adjustment?.close || "";
+  if (/as traded|not adjusted for splits/i.test(says)) return false;
+  return /adjusted for splits/i.test(says) ? true : null;
+}
+
+// The splits a history itself shows since `since`, as [{ previousDate, date, split }]: adjusted
+// close divided by close jumps by the ratio on the day of a split and hardly moves on any other,
+// whatever the price does. null when it shows none and some price has only one of the two, so
+// that nothing is proven either way.
+export function provenSplits(history, since = null) {
+  const rows = history.observations.filter(o => !since || o.date >= since);
+  const both = rows.filter(o => o.close !== null && o.adjClose !== null);
+  const splits = both.slice(1).map((o, i) => ({ previousDate: isoDate(both[i].date), date: isoDate(o.date), split: splitOf((both[i].adjClose / both[i].close) / (o.adjClose / o.close)) })).filter(s => s.split);
+  return splits.length || (both.length && both.length === rows.length) ? splits : null;
+}
+
+// Why a series of plain closes is left out of a comparison: a split it is not adjusted for would
+// misstate its return, volatility and drawdown by the split ratio. null when it can stay.
+// Its own adjusted closes decide where it has them (`splits`, from provenSplits). Otherwise the
+// move alone is taken as a split only in daily closes that are, or may be, as traded: 20% in a
+// week or a month, or in closes already adjusted for splits (`splitAdjusted`), is a price move.
+function splitReason(history, rows) {
+  if ((history.priceBasis || "close") !== "close") return null;
+  if (history.splits) {
+    const [first, last] = [rows[0]?.previousDate, rows[rows.length - 1]?.currentDate];
+    const within = history.splits.filter(s => s.previousDate >= first && s.date <= last);
+    if (!within.length) return null;
+    return `its closes are not adjusted for the ${within.slice(0, 2).map(s => `${s.split} of ${s.date}`).join(" and the ")}, which its adjusted closes show; its return, volatility and drawdown would be misstated. Choose "Adjusted close" as the price basis.`;
+  }
+  if ((history.frequency || "daily") !== "daily" || history.splitAdjusted === true) return null;
+  const moves = splitLikeMoves(rows.filter(r => !spacingOf([[r.previousDate, r.currentDate]], "daily", history.mic).gaps.length));
+  if (!moves.length) return null;
+  const shown = `move by a split-like ratio (${moves.slice(0, 2).map(m => `${(m.change * 100).toFixed(1)}% on ${m.date}, like a ${m.split}`).join("; ")})`;
+  return history.splitAdjusted === false
+    ? `its unadjusted closes ${shown}; its return, volatility and drawdown would be misstated. Use a longer horizon (weekly adjusted closes) or a CSV of adjusted prices.`
+    : `its closes ${shown}, and nothing says whether they are already adjusted for splits; its return, volatility and drawdown would be misstated if they are not. If they are, name the column "Adj Close" in the file.`;
 }
 const splitFraction = s => ({ 1.25: [5, 4], 1.5: [3, 2], 2.5: [5, 2] }[s] || (Math.abs(s - 4 / 3) < 1e-9 ? [4, 3] : [s, 1]));
 
@@ -376,11 +435,23 @@ export function drawdownSeries(observations) {
 
 // Full comparison run over already-prepared histories. Mirrors ComparisonService._execute.
 export function runComparison(histories, { riskFreeAnnual = 0, excludeSplitLike = true } = {}) {
-  const list = Object.values(histories);
-  const frequencies = [...new Set(list.map(h => h.frequency || "daily"))];
+  const frequencies = [...new Set(Object.values(histories).map(h => h.frequency || "daily"))];
   if (frequencies.length > 1) throw new Error(`Every series must have the same frequency; got ${frequencies.join(" and ")}.`);
   const frequency = frequencies[0] || "daily";
   const periodsPerYear = PERIODS_PER_YEAR[frequency];
+  let returns = alignLogReturns(histories);
+  const excluded = [];
+  if (excludeSplitLike) {
+    for (const [ticker, rows] of Object.entries(returns)) {
+      const reason = splitReason(histories[ticker], rows);
+      if (reason) excluded.push({ ticker, reason });
+    }
+    // Everything below describes only the series that stay.
+    const stays = ([ticker]) => !excluded.some(e => e.ticker === ticker);
+    histories = Object.fromEntries(Object.entries(histories).filter(stays));
+    returns = Object.fromEntries(Object.entries(returns).filter(stays));
+  }
+  const list = Object.values(histories);
   const currencies = [...new Set(list.map(h => h.currency).filter(Boolean))].sort();
   // A series without a currency counts as its own, unknown currency: it cannot be
   // assumed to match the others.
@@ -393,23 +464,7 @@ export function runComparison(histories, { riskFreeAnnual = 0, excludeSplitLike 
   if (bases.length > 1) {
     warnings.push("Some series use adjusted closes (dividends included) and others plain closes (price only), so their returns are not directly comparable.");
   }
-  let returns = alignLogReturns(histories);
-  // A series of UNADJUSTED closes with a split-like move is left out: its return,
-  // volatility and drawdown would be wrong by the split ratio. (Adjusted closes
-  // already account for splits.)
-  const excluded = [];
-  if (excludeSplitLike) {
-    for (const [ticker, rows] of Object.entries(returns)) {
-      if ((histories[ticker].priceBasis || "close") !== "close") continue;
-      const splits = splitLikeMoves(rows);
-      if (splits.length) excluded.push({ ticker, reason: `its unadjusted closes move by a split-like ratio (${splits.slice(0, 2).map(m => `${(m.change * 100).toFixed(1)}% on ${m.date}, like a ${m.split}`).join("; ")}); its return, volatility and drawdown would be misstated. Use a longer horizon (weekly adjusted closes) or a CSV of adjusted prices.` });
-    }
-    if (excluded.length) {
-      histories = Object.fromEntries(Object.entries(histories).filter(([t]) => !excluded.some(e => e.ticker === t)));
-      returns = Object.fromEntries(Object.entries(returns).filter(([t]) => !excluded.some(e => e.ticker === t)));
-      excluded.forEach(e => warnings.push(`${e.ticker} was left out: ${e.reason}`));
-    }
-  }
+  excluded.forEach(e => warnings.push(`${e.ticker} was left out: ${e.reason}`));
   for (const [ticker, rows] of Object.entries(returns)) {
     const moves = largeMoves(rows);
     if (moves.length) warnings.push(`${ticker}: ${moves.length} unusually large one-period move${moves.length === 1 ? "" : "s"} (${moves.slice(0, 3).map(m => `${m.date} ${(m.change * 100).toFixed(0)}%`).join(", ")}): possibly an unadjusted split or a data error. Check before relying on the results.`);
