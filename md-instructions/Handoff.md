@@ -25,6 +25,8 @@ are candidates.
   suites on the strict Jekyll build. CI runs on this branch by hand (`gh workflow run ci.yml`).
 - Known limits: an unscheduled closure in New York or Toronto leaves securities out of 1D until two later
   sessions exist; on other exchanges every weekday without a price is marked as not confirmed.
+- Seen, not changed (layout, also on `main`): the Stock page's "Price files" field is wider than a 360 px
+  phone with wider fonts than Windows' (5 px with Arial), so the page scrolls sideways there. For the UI phase.
 - Remaining after P02: launcher fixes, Monte Carlo edge cases, gateway findings, presentation and
   documentation findings (later phases).
 

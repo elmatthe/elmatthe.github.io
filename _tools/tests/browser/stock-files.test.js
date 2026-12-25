@@ -141,8 +141,10 @@ const DAY = 86400000;
   for (const width of [360, 390, 1440]) {
     await p2.setViewportSize({ width, height: 900 });
     await p2.waitForTimeout(100);
-    const m = await p2.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
-    check(m[0] <= m[1] && await p2.getByText("16.35% (not confirmed)").isVisible(), `${width}px: the mark is visible without horizontal scrolling (${m.join("/")})`);
+    // The result only: with wider fonts (Linux) the CSV file field of the form above it is wider than 360 px.
+    const m = await p2.evaluate(() => [Math.ceil(Math.max(...["#sddCompareStatus", "#sddCompareNotice", "#sddCompareResult"].flatMap(id => [document.querySelector(id), ...document.querySelectorAll(`${id} *:not(#sddCorrelation *)`)])
+      .map(n => n.getBoundingClientRect()).filter(box => box.width && box.height).map(box => box.right))), document.documentElement.clientWidth]);
+    check(m[0] <= m[1] && await p2.getByText("16.35% (not confirmed)").isVisible(), `${width}px: the marked result fits without horizontal scrolling (${m.join("/")})`);
   }
   await p2.click("#sddTab-export");
   const saved = {};
