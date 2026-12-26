@@ -14,13 +14,19 @@ unit, ECB as fallback), or rates the user typed: `value = shares × price × fx`
 the reporting currency, else the rate typed for exactly that pair of currencies, else the
 official cross rate through CAD. A typed rate is used only while reporting in the currency it
 was typed for. It never changes an official rate and is labelled "Entered by you" in the plan
-and exports; a rate built from two banks names both.
+and exports. The official rates of a plan come from one bank: the Bank of Canada, or the ECB for
+every currency when the Bank of Canada lacks one. Only when neither has them all are both used,
+and a rate built from two banks names both. Fixings more than 7 days old or dated in the future
+are not used.
 
 **Modes and invariants (unchanged).**
 - *New Money*: buy-only; buys toward targets are scaled down to fit the budget.
 - *Rebalance*: sells fund buys; buys are scaled to fit sell proceeds.
 - *Cross-account funding*: warns when buys in one account type are not covered by sells
   in the same account type, or a ticker trades in several accounts.
+- These notes describe the trades that are shown. With whole shares they are worked out again,
+  because rounding moves amounts between accounts: of 20,000 in four holdings of 25% each, one
+  sell of 0.67 share disappears, and 400 of buys in that account have no sells of their own.
 - Trades within 0.01% of the pool are Hold. Targets are relative and divided by their
   sum (a warning states the divisor when they do not add up to 100%).
 - *Rebalance with no sells* (every overweight holding inside the hold band): buys cannot
@@ -35,6 +41,8 @@ unverified or too-old prices withhold the plan and the reasons are grouped by ca
 Freshness counts missed weekday sessions since the price's trading date, in the venue's
 time zone: 0 = current; 1–3 = stale (the user must accept it); 4+ = too old. Exchange
 holidays are not modelled, so a holiday can count as a missed session (conservative).
+Accepting covers the prices that were shown (holding, source, date, age and price) while the
+plan is changed; any other older price is asked about again.
 Zero-share, zero-target rows are "not valued" and never block.
 
 **Whole shares (option, off by default).** Buys and sells are floored to whole shares;
@@ -58,7 +66,10 @@ shares for 100,000,000,000.04. It now buys 102,040,816,327 and 71,428,571,428 fo
   Any excess is scaled away (it used to be tolerated up to 1e-9 of the budget, 100 at 100 billion).
 - *Limits.* Amounts of 10,000,000,000,000 or more are refused, in both modes: a number keeps 15
   decimal digits, so every cent below that and not above. A count of 2^51 shares or more is
-  refused too, so that the margin for a rate stays below the price of a share.
+  refused too, so that the margin for a rate stays below the price of a share. Targets that add up
+  beyond the range of a number, and a price or rate too small to divide by, make no plan.
+- *Typed numbers.* The digits 0 to 9, one decimal point, an optional sign and exponent; the same
+  in both apps for every character (253,948 strings compared).
 - *Shares held.* No more whole shares are sold than are held: 10.9999999999 shares are ten. Of
   hundreds of millions of shares the last one can stay unsold, when the fractional count rounds to
   just under a whole number.

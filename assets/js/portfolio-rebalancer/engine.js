@@ -325,6 +325,50 @@ function holdBuys(results) {
   });
 }
 
+// What has to be said about the funding of the trades that are shown: the fractional ones, or whole
+// shares (applyWholeShares). `summary` is the fractional plan's; trades: [{ ticker, accountType, value }]
+// with value > 0 for a buy and < 0 for a sell.
+function fundingWarnings(summary, trades, { totalBuys, totalSells }, money) {
+  const { mode, budget, buysNeeded } = summary;
+  const warnings = [];
+  if (mode === "rebalance" && buysNeeded > 0 && !(totalSells > 0)) {
+    const why = summary.totalSells > 0 ? "No whole share is sold (each sell is less than one share)" : "No sells are needed (every overweight holding is within the 0.01% hold band)";
+    warnings.push(`${why}, so the ${money(buysNeeded)} of buys cannot be funded in Rebalance mode and are shown as Hold. Use New Money mode to invest new cash.`);
+  } else if (buysNeeded > (mode === "new_money" ? budget : summary.totalSells) + 0.01) {
+    const limit = mode === "new_money" ? `the new-money budget of ${money(budget)}` : `sell proceeds of ${money(totalSells)}`;
+    warnings.push(`Buy recommendations scaled down by ${((1 - totalBuys / buysNeeded) * 100).toFixed(1)}% to stay within ${limit} (raw need was ${money(buysNeeded)}; scaled to ${money(totalBuys)}).`);
+  }
+  // Invariant 3: cross-account funding.
+  if (!trades.some(t => t.accountType)) return warnings;
+  if (mode === "rebalance") {
+    const sells = {};
+    const buys = {};
+    trades.forEach(({ accountType, value }) => {
+      const at = accountType || "Unspecified";
+      if (value < 0) sells[at] = (sells[at] || 0) - value;
+      if (value > 0) buys[at] = (buys[at] || 0) + value;
+    });
+    Object.entries(buys).forEach(([at, buyAmt]) => {
+      const sellAmt = sells[at] || 0;
+      if (buyAmt > sellAmt + 0.01) {
+        warnings.push(`${at}: recommended buys total ${money(buyAmt)} but same-account sells only total ${money(sellAmt)}. The gap of ${money(buyAmt - sellAmt)} must come from existing cash or new contributions — proceeds from other account types cannot be transferred without triggering a withdrawal/contribution event.`);
+      }
+    });
+  }
+  const tickerAccounts = {};
+  trades.forEach(({ ticker, accountType, value }) => {
+    if (value !== 0 && accountType) (tickerAccounts[ticker] ||= new Set()).add(accountType);
+  });
+  Object.entries(tickerAccounts).forEach(([ticker, accounts]) => {
+    if (accounts.size > 1) {
+      warnings.push(mode === "rebalance"
+        ? `${ticker} appears in multiple account types (${[...accounts].sort().join(", ")}) — sells from one account can’t fund buys in another.`
+        : `${ticker} is bought in multiple account types (${[...accounts].sort().join(", ")}) — make sure each account has the cash for its part.`);
+    }
+  });
+  return warnings;
+}
+
 // Returns { summary, results, warnings }. `money` formats reporting-currency amounts.
 // Default amount format matches the desktop's f"${value:,.2f}" exactly.
 const usd = v => `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -340,9 +384,9 @@ export function calculateRebalancePlan(enriched, mode, budget, { money = usd } =
   }
   if (!(pool > 0)) throw new Error("Portfolio value must be greater than 0.");
   if (!(totalWeight > 0)) throw new Error("At least one target weight must be greater than 0.");
+  if (totalWeight === Infinity) throw new Error("Target weights are too large. Check the target percentages.");
   if (!(pool < AMOUNT_LIMIT)) throw new Error("Amounts of 10,000,000,000,000 or more cannot be calculated to the cent. Check the shares, prices, exchange rates and budget, or report in another currency.");
   const threshold = pool * HOLD_THRESHOLD_PCT;
-  const warnings = [];
 
   const results = enriched.map(p => {
     const targetWeightNorm = p.targetWeight / totalWeight;
@@ -363,73 +407,37 @@ export function calculateRebalancePlan(enriched, mode, budget, { money = usd } =
     const tradeShares = tradeValue !== 0 ? tradeValueLocal / p.price : 0;
     return { ...base, tradeValue, tradeValueLocal, tradeShares, action, postTradeShares: p.shares + tradeShares };
   });
+  const endless = results.find(r => !Number.isFinite(r.tradeValueLocal) || !Number.isFinite(r.postTradeShares));
+  if (endless) throw new Error(`${endless.ticker}: the price or exchange rate is too small to work out a number of shares. Check them.`);
 
   const buys = tradeTotal(results, "Buy");
   const sells = tradeTotal(results, "Sell");
-  let totalBuys = buys.value;
+  const buysNeeded = buys.value;
+  let totalBuys = buysNeeded;
   const totalSells = sells.value;
 
   // Invariant 1: new-money budget cap. Any excess is scaled away, however small (a holding
   // overweight by $0.009 used to leave $100.009 of buys on a $100 budget, and one overweight
   // by $50 that much on a budget of $100 billion); the warning is kept for excesses over a cent.
   if (mode === "new_money" && excessOf(buys.total, exactly(budget))) {
-    const scale = budget / totalBuys;
-    const scaled = scaleBuys(results, scale, exactly(budget));
-    if (totalBuys > budget + 0.01) warnings.push(`Buy recommendations scaled down by ${((1 - scale) * 100).toFixed(1)}% to stay within the new-money budget of ${money(budget)} (raw need was ${money(totalBuys)}; scaled to ${money(scaled)}).`);
-    totalBuys = scaled;
+    totalBuys = scaleBuys(results, budget / buysNeeded, exactly(budget));
   }
   // Invariant 2: rebalance is self-funding. With no sell proceeds at all (every
   // overweight holding is inside the hold band) nothing can be bought (RB-01).
   if (mode === "rebalance" && excessOf(buys.total, sells.total)) {
-    if (totalSells > 0) {
-      const scale = totalSells / totalBuys;
-      const scaled = scaleBuys(results, scale, sells.total);
-      if (totalBuys > totalSells + 0.01) warnings.push(`Buy recommendations scaled down by ${((1 - scale) * 100).toFixed(1)}% to stay within sell proceeds of ${money(totalSells)} (raw need was ${money(totalBuys)}; scaled to ${money(scaled)}).`);
-      totalBuys = scaled;
-    } else {
+    if (totalSells > 0) totalBuys = scaleBuys(results, totalSells / buysNeeded, sells.total);
+    else {
       holdBuys(results);
-      warnings.push(`No sells are needed (every overweight holding is within the 0.01% hold band), so the ${money(totalBuys)} of buys cannot be funded in Rebalance mode and are shown as Hold. Use New Money mode to invest new cash.`);
       totalBuys = 0;
     }
-  }
-  // Invariant 3: cross-account funding.
-  if (results.some(r => r.accountType)) {
-    if (mode === "rebalance") {
-      const sells = {};
-      const buys = {};
-      results.forEach(r => {
-        const at = r.accountType || "Unspecified";
-        if (r.action === "Sell") sells[at] = (sells[at] || 0) + Math.abs(r.tradeValue);
-        if (r.action === "Buy") buys[at] = (buys[at] || 0) + r.tradeValue;
-      });
-      Object.entries(buys).forEach(([at, buyAmt]) => {
-        const sellAmt = sells[at] || 0;
-        if (buyAmt > sellAmt + 0.01) {
-          warnings.push(`${at}: recommended buys total ${money(buyAmt)} but same-account sells only total ${money(sellAmt)}. The gap of ${money(buyAmt - sellAmt)} must come from existing cash or new contributions — proceeds from other account types cannot be transferred without triggering a withdrawal/contribution event.`);
-        }
-      });
-    }
-    const tickerAccounts = {};
-    results.forEach(r => {
-      if (r.action !== "Hold" && r.accountType) (tickerAccounts[r.ticker] ||= new Set()).add(r.accountType);
-    });
-    Object.entries(tickerAccounts).forEach(([ticker, accounts]) => {
-      if (accounts.size > 1) {
-        warnings.push(mode === "rebalance"
-          ? `${ticker} appears in multiple account types (${[...accounts].sort().join(", ")}) — sells from one account can’t fund buys in another.`
-          : `${ticker} is bought in multiple account types (${[...accounts].sort().join(", ")}) — make sure each account has the cash for its part.`);
-      }
-    });
   }
 
   // Cash the plan leaves unspent: the unused budget (New Money) or sell proceeds not
   // reinvested, for example when the only remaining buy is inside the hold band.
   const cashLeft = mode === "new_money" ? Math.max(0, budget - totalBuys) : Math.max(0, totalSells - totalBuys);
-  return {
-    summary: { totalCurrent, pool, totalBuys, totalSells, mode, budget: mode === "new_money" ? budget : 0, cashLeft },
-    results,
-    warnings,
-  };
+  const summary = { totalCurrent, pool, totalBuys, totalSells, mode, budget: mode === "new_money" ? budget : 0, cashLeft, buysNeeded };
+  const trades = results.map(r => ({ ticker: r.ticker, accountType: r.accountType, value: r.tradeValue }));
+  return { summary, results, warnings: fundingWarnings(summary, trades, summary, money) };
 }
 
 // The smallest level above `low` for which ok(level) holds. It must hold for `high` and not for `low`.
@@ -461,8 +469,9 @@ function lowestLevel(low, high, ok) {
 // at the highest (2^-52 of the amount either way), so that 42 CAD at 1.40 still are 30 USD. That is
 // always less than one share, and less than a cent for the largest amounts accepted. A price in the
 // reporting currency has no such margin.
-// Returns new result rows (whole* fields added) and { totalBuys, totalSells, cashLeft }.
-export function applyWholeShares(plan) {
+// Returns new result rows (whole* fields added), { totalBuys, totalSells, cashLeft } and the warnings
+// for these trades: the fractional plan's have other amounts, and may be about another account.
+export function applyWholeShares(plan, { money = usd } = {}) {
   const { mode, budget } = plan.summary;
   const EPS = 1e-9; // of a share: 3.9999999999 shares to trade are 4
   const rows = plan.results.map(r => {
@@ -483,11 +492,11 @@ export function applyWholeShares(plan) {
     const at = parts => (r.fxToReporting === 1 ? cost : times(cost, { n: BigInt(parts) * 5n ** 52n, k: 52 })); // parts / 2^52
     return [cost, at(2 ** 52 - 1), at(2 ** 52 + 1)];
   });
-  const money = exactly(budget);
-  const scale = Math.max(money.k, ...priced.flat().map(c => c.k));
+  const given = exactly(budget);
+  const scale = Math.max(given.k, ...priced.flat().map(c => c.k));
   rows.forEach((r, i) => { [r.cost, r.lowest, r.highest] = priced[i].map(c => atScale(c, scale)); });
   const total = (side, cost) => rows.reduce((s, r) => (r.wholeShares * side > 0 ? s + BigInt(r.wholeShares * side) * r[cost] : s), 0n);
-  const cash = mode === "new_money" ? atScale(money, scale) : total(-1, "highest");
+  const cash = mode === "new_money" ? atScale(given, scale) : total(-1, "highest");
   const left = () => cash - total(1, "lowest");
   const close = Math.max(EPS, 2 ** -50 * plan.summary.pool); // rounding of a target and of the value compared with it
   const largest = (list, size) => list.sort((x, y) => size(y) - size(x) || x.rowIndex - y.rowIndex)[0];
@@ -543,16 +552,21 @@ export function applyWholeShares(plan) {
     wholeTradeValue: r.wholeShares * unitReporting,
     wholePostTradeShares: r.shares + r.wholeShares,
   }));
-  return { results, totalBuys: toNumber(bought, scale), totalSells: toNumber(sold, scale), cashLeft: toNumber(unspent > 0n ? unspent : 0n, scale) };
+  const totals = { totalBuys: toNumber(bought, scale), totalSells: toNumber(sold, scale), cashLeft: toNumber(unspent > 0n ? unspent : 0n, scale) };
+  const trades = results.map(r => ({ ticker: r.ticker, accountType: r.accountType, value: r.wholeTradeValue }));
+  return { results, ...totals, warnings: fundingWarnings(plan.summary, trades, totals, money) };
 }
 
 // ---------------------------------------------------------------- valuation readiness
 // Each row: { rowId, ticker, shares, targetWeight, price, currency, fxAvailable,
 //   source: { kind: "provider" | "manual" | "csv" | null, currencyVerified, freshness:
 //   "current" | "stale" | "too_old" | "unknown", tradingDate, provider }, status, problem }
-// Options: { acceptStale } (the user acknowledged stale prices for this plan).
+//   and `missed` (sessions since tradingDate, or null)
+// Options: { acceptedStale }, the `stale` list of an earlier call that the user was shown and accepted.
+// It covers those prices as they were: this holding, source, date, age and price. Any other older
+// price is asked about again.
 // Returns md.valuation-readiness.v1: the plan may be shown only when `ready`.
-export function assessValuation(rows, { acceptStale = false } = {}) {
+export function assessValuation(rows, { acceptedStale = [] } = {}) {
   const out = { schema: READINESS_SCHEMA, ready: false, required: 0, priced: [], unpriced: [], stale: [], manualOverrides: [], notValued: [], fxMissing: [], blockedReason: null };
   for (const row of rows) {
     const shares = parseNumber(row.shares);
@@ -573,12 +587,15 @@ export function assessValuation(rows, { acceptStale = false } = {}) {
     else if (!row.fxAvailable) { out.fxMissing.push({ ...ref, currency: row.currency }); reason = `no exchange rate for ${row.currency}`; }
     if (reason) { out.unpriced.push({ ...ref, reason }); continue; }
     if (src.kind === "manual" || src.kind === "csv") out.manualOverrides.push({ ...ref, kind: src.kind });
-    if (src.freshness === "stale" || src.freshness === "unknown") out.stale.push({ ...ref, tradingDate: src.tradingDate || null, freshness: src.freshness });
+    if (src.freshness === "stale" || src.freshness === "unknown") {
+      out.stale.push({ ...ref, tradingDate: src.tradingDate || null, freshness: src.freshness, missed: src.missed ?? null, provider: src.provider || null, price, currency: row.currency });
+    }
     out.priced.push(ref);
   }
+  const accepted = s => acceptedStale.some(a => Object.keys(s).every(k => a[k] === s[k]));
   if (!out.required) out.blockedReason = "Add at least one holding with shares or a target weight.";
   else if (out.unpriced.length) out.blockedReason = `${out.unpriced.length} of ${out.required} holding${out.required === 1 ? "" : "s"} ${out.unpriced.length === 1 ? "has" : "have"} no usable price.`;
-  else if (out.stale.length && !acceptStale) out.blockedReason = `${out.stale.length} price${out.stale.length === 1 ? " is" : "s are"} older than the latest trading session. Review and accept them, or refresh.`;
+  else if (!out.stale.every(accepted)) out.blockedReason = `${out.stale.length} price${out.stale.length === 1 ? " is" : "s are"} older than the latest trading session. Review and accept them, or refresh.`;
   out.ready = !out.blockedReason;
   return out;
 }

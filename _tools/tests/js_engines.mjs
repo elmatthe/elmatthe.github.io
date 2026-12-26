@@ -165,7 +165,7 @@ if (request.tool === "monte-carlo") {
   for (const c of request.cases) {
     try {
       if (c.op === "parse") out.push(c.values.map(v => E.parseNumber(v)));
-      else if (c.op === "valuation") out.push(E.assessValuation(c.rows, { acceptStale: Boolean(c.acceptStale) }));
+      else if (c.op === "valuation") out.push(E.assessValuation(c.rows, { acceptedStale: c.acceptedStale || [] }));
       else if (c.op === "whole") {
         const plan = E.calculateRebalancePlan(E.attachFxValues(c.positions, c.fxToUsd, c.reportingKey), c.mode, c.budget);
         out.push({ plan, whole: E.applyWholeShares(plan) });

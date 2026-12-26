@@ -17,7 +17,7 @@ from __future__ import annotations
 import math
 import re
 from fractions import Fraction
-from typing import Callable
+from typing import Callable, Sequence
 
 HOLD_THRESHOLD_PCT = 0.0001  # 0.01% of pool value
 READINESS_SCHEMA = "md.valuation-readiness.v1"
@@ -25,7 +25,9 @@ READINESS_SCHEMA = "md.valuation-readiness.v1"
 # of a larger one (9,999,999,999,999.99 has 15 digits).
 AMOUNT_LIMIT = 1e13
 
-_NUMBER = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
+_NUMBER = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)  # the digits 0 to 9 only
+# What JavaScript's trim() removes. str.strip() keeps a byte-order mark and takes some control characters.
+_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 
 def _plain_sum(values) -> float:
@@ -56,8 +58,8 @@ def parse_number(value) -> float | None:
         return None
     if isinstance(value, (int, float)):
         return float(value) if math.isfinite(value) else None
-    text = str(value if value is not None else "").strip()
-    if not text or not _NUMBER.match(text):
+    text = str(value if value is not None else "").strip(_SPACE)
+    if not _NUMBER.fullmatch(text):
         return None
     number = float(text)
     return number if math.isfinite(number) else None
@@ -98,12 +100,13 @@ def calculate_rebalance_plan(
         raise ValueError("Portfolio value must be greater than 0.")
     if not total_weight > 0:
         raise ValueError("At least one target weight must be greater than 0.")
+    if total_weight == math.inf:
+        raise ValueError("Target weights are too large. Check the target percentages.")
     if not pool < AMOUNT_LIMIT:
         raise ValueError("Amounts of 10,000,000,000,000 or more cannot be calculated to the cent. Check the shares, "
                          "prices, exchange rates and budget, or report in another currency.")
 
     threshold = pool * HOLD_THRESHOLD_PCT
-    warnings: list[str] = []
 
     results: list[dict] = []
     for p in positions:
@@ -135,48 +138,27 @@ def calculate_rebalance_plan(
             "action": action,
             "postTradeShares": p["shares"] + t_shares,
         })
+        if not math.isfinite(tv_local) or not math.isfinite(p["shares"] + t_shares):
+            raise ValueError(f"{p['ticker']}: the price or exchange rate is too small to work out a number of shares. Check them.")
 
     buys, sells = _trade_total(results, "Buy"), _trade_total(results, "Sell")  # exact
-    total_buys, total_sells = float(buys), float(sells)
+    buys_needed, total_sells = float(buys), float(sells)
+    total_buys = buys_needed
 
     # Invariant 1: new-money budget cap. Any excess is scaled away, however small (a holding
     # overweight by $0.009 used to leave $100.009 of buys on a $100 budget, and one overweight
     # by $50 that much on a budget of $100 billion); the warning is kept for excesses over a cent.
     if mode == "new_money" and buys > _exactly(budget):
-        scale = budget / total_buys
-        scaled = _scale_buys(results, scale, _exactly(budget))
-        if total_buys > budget + 0.01:
-            warnings.append(
-                f"Buy recommendations scaled down by {(1 - scale) * 100:.1f}% to stay "
-                f"within the new-money budget of {money(budget)} "
-                f"(raw need was {money(total_buys)}; scaled to {money(scaled)})."
-            )
-        total_buys = scaled
+        total_buys = _scale_buys(results, budget / buys_needed, _exactly(budget))
 
     # Invariant 2: rebalance self-funding. With no sell proceeds at all (every
     # overweight holding is inside the hold band) nothing can be bought (RB-01).
     if mode == "rebalance" and buys > sells:
         if total_sells > 0:
-            scale = total_sells / total_buys
-            scaled = _scale_buys(results, scale, sells)
-            if total_buys > total_sells + 0.01:
-                warnings.append(
-                    f"Buy recommendations scaled down by {(1 - scale) * 100:.1f}% to stay "
-                    f"within sell proceeds of {money(total_sells)} "
-                    f"(raw need was {money(total_buys)}; scaled to {money(scaled)})."
-                )
-            total_buys = scaled
+            total_buys = _scale_buys(results, total_sells / buys_needed, sells)
         else:
             _hold_buys(results)
-            warnings.append(
-                f"No sells are needed (every overweight holding is within the 0.01% hold band), "
-                f"so the {money(total_buys)} of buys cannot be funded in Rebalance mode and are "
-                f"shown as Hold. Use New Money mode to invest new cash."
-            )
             total_buys = 0.0
-
-    # Invariant 3: cross-account funding
-    _check_cross_account(results, mode, warnings, money)
 
     if mode == "new_money":
         cash_left = max(0.0, budget - total_buys)
@@ -190,8 +172,10 @@ def calculate_rebalance_plan(
         "mode": mode,
         "budget": budget if mode == "new_money" else 0.0,
         "cashLeft": cash_left,
+        "buysNeeded": buys_needed,
     }
-    return summary, results, warnings
+    trades = [(r["ticker"], r["accountType"], r["tradeValue"]) for r in results]
+    return summary, results, _funding_warnings(summary, trades, total_buys, total_sells, money)
 
 
 def _base_row(p: dict, tw_norm: float, target_val: float) -> dict:
@@ -254,20 +238,34 @@ def _hold_buys(results: list[dict]) -> None:
             r.update(action="Hold", tradeValue=0.0, tradeValueLocal=0.0, tradeShares=0.0, postTradeShares=r["shares"])
 
 
-def _check_cross_account(results: list[dict], mode: str, warnings: list[str], money: Callable[[float], str]) -> None:
-    has_types = any(r.get("accountType") for r in results)
-    if not has_types:
-        return
+def _funding_warnings(summary: dict, trades: list[tuple], total_buys: float, total_sells: float, money: Callable[[float], str]) -> list[str]:
+    """What has to be said about the funding of the trades that are shown: the fractional ones, or
+    whole shares (apply_whole_shares). `summary` is the fractional plan's; trades: (ticker, account
+    type, value) with value > 0 for a buy and < 0 for a sell. Same as engine.fundingWarnings."""
+    mode, budget, needed = summary["mode"], summary["budget"], summary["buysNeeded"]
+    warnings: list[str] = []
+    if mode == "rebalance" and needed > 0 and not total_sells > 0:
+        why = ("No whole share is sold (each sell is less than one share)" if summary["totalSells"] > 0
+               else "No sells are needed (every overweight holding is within the 0.01% hold band)")
+        warnings.append(f"{why}, so the {money(needed)} of buys cannot be funded in Rebalance mode and are "
+                        f"shown as Hold. Use New Money mode to invest new cash.")
+    elif needed > (budget if mode == "new_money" else summary["totalSells"]) + 0.01:
+        limit = f"the new-money budget of {money(budget)}" if mode == "new_money" else f"sell proceeds of {money(total_sells)}"
+        warnings.append(f"Buy recommendations scaled down by {(1 - total_buys / needed) * 100:.1f}% to stay within {limit} "
+                        f"(raw need was {money(needed)}; scaled to {money(total_buys)}).")
 
+    # Invariant 3: cross-account funding.
+    if not any(account for _, account, _ in trades):
+        return warnings
     if mode == "rebalance":
         sells_by: dict[str, float] = {}
         buys_by: dict[str, float] = {}
-        for r in results:
-            at = r.get("accountType") or "Unspecified"
-            if r["action"] == "Sell":
-                sells_by[at] = sells_by.get(at, 0.0) + abs(r["tradeValue"])
-            elif r["action"] == "Buy":
-                buys_by[at] = buys_by.get(at, 0.0) + r["tradeValue"]
+        for _, account, value in trades:
+            at = account or "Unspecified"
+            if value < 0:
+                sells_by[at] = sells_by.get(at, 0.0) - value
+            elif value > 0:
+                buys_by[at] = buys_by.get(at, 0.0) + value
         for at, buy_amt in buys_by.items():
             sell_amt = sells_by.get(at, 0.0)
             if buy_amt > sell_amt + 0.01:
@@ -280,9 +278,9 @@ def _check_cross_account(results: list[dict], mode: str, warnings: list[str], mo
                 )
 
     ticker_accts: dict[str, set[str]] = {}
-    for r in results:
-        if r["action"] != "Hold" and r.get("accountType"):
-            ticker_accts.setdefault(r["ticker"], set()).add(r["accountType"])
+    for ticker, account, value in trades:
+        if value != 0 and account:
+            ticker_accts.setdefault(ticker, set()).add(account)
     for ticker, accts in ticker_accts.items():
         if len(accts) > 1:
             listed = ", ".join(sorted(accts))
@@ -292,6 +290,7 @@ def _check_cross_account(results: list[dict], mode: str, warnings: list[str], mo
             else:
                 warnings.append(f"{ticker} is bought in multiple account types ({listed}) "
                                 f"— make sure each account has the cash for its part.")
+    return warnings
 
 
 def _lowest_level(low: float, high: float, ok: Callable[[float], bool]) -> float:
@@ -337,7 +336,7 @@ def fx_quote(official: dict, typed: dict, code: str | None, reporting: str) -> d
     return {"rate": source["cadPer"] / target["cadPer"], "kind": "official", "label": label}
 
 
-def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
+def apply_whole_shares(summary: dict, results: list[dict], money: Callable[[float], str] | None = None) -> dict:
     """Whole-share alternative to a fractional plan (identical to engine.applyWholeShares).
 
     1. Sells and buys are rounded DOWN to whole shares.
@@ -360,7 +359,8 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
     what is sold at the highest (2^-52 of the amount either way), so that 42 CAD at 1.40 still are
     30 USD. That is always less than one share, and less than a cent for the largest amounts
     accepted. A price in the reporting currency has no such margin.
-    Returns {"results", "totalBuys", "totalSells", "cashLeft"}.
+    Returns {"results", "totalBuys", "totalSells", "cashLeft", "warnings"}. The warnings are for these
+    trades: the fractional plan's have other amounts, and may be about another account.
     """
     eps = 1e-9  # of a share: 3.9999999999 shares to trade are 4
     rows = []
@@ -380,20 +380,20 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
 
     # Exact, all in units of 1/scale: the cost of one share of each row, also at the lowest and the
     # highest rate that rounds to the row's.
-    money = _exactly(summary["budget"])
+    given = _exactly(summary["budget"])
     priced = []
     for x in rows:
         cost = _exactly(x["price"]) * _exactly(x["fxToReporting"])
         margin = 0 if x["fxToReporting"] == 1 else Fraction(1, 2**52)
         priced.append((cost, cost * (1 - margin), cost * (1 + margin)))
-    scale = math.lcm(money.denominator, *(c.denominator for costs in priced for c in costs))
+    scale = math.lcm(given.denominator, *(c.denominator for costs in priced for c in costs))
     for x, costs in zip(rows, priced):
         x["_cost"], x["_lowest"], x["_highest"] = (int(c * scale) for c in costs)
 
     def total(side: int, cost: str) -> int:
         return sum(x["wholeShares"] * side * x[cost] for x in rows if x["wholeShares"] * side > 0)
 
-    cash = int(money * scale) if new_money else total(-1, "_highest")
+    cash = int(given * scale) if new_money else total(-1, "_highest")
 
     def left() -> int:
         return cash - total(1, "_lowest")
@@ -479,11 +479,17 @@ def apply_whole_shares(summary: dict, results: list[dict]) -> dict:
             "wholeTradeValue": w * unit,
             "wholePostTradeShares": x["shares"] + w,
         })
-    return {"results": out, **totals}
+    trades = [(x["ticker"], x["accountType"], x["wholeTradeValue"]) for x in out]
+    return {"results": out, **totals, "warnings": _funding_warnings(summary, trades, totals["totalBuys"], totals["totalSells"], money or _dollars)}
 
 
-def assess_valuation(rows: list[dict], accept_stale: bool = False) -> dict:
-    """Same rules and output as engine.assessValuation (md.valuation-readiness.v1)."""
+def assess_valuation(rows: list[dict], accepted_stale: Sequence[dict] = ()) -> dict:
+    """Same rules and output as engine.assessValuation (md.valuation-readiness.v1).
+
+    accepted_stale: the "stale" list of an earlier call that the user was shown and accepted. It
+    covers those prices as they were (this holding, source, date, age and price); any other older
+    price is asked about again.
+    """
     out = {"schema": READINESS_SCHEMA, "ready": False, "required": 0, "priced": [], "unpriced": [], "stale": [],
            "manualOverrides": [], "notValued": [], "fxMissing": [], "blockedReason": None}
     for row in rows:
@@ -519,7 +525,8 @@ def assess_valuation(rows: list[dict], accept_stale: bool = False) -> dict:
         if src.get("kind") in ("manual", "csv"):
             out["manualOverrides"].append({**ref, "kind": src.get("kind")})
         if src.get("freshness") in ("stale", "unknown"):
-            out["stale"].append({**ref, "tradingDate": src.get("tradingDate"), "freshness": src.get("freshness")})
+            out["stale"].append({**ref, "tradingDate": src.get("tradingDate"), "freshness": src.get("freshness"), "missed": src.get("missed"),
+                                 "provider": src.get("provider"), "price": price, "currency": row.get("currency")})
         out["priced"].append(ref)
     required = out["required"]
     unpriced = len(out["unpriced"])
@@ -529,7 +536,7 @@ def assess_valuation(rows: list[dict], accept_stale: bool = False) -> dict:
     elif unpriced:
         out["blockedReason"] = (f"{unpriced} of {required} holding{'' if required == 1 else 's'} "
                                 f"{'has' if unpriced == 1 else 'have'} no usable price.")
-    elif stale and not accept_stale:
+    elif not all(s in accepted_stale for s in out["stale"]):
         out["blockedReason"] = (f"{stale} price{' is' if stale == 1 else 's are'} older than the latest trading "
                                 f"session. Review and accept them, or refresh.")
     out["ready"] = out["blockedReason"] is None

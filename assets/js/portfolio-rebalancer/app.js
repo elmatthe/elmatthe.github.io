@@ -57,7 +57,7 @@ function init() {
     typedFx: {}, // rates the user entered, by pair (E.fxPair)
     plan: null,
     planRequested: false,
-    acceptStale: false,
+    acceptedStale: [], // the older prices the user was shown and accepted (E.assessValuation)
     notice: "",
   };
   const nodes = new Map(); // row id -> card element
@@ -496,7 +496,7 @@ function init() {
   function setRows(data) {
     state.rows = data.map(d => R.createRow(d));
     state.plan = null;
-    state.acceptStale = false;
+    state.acceptedStale = [];
     rebuildRows();
   }
 
@@ -841,7 +841,7 @@ function init() {
   function computePlan({ quiet = false } = {}) {
     state.planRequested = true;
     const now = Date.now();
-    const valuation = E.assessValuation(state.rows.map(r => R.valuationRow(r, { now, fxAvailable })), { acceptStale: state.acceptStale });
+    const valuation = E.assessValuation(state.rows.map(r => R.valuationRow(r, { now, fxAvailable })), { acceptedStale: state.acceptedStale });
     state.plan = null;
     $("rbExportCsv").disabled = true;
     $("rbExportXlsx").disabled = true;
@@ -860,7 +860,7 @@ function init() {
     let whole;
     try {
       plan = E.calculateRebalancePlan(E.attachFxValues(positions, Object.fromEntries(Object.entries(fx).map(([code, q]) => [code, q.rate])), rep()), mode, budget || 0, { money });
-      whole = els.rounding.value === "whole" ? E.applyWholeShares(plan) : null;
+      whole = els.rounding.value === "whole" ? E.applyWholeShares(plan, { money }) : null;
     } catch (error) { renderWithheld(valuation, error.message); return; }
     const snapshot = active.map(r => ({ ...r }));
     state.plan = { plan, whole, valuation, positions, rows: snapshot, notValued: state.rows.filter(r => valuation.notValued.some(n => n.rowId === r.id)).map(r => ({ ...r })), reporting: rep(), mode, budget: budget || 0, at: new Date(now), fx, showAccount };
@@ -892,7 +892,7 @@ function init() {
       const box = el("input");
       box.type = "checkbox";
       box.id = "rbAcceptStale";
-      box.addEventListener("change", () => { state.acceptStale = box.checked; computePlan(); });
+      box.addEventListener("change", () => { state.acceptedStale = box.checked ? valuation.stale : []; computePlan(); });
       accept.append(box, el("span", "Use these older prices for this plan (they will be labelled as such)"));
       banner.append(accept);
     }
@@ -998,7 +998,7 @@ function init() {
     if (run.valuation.stale.length) attention.push(`Older prices accepted: ${run.valuation.stale.map(s => `${s.ticker} (${s.tradingDate || "date unknown"})`).join(", ")}.`);
     const manualFx = [...new Set(run.plan.results.map(r => r.currencyKey))].filter(c => run.fx[c]?.kind === "manual" && c !== run.reporting);
     if (manualFx.length) attention.push(`Exchange rates you entered: ${manualFx.join(", ")}.`);
-    for (const w of run.plan.warnings) (/scaled down|No sells are needed/.test(w) ? info : attention).push(w);
+    for (const w of (run.whole || run.plan).warnings) (/scaled down|No sells are needed|No whole share is sold/.test(w) ? info : attention).push(w);
     info.push(...E.weightWarnings(run.positions), ...E.duplicateWarnings(run.positions));
     const fallbacks = run.rows.filter(r => r.quote?.fallbackFrom).map(r => `${r.ticker}: priced by ${r.quote.provider} because ${r.quote.fallbackFrom.map(f => `${f.provider} (${problemWord(f)})`).join(", ")} could not`);
     (run.rows.some(r => r.quote?.fallbackFrom?.some(seriousFailure)) ? attention : info).push(...fallbacks);

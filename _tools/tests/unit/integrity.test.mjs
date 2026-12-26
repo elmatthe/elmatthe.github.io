@@ -295,8 +295,42 @@ test("unverified currency, too-old prices, missing FX and unaccepted stale price
   assert.equal(E.assessValuation([vrow("A", 1, 1, 10, { fxAvailable: false })]).fxMissing.length, 1);
   const stale = [vrow("A", 1, 1, 10, { source: { kind: "provider", currencyVerified: true, freshness: "stale", tradingDate: "2026-10-29" } })];
   assert.equal(E.assessValuation(stale).ready, false);
-  assert.equal(E.assessValuation(stale, { acceptStale: true }).ready, true);
+  assert.equal(E.assessValuation(stale, { acceptedStale: E.assessValuation(stale).stale }).ready, true);
   assert.equal(E.assessValuation([vrow("A", "", 1, 10)]).ready, false, "blank shares are not 0");
+});
+
+test("accepting older prices covers the prices that were shown and no others (RB-06)", () => {
+  const wednesday = Date.parse("2026-12-23T18:00:00Z");
+  const DAY = 86400000;
+  const quote = (row, tradingDate, { price = 10, provider = "Yahoo Finance" } = {}) =>
+    R.applyQuote(row, R.requestToken(row), { canonicalId: row.identity.canonicalId, provider, nativePriceMajorUnits: price, nativeCurrency: "USD", currencyVerified: true, tradingDate }).row;
+  const listed = (row, ticker) => R.applyIdentity(row, { displayTicker: ticker, status: "resolved", canonicalId: `US:${ticker}`, timeZone: "America/New_York", currency: "USD" });
+  const holding = (ticker, tradingDate, options) => quote(listed(R.createRow({ ticker, shares: 1, targetWeight: 50 }), ticker), tradingDate, options);
+  const assess = (rows, acceptedStale, now = wednesday) => E.assessValuation(rows.map(r => R.valuationRow(r, { now, fxAvailable: () => true })), { acceptedStale });
+  const aaa = holding("AAA", "2026-12-21"); // Tuesday is missing
+  const bbb = holding("BBB", "2026-12-22"); // the latest session
+  const asked = assess([aaa, bbb], []);
+  assert.equal(asked.ready, false);
+  assert.deepEqual(asked.stale.map(s => [s.ticker, s.tradingDate]), [["AAA", "2026-12-21"]]);
+  const accepted = asked.stale;
+  assert.equal(assess([aaa, bbb], accepted).ready, true);
+  assert.equal(assess([R.editField(aaa, "shares", "7"), R.editField(bbb, "targetWeight", "20")], accepted).ready, true, "the same prices in a changed plan");
+  assert.equal(assess([bbb, quote(aaa, "2026-12-22")], accepted).ready, true, "nothing older is left");
+  // Everything below uses an older price that was not shown.
+  const withheld = (rows, why, now) => {
+    const v = assess(rows, accepted, now);
+    assert.equal(v.ready, false, why);
+    assert.match(v.blockedReason, /older than the latest trading session/, why);
+    return v.stale.map(s => s.ticker);
+  };
+  assert.deepEqual(withheld([aaa, quote(bbb, "2026-12-21")], "another holding"), ["AAA", "BBB"]);
+  withheld([quote(aaa, "2026-12-18"), bbb], "another date");
+  withheld([quote(aaa, "2026-12-21", { price: 10.01 }), bbb], "another price of the same date");
+  withheld([quote(aaa, "2026-12-21", { provider: "Alpha Vantage" }), bbb], "another source");
+  withheld([quote(aaa, null), bbb], "a price without a date");
+  withheld([quote(listed(R.editTicker(aaa, "CCC"), "CCC"), "2026-12-21"), bbb], "another ticker in the same row");
+  withheld([holding("AAA", "2026-12-21"), bbb], "the holding was entered again");
+  assert.deepEqual(withheld([aaa], "the same price a day later", wednesday + DAY), ["AAA"]);
 });
 
 test("number parsing rejects blank, whitespace, nan, inf, 1e999, comma decimals and text", () => {

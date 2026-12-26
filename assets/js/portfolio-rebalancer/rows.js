@@ -171,7 +171,7 @@ export function valuationRow(row, { now, fxAvailable }) {
   const source = eff ? { ...eff.source } : {};
   if (eff && source.kind === "provider") {
     const tz = row.identity?.timeZone || "America/New_York";
-    source.freshness = freshnessOf(source.tradingDate, now, tz).freshness;
+    Object.assign(source, freshnessOf(source.tradingDate, now, tz));
   }
   let problem = null;
   if (!eff) {

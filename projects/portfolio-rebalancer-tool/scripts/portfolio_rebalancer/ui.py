@@ -71,6 +71,7 @@ class RebalancerApp:
         self.typed_fx: dict[str, dict] = {}  # rates the user entered, by pair (core.fx_pair)
         self.run: dict | None = None
         self.plan_requested = False
+        self.accepted_stale: list[dict] = []  # the older prices the user was shown and accepted
         self.events: queue.Queue = queue.Queue()
         self.pool = ThreadPoolExecutor(max_workers=4)
         self.row_widgets: dict[str, dict] = {}
@@ -722,7 +723,7 @@ class RebalancerApp:
     def _settings(self) -> Settings:
         return Settings(reporting=self.reporting.get(), mode="new_money" if self.mode.get().startswith("New") else "rebalance",
                         budget=self.budget.get(), whole_shares=self.rounding.get() == "Whole shares", show_accounts=self.show_accounts.get(),
-                        accept_stale=getattr(self, "accept_stale", False))
+                        accepted_stale=self.accepted_stale)
 
     def _clear_plan(self, message: str = "") -> None:
         self.run = None
@@ -745,10 +746,11 @@ class RebalancerApp:
             for u in v["unpriced"]:
                 reasons.setdefault(u["reason"], []).append(u["ticker"])
             lines = [f"{', '.join(t)}: {why}" for why, t in reasons.items()]
-            if v["stale"] and not v["unpriced"]:
-                lines.append("Older prices: " + ", ".join(f"{s['ticker']} ({s.get('tradingDate')})" for s in v["stale"]))
-                if not quiet and messagebox.askyesno("Older prices", "Some prices are older than the latest trading session. Use them for this plan (they are labelled)?"):
-                    self.accept_stale = True
+            if v["stale"] and not v["unpriced"] and not run["error"]:
+                older = ", ".join(f"{s['ticker']} ({s.get('tradingDate') or 'date unknown'})" for s in v["stale"])
+                lines.append(f"Older prices: {older}")
+                if not quiet and messagebox.askyesno("Older prices", f"These prices are older than the latest trading session: {older}. Use them for this plan (they are labelled)?"):
+                    self.accepted_stale = v["stale"]  # these prices only; another older one is asked about
                     self._calculate()
                     return
             self.headline.configure(text="Plan withheld", foreground=COLORS["error"])

@@ -1,5 +1,36 @@
 # Portfolio Rebalancer — Changelog
 
+## Unreleased — 2026-12-25 (rates, prices and notes at the edges; web and desktop)
+- **The rates of one plan come from one central bank.** A currency added later could be valued with the ECB beside
+  others from the Bank of Canada, of another day. All currencies in use are loaded together now, from the ECB if the
+  Bank of Canada lacks one. Both are used only when neither has them all, and the plan names them. Fixings more than
+  7 days old or dated in the future are not used.
+- **Older prices are accepted one by one.** "Use these older prices for this plan" covered every later older price too,
+  on the desktop until the program was closed. It covers the prices that were shown; another holding, date or price is
+  asked about again. The desktop names them in its question, and no longer repeats it when only the budget is missing.
+- **Notes on funding describe the whole shares that are shown**, not the fractional plan: an account could buy 400 with
+  no sells of its own without a word, and amounts were those of the fractions. When every sell is less than one share,
+  the plan says why nothing is bought.
+- Targets that add up beyond the range of a number sold every holding, and a price of 1e-310 bought "inf" shares. Both
+  are refused with the reason.
+- Desktop: only the digits 0 to 9 are digits, as on the page. A file with full-width or Arabic digits was planned here
+  and withheld there.
+- **Keys and settings:** a `keys.json` that cannot be read was replaced without a word by the next key you saved. It is
+  reported at the start and kept beside the new file. A plan limit of 0.5, or a damaged one, no longer stops every
+  request.
+- A price answer that is cut off, names another symbol or leaves a figure out is a failure of that source, and the next
+  one is asked. "Check again" clears a limit only after a good answer.
+- Every other plan is unchanged (39,122 random plans on the page and 7,825 here: the same trades and amounts).
+
+## Unreleased — 2026-12-25 (setup and launcher)
+- **Setup repairs any damaged package.** Only the packages named in `requirements.txt` were checked, by importing
+  them. The files of every installed package are now compared with its own list, all packages have a fixed version,
+  and the environment is built again when reinstalling is not enough; the old one returns if that fails.
+- **Starts from a network folder** (`\\server\share`), which failed before with a wrong message.
+- A folder path that is too long, an incomplete copy (a program started inside the ZIP), a read-only folder and
+  characters that Python cannot use in a path are named, with what to do.
+- The program's own exit code is passed on, and the log is mentioned only when this start wrote one.
+
 ## Unreleased — 2026-12-25 (paid for to the last cent; web and desktop)
 - **No plan costs more than the cash, at any size.** Whether a share fits was decided with an allowance of 1e-12 of
   the cash, 0.10 at 100 billion: 0.49 and 0.70 shares for 100,000,000,000.00 came to 100,000,000,000.04 with "0 left".

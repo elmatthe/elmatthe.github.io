@@ -207,6 +207,14 @@ const quotes = calls => calls.gateway.filter(c => /\/v1\/quote\?/.test(c.url));
     check(/Plan withheld/.test(await page.locator("#rbResults").innerText()) && await page.locator("#rbAcceptStale").count() === 1, `${day}: the plan waits until older prices are accepted`);
     await page.click("#rbAcceptStale"); // the banner is rebuilt with the plan, so check() could not confirm it
     check(/Plan uses older prices you accepted/.test(await page.locator("#rbResults").innerText()), `${day}: accepted older prices are labelled in the plan`);
+    // The same prices in a changed plan are accepted; the older price of another holding is a new question.
+    await page.locator("#rbRows .rb-row").nth(0).locator(".rb-shares").fill("3");
+    check(/Plan uses older prices you accepted/.test(await page.locator("#rbResults").innerText()), `${day}: the accepted prices also serve a changed plan`);
+    await page.locator("#rbRows .rb-row").nth(1).locator(".rb-ticker").fill("CNQ.TO");
+    await page.locator("#rbRows .rb-row").nth(1).locator(".rb-ticker").press("Enter"); // priced at once
+    await idle(page);
+    const again = await page.locator("#rbResults").innerText();
+    check(/Plan withheld/.test(again) && /AAPL: price from[\s\S]*CNQ\.TO: price from/.test(again) && await page.locator("#rbAcceptStale").isChecked() === false, `${day}: another holding's older price is asked about (${again.replace(/\s+/g, " ").slice(0, 160)})`);
     await context.close();
   }
   {

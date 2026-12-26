@@ -179,9 +179,32 @@ is the same module or function on both platforms, compared by `test_market_data_
 - **Exchange rates in the Rebalancer** (`fxQuote` / `fx_quote`): official rates are stored as
   published and never rewritten. A typed rate is stored for its pair ("USD per 1 CAD" while
   reporting in USD) and used for nothing else. *Reload official rates* replaces typed rates only
-  once official ones have arrived. The app asks for the currencies it does not have yet, so after a
-  passing failure one rate can combine a Bank of Canada and an ECB value; its label then names
-  both banks.
+  once official ones have arrived.
+- **One central bank per plan** (`fx.js` / `fx.py` `latest`, `official-rates.js` /
+  `official_rates.py`): one bank is asked for every currency in use, the Bank of Canada first. If it
+  lacks one of them, all come from the ECB when that has them all. Only when neither does are both
+  used; each rate, the note and `mixed` then say so. A new currency is loaded together with those in
+  use, so a rate between two currencies never divides one bank's fixing by the other's. A currency
+  that neither bank gives is named (`missing`) and needs a typed rate; the others keep theirs.
+- **Latest official rates are recent.** A fixing dated in the future or more than 7 days ago is not
+  used, in the saved copy either; the other bank is asked. An answer that lacks a currency which
+  could have been had is not saved.
+- **What a provider may answer** (`contract.py`; the adapters on both platforms): days that exist
+  (`2026-02-30` is not one) and finite numbers above 0. A figure that is left out is missing, never
+  0. An answer that names another symbol than the one asked for, is cut off, or has another shape is
+  a failure, and the next source is asked.
+- **Temporary or not** (`temporaryGap` / `temporary_gap`): when every source that could be asked is
+  paused or out of requests, the failure says until when and is not remembered as "no data". *Check
+  again* clears a recorded limit only after a good answer.
+- **Your plan's limit** (`planLimit` / `plan_limit`): a whole number from 1; anything else is the
+  plan's own limit.
+- **Older prices in the Rebalancer** are used once the user accepts them. That covers the prices
+  that were shown: this holding, source, trading date, age and price (`acceptedStale` /
+  `accepted_stale`). Any other older price, or the same one a day later, is asked about again.
+- **Saved files on the desktop** (`files/runtime/keys.json`, `market-data-settings.json`): every
+  save replaces the file as a whole. A file that cannot be read is reported at the start and kept
+  as `keys.damaged-1.json` (`market-data-settings.damaged-1.json`) when a new one is written;
+  *Forget all keys* removes the kept copies of the keys too. Its contents are never shown.
 - **CSV exports:** no text starts a formula when the file is split at commas, semicolons, tabs or
   line breaks (`toCsv`; `market_data/spreadsheet_text.py` on the desktop). What was checked and what
   was not: `CALCULATION_METHODOLOGY.md`, section 5.
@@ -412,7 +435,8 @@ bring-your-own-key provider.
   - The Bank of Canada publishes CAD per unit once per business day (by 16:30 ET).
   - Pairs not involving CAD are derived as `cadPer[from] / cadPer[to]`, and that is
     labelled.
-  - The ECB fallback converts EUR-based rates to the same CAD-per-unit form.
+  - The ECB fallback converts EUR-based rates to the same CAD-per-unit form. The latest rates of
+    one plan come from one bank (section 0.3).
   - Price dates use the latest fixing on or before that date. Prices before the first
     fixing, or more than 7 days after the latest one (stale or missing rates), are
     dropped and reported, never converted with an unrelated rate.
@@ -443,7 +467,7 @@ bring-your-own-key provider.
 | Alpha Vantage "no data" answer | localStorage, per key | 1 h | – |
 | Alpha Vantage history | localStorage, per key, 6 years kept | 12 h | up to 7 days, labelled |
 | Alpha Vantage request count (and "limit reached") | localStorage, per key | until the UTC day ends | – |
-| Official FX latest | localStorage | 1 h | up to 7 days, labelled |
+| Official FX latest | localStorage | 1 h | while its fixings are at most 7 days old, labelled |
 | Official FX history | localStorage | 12 h | up to 7 days, labelled |
 
 - **Per-key isolation.** Everything fetched with a key lives under

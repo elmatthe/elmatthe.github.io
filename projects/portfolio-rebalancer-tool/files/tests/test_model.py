@@ -508,3 +508,56 @@ def test_exported_holdings_hold_no_formula_whatever_the_list_separator(monkeypat
 def test_signed_numbers_the_app_reads_are_exported_as_typed(monkeypatch, tmp_path, number):
     rows = _holdings_round_trip(monkeypatch, tmp_path, [["XIU.TO", number, number, "TFSA"]])
     assert rows[1] == ["XIU.TO", number, number, "TFSA"]
+
+
+# ------------------------------------------------ older prices are accepted one by one (RB-06)
+def test_accepting_older_prices_covers_the_prices_that_were_shown_and_no_others():
+    wednesday = dt.datetime(2026, 12, 23, 18, tzinfo=dt.timezone.utc).timestamp()
+
+    def quote(row, day, price=10.0, provider="Yahoo Finance"):
+        assert row.apply_quote(row.token(), {"canonicalId": row.identity["canonicalId"], "provider": provider, "nativePriceMajorUnits": price, "nativeCurrency": "CAD",
+                                             "currencyVerified": True, "tradingDate": day, "priceType": "eod_close"})
+        return row
+
+    def listed(row, ticker):
+        row.apply_identity({"displayTicker": ticker, "status": "resolved", "canonicalId": f"XTSE:{ticker}", "timeZone": "America/Toronto", "currency": "CAD"})
+        return row
+
+    holding = lambda ticker, day, **kw: quote(listed(Row(ticker, "1", "50"), ticker), day, **kw)  # noqa: E731
+    plan = lambda rows, accepted, now=wednesday: build_plan(rows, Settings(accepted_stale=accepted), {}, now=now)  # noqa: E731
+    aaa, bbb = holding("AAA", "2026-12-21"), holding("BBB", "2026-12-22")  # AAA misses Tuesday
+    asked = plan([aaa, bbb], [])
+    assert asked["plan"] is None and [(s["ticker"], s["tradingDate"]) for s in asked["valuation"]["stale"]] == [("AAA", "2026-12-21")]
+    accepted = asked["valuation"]["stale"]
+    run = plan([aaa, bbb], accepted)
+    assert run["plan"] and "Older prices accepted: AAA (2026-12-21)." in run["notes"]["attention"]
+    aaa.shares, bbb.target = "7", "20"
+    assert plan([aaa, bbb], accepted)["plan"], "the same prices in a changed plan"
+
+    def withheld(rows, now=wednesday):
+        out = plan(rows, accepted, now)
+        assert out["plan"] is None and "older than the latest trading session" in out["valuation"]["blockedReason"]
+        return [s["ticker"] for s in out["valuation"]["stale"]]
+
+    assert withheld([aaa], wednesday + 86400) == ["AAA"], "the same price a day later"
+    assert withheld([aaa, holding("BBB", "2026-12-21")]) == ["AAA", "BBB"], "another holding"
+    assert withheld([holding("AAA", "2026-12-21"), bbb]) == ["AAA"], "the holding was entered again"
+    for day, options in (("2026-12-18", {}), ("2026-12-21", {"price": 10.01}), ("2026-12-21", {"provider": "Alpha Vantage"}), (None, {})):
+        assert withheld([quote(aaa, day, **options), bbb]) == ["AAA"], (day, options)
+    quote(aaa, "2026-12-21")
+    assert plan([aaa, bbb], accepted)["plan"], "the accepted price again"
+    aaa.edit_ticker("CCC")
+    assert withheld([quote(listed(aaa, "CCC"), "2026-12-21"), bbb]) == ["CCC"], "another ticker in the same row"
+
+
+def test_the_whole_share_plan_shows_its_own_notes():
+    """AAA is not sold in whole shares, so BBB is bought with nothing from its own account."""
+    rows = [Row("AAA", "9", "25", "TFSA"), Row("BBB", "460", "25", "TFSA"), Row("CCC", "700", "25", "RRSP"), Row("DDD", "300", "25", "RRSP")]
+    for row, price in zip(rows, (600, 10, 10, 10)):
+        row.set_manual(price, "CAD")
+    settings = dict(mode="rebalance", show_accounts=True)
+    fractional = build_plan(rows, Settings(**settings), {}, now=NOW)
+    whole = build_plan(rows, Settings(**settings, whole_shares=True), {}, now=NOW)
+    said = lambda run: [n for n in run["notes"]["attention"] if "same-account" in n]  # noqa: E731
+    assert said(fractional) == []
+    assert len(said(whole)) == 1 and said(whole)[0].startswith("TFSA: recommended buys total C$400.00 but same-account sells only total C$0.00. The gap of C$400.00")

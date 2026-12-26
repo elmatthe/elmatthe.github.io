@@ -68,6 +68,9 @@ folder (readable only by your user where the system supports it). Keys never app
 in exports. Your holdings are never sent anywhere: only ticker symbols go to the
 price provider and only currency codes to the central banks. The request counts
 shown are what this computer sent; your provider counts every use of the key.
+If the program cannot read this file or `market-data-settings.json`, it says so when it
+starts and keeps the file as `keys.damaged-1.json` when you save a new key; correct it or
+delete it.
 
 Massive (formerly Polygon.io) is evaluated but not offered: its market-data terms
 restrict applications used by other people. See `_tools/PROVIDER_MATRIX.md` in the

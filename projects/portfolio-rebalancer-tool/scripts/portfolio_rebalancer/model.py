@@ -144,7 +144,7 @@ class Row:
         eff = self.effective()
         source = dict(eff["source"]) if eff else {}
         if eff and source["kind"] == "provider":
-            source["freshness"] = freshness_of(source.get("tradingDate"), now, (self.identity or {}).get("timeZone"))[0]
+            source["freshness"], source["missed"] = freshness_of(source.get("tradingDate"), now, (self.identity or {}).get("timeZone"))
         problem = None
         if not eff:
             if not self.ticker:
@@ -177,7 +177,7 @@ class Settings:
     budget: str = "3000"
     whole_shares: bool = False
     show_accounts: bool = False
-    accept_stale: bool = False
+    accepted_stale: list = field(default_factory=list)  # the older prices the user was shown and accepted (core.assess_valuation)
 
 
 def plan_source_order(rows: list[Row]) -> str:
@@ -203,7 +203,7 @@ def build_plan(rows: list[Row], settings: Settings, fx: dict[str, dict], now: fl
     def fx_of(code: str | None) -> dict | None:
         return core.fx_quote(fx, typed_fx or {}, code, rep)
 
-    valuation = core.assess_valuation([r.valuation_row(now, lambda code: fx_of(code) is not None) for r in rows], settings.accept_stale)
+    valuation = core.assess_valuation([r.valuation_row(now, lambda code: fx_of(code) is not None) for r in rows], settings.accepted_stale)
     out = {"valuation": valuation, "plan": None, "whole": None, "error": None, "notes": {"attention": [], "info": []}, "rows": [], "notValued": []}
     if not valuation["ready"]:
         return out
@@ -225,8 +225,9 @@ def build_plan(rows: list[Row], settings: Settings, fx: dict[str, dict], now: fl
                           "accountType": r.account if settings.show_accounts else "", "fxToReporting": fx_rate,
                           "currentValue": shares * eff["price"] * fx_rate})
     try:
-        summary, results, warnings = core.calculate_rebalance_plan(positions, settings.mode, budget or 0.0, money=lambda v: money(v, rep))
-        whole = core.apply_whole_shares(summary, results) if settings.whole_shares else None
+        amount = lambda v: money(v, rep)  # noqa: E731
+        summary, results, warnings = core.calculate_rebalance_plan(positions, settings.mode, budget or 0.0, money=amount)
+        whole = core.apply_whole_shares(summary, results, money=amount) if settings.whole_shares else None
     except ValueError as error:
         out["error"] = str(error)
         return out
@@ -247,8 +248,8 @@ def plan_notes(run: dict) -> dict:
     manual_fx = sorted(code for code, fx in run["fx"].items() if fx["kind"] == "manual")
     if manual_fx:
         attention.append(f"Exchange rates you entered: {', '.join(manual_fx)}.")
-    for w in run["plan"]["warnings"]:
-        (info if ("scaled down" in w or "No sells are needed" in w) else attention).append(w)
+    for w in (run["whole"] or run["plan"])["warnings"]:
+        (info if any(text in w for text in ("scaled down", "No sells are needed", "No whole share is sold")) else attention).append(w)
     info += core.weight_warnings(run["positions"])
     serious = lambda f: f.get("kind") == "auth" or (f.get("kind") == "rate_limited" and f.get("quotaScope") in ("daily", "monthly"))  # noqa: E731
     for r in run["rows"]:

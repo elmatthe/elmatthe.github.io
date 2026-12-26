@@ -442,6 +442,17 @@ def test_number_parsing_identical():
         assert core.parse_number(value) == browser, repr(value)
 
 
+def test_every_character_beside_a_digit_is_read_the_same():
+    """Only the digits 0 to 9 are digits. (The desktop read those of every script, so it planned
+    a holdings file that the website withheld.) Spaces are what JavaScript's trim() removes."""
+    values = [text for c in range(1, 0x10000) if not 0xD800 <= c < 0xE000 for s in [chr(c)] for text in (s, s + "5", "5" + s, "1" + s + "2")]
+    (js,) = run_js("rebalancer-extras", [{"op": "parse", "values": values}])
+    differ = [(value, browser, core.parse_number(value)) for value, browser in zip(values, js, strict=True) if core.parse_number(value) != browser]
+    assert not differ, f"{len(differ)} of {len(values)}, for example {differ[:5]}"
+    read = dict(zip(values, js))
+    assert [read["\u0665"], read["1\u0968" + "2"], read["\uff115"], read["\ufeff5"], read["5\u3000"]] == [None, None, None, 5, 5]
+
+
 def _scenarios(count=80):
     rng = random.Random(2026)
     fx = {"USD": 1.0, "CAD": 0.73, "EUR": 1.09, "GBP": 1.28, "JPY": 0.0068}
@@ -472,6 +483,7 @@ def test_warning_text_and_whole_shares_identical():
             assert browser.get("error") == str(error)
             continue
         assert browser["plan"]["warnings"] == warnings, "warning text, not just the count"
+        assert browser["whole"]["warnings"] == core.apply_whole_shares(summary, results)["warnings"]
         assert math.isclose(browser["plan"]["summary"]["cashLeft"], summary["cashLeft"], abs_tol=1e-9)
         whole = core.apply_whole_shares(summary, results)
         assert math.isclose(browser["whole"]["totalBuys"], whole["totalBuys"], rel_tol=1e-12, abs_tol=1e-9)
@@ -527,13 +539,16 @@ def test_valuation_gate_identical():
         [row(r["ticker"], r["shares"], r["targetWeight"], None if r["ticker"] == "600519.SS" else 10) for r in SAMPLE_PORTFOLIO["rows"]],
         [row("A", 1, 1, 10, source={"kind": "provider", "currencyVerified": False, "freshness": "current"})],
         [row("A", 1, 1, 10, source={"kind": "provider", "currencyVerified": True, "freshness": "stale", "tradingDate": "2026-10-29"})],
+        [row("A", 1, 1, 10, source={"kind": "provider", "provider": "P", "currencyVerified": True, "freshness": "stale", "missed": 2, "tradingDate": "2026-10-29"}),
+         row("B", 1, 1, 12.5, source={"kind": "provider", "provider": "P", "currencyVerified": True, "freshness": "unknown", "missed": None, "tradingDate": None})],
         [row("A", 1, 1, 10, source={"kind": "manual", "freshness": "current"}), row("B", "", 1, 10)],
         [row("A", 1, 1, 10, fxAvailable=False)],
         [row("A", 0, 0, None)],
     ]
-    cases = [{"op": "valuation", "rows": rows, "acceptStale": accept} for rows in sets for accept in (False, True)]
-    for c, browser in zip(cases, run_js("rebalancer-extras", cases)):
-        assert core.assess_valuation(c["rows"], c["acceptStale"]) == browser, c
+    cases = [{"op": "valuation", "rows": rows, "acceptedStale": accepted} for rows in sets for accepted in ([], core.assess_valuation(rows)["stale"], core.assess_valuation(rows)["stale"][:1])]
+    for c, browser in zip(cases, run_js("rebalancer-extras", cases), strict=True):
+        assert core.assess_valuation(c["rows"], c["acceptedStale"]) == browser, c
+    assert [core.assess_valuation(c["rows"], c["acceptedStale"])["ready"] for c in cases[12:18]] == [False, True, True, False, True, False]
 
 
 LISTING_CASES = [

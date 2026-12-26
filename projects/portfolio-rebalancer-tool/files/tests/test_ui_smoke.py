@@ -327,3 +327,40 @@ def test_typed_rates_work_while_official_rates_are_unavailable():
     app._calculate()
     assert app.run["plan"]["summary"]["totalCurrent"] == pytest.approx(2298.70 + 7100)
     app._close()
+
+
+def test_each_older_price_is_asked_about_once(monkeypatch):
+    """Friday's prices on Tuesday 3 November. The question names them; a new older price is a new question."""
+    import portfolio_rebalancer.ui as ui
+    root = new_root()
+    questions, answers = [], [False, True, True]
+    monkeypatch.setattr(ui.messagebox, "askyesno", lambda title, text: questions.append(text) or answers.pop(0))
+    md = MarketData(None, http=FakeProviders({"staleDays": 3}), sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="https://md.gateway.test")
+    md.gateway.check()
+    app = RebalancerApp(root, market=md)
+    app.rows = [ui.Row("AAPL", "1", "50"), ui.Row("VEQT.TO", "1", "50")]
+    app._render_rows()
+    app._price_all()
+    assert pump(root, 10, until=lambda: all(r.effective() for r in app.rows) and "USD" in app.fx)
+    app._calculate()
+    assert app.headline.cget("text") == "Plan withheld" and len(questions) == 1
+    assert "AAPL (2026-10-30)" in questions[0] and "VEQT.TO (2026-10-30)" in questions[0]
+    app._calculate()
+    assert app.headline.cget("text").startswith("Plan ready") and len(questions) == 2
+    app.rows[0].shares = "3"
+    app._calculate()
+    assert app.headline.cget("text").startswith("Plan ready") and len(questions) == 2, "the same prices"
+    app.budget.set("")  # another reason to withhold the plan: the accepted prices are not asked about again and again
+    app._calculate()
+    assert app.headline.cget("text") == "Plan withheld" and "Enter a New Money budget" in app.status.cget("text") and len(questions) == 2
+    app.budget.set("3000")
+    app._ticker_edited(app.rows[1], "CNQ.TO")
+    app._commit(app.rows[1])
+    app._price_all()
+    assert pump(root, 10, until=lambda: all(r.effective() for r in app.rows))
+    pump(root, 0.3)
+    assert app.headline.cget("text") == "Plan withheld" and len(questions) == 2, "a plan updated by itself does not ask"
+    app._calculate()
+    assert len(questions) == 3 and "CNQ.TO (2026-10-30)" in questions[2] and "VEQT" not in questions[2]
+    assert app.headline.cget("text").startswith("Plan ready")
+    app._close()

@@ -82,6 +82,9 @@ switch on or off); the order is saved in `files/runtime/market-data-settings.jso
 cached and may be delayed. Keys for the other sources go under **API keys…** (kept until
 you close the program unless you tick *Remember*, which saves them in
 `files/runtime/keys.json`); a new key joins the list below Yahoo Finance.
+If the program cannot read this file or `market-data-settings.json`, it says so when it
+starts and keeps the file as `keys.damaged-1.json` when you save a new key; correct it or
+delete it.
 
 For each ticker the first source that can give its history is used; a source whose
 series would be coarser than your chosen frequency (Alpha Vantage's weekly closes for a

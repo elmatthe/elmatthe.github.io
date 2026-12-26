@@ -13,6 +13,7 @@ import heapq
 import json
 import math
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -554,7 +555,7 @@ def test_negative_shares_or_target_withhold_the_plan_in_both_apps():
         return {"rowId": t, "ticker": t, "shares": shares, "targetWeight": target, "price": 100, "currency": "USD",
                 "fxAvailable": True, "source": {"kind": "manual", "currencyVerified": False, "freshness": "current"}}
     sets = [[row("A", "10", "110"), row("B", "10", "-10")], [row("A", "-10", "50"), row("B", "30", "50")], [row("A", "-5", "0")]]
-    cases = [{"op": "valuation", "rows": rows, "acceptStale": False} for rows in sets]
+    cases = [{"op": "valuation", "rows": rows} for rows in sets]
     for c, web in zip(cases, run_js("rebalancer-extras", cases), strict=True):
         desktop = core.assess_valuation(c["rows"])
         assert web == desktop
@@ -576,3 +577,130 @@ def test_the_ecb_fallback_gives_canadian_dollars_per_unit():
     official = {c: {"cadPer": v["cadPer"], "label": f"{fx['provider']}, {v['date']}"} for c, v in fx["cadPer"].items()}
     assert core.fx_quote(official, {}, "USD", "EUR") == {"rate": pytest.approx(0.80), "kind": "official", "label": "European Central Bank, 2026-12-23"}
     assert core.fx_quote(official, {}, "CAD", "USD")["rate"] == pytest.approx(1 / 1.40)
+
+
+# ------------------------------------------------------------ what is said about the funding of the trades shown
+def acct(ticker, shares, price, target, account):
+    return {**pos(ticker, shares, price, target), "accountType": account}
+
+
+def gap_note(account, buys, sells, gap):
+    return (f"{account}: recommended buys total ${buys} but same-account sells only total ${sells}. The gap of ${gap} must come from existing cash or "
+            "new contributions — proceeds from other account types cannot be transferred without triggering a withdrawal/contribution event.")
+
+
+NOTES_BY_HAND = [
+    # 20,000 in all, 5,000 each. AAA is over by 400 (0.67 of a share), CCC by 2,000 (200 shares), BBB and DDD are short
+    # by as much. In whole shares AAA is not sold; the 2,000 of CCC buy BBB 40 and DDD 160 (200 less the 40 that BBB
+    # takes): the 400 for BBB no longer come from its own account.
+    ("a gap that only the whole shares have", "rebalance", 0,
+     [acct("AAA", 9, 600, 25, "TFSA"), acct("BBB", 460, 10, 25, "TFSA"), acct("CCC", 700, 10, 25, "RRSP"), acct("DDD", 300, 10, 25, "RRSP")],
+     [0, 40, -200, 160], [], [gap_note("TFSA", "400.00", "0.00", "400.00")]),
+    # 10,000: A 3,000 -> 2,000, B 2,950 -> 4,000 (1.05 shares), C 4,050 -> 4,000. One share of B costs what A gives.
+    ("a gap that only the fractions have", "rebalance", 0,
+     [acct("A", 300, 10, 20, "TFSA"), acct("B", 2.95, 1000, 40, "TFSA"), acct("C", 405, 10, 40, "RRSP")],
+     [-100, 1, -5], [gap_note("TFSA", "1,050.00", "1,000.00", "50.00")], []),
+    # 900 held and 300 new: B should get 600, there are 300, which are 4 shares of 70.
+    ("the budget is less than the need", "new_money", 300, [pos("A", 9, 100, 50), pos("B", 0, 70, 50)],
+     [0, 4], ["Buy recommendations scaled down by 50.0% to stay within the new-money budget of $300.00 (raw need was $600.00; scaled to $300.00)."],
+     ["Buy recommendations scaled down by 53.3% to stay within the new-money budget of $300.00 (raw need was $600.00; scaled to $280.00)."]),
+    # 1,000,000: S is over by 10,000 (33.3 shares), H by 90, less than the 100 at which it is sold, and B short by 10,090.
+    # 33 shares of S are 9,900, which are 1,650 shares of B.
+    ("the sells are less than the need", "rebalance", 0, [pos("S", 1700, 300, 50), pos("H", 10009, 10, 10), pos("B", 64985, 6, 40)],
+     [-33, 0, 1650], ["Buy recommendations scaled down by 0.9% to stay within sell proceeds of $10,000.00 (raw need was $10,090.00; scaled to $10,000.00)."],
+     ["Buy recommendations scaled down by 1.9% to stay within sell proceeds of $9,900.00 (raw need was $10,090.00; scaled to $9,900.00)."]),
+    # Half a share of A would pay for 50 shares of B.
+    ("no whole share can be sold", "rebalance", 0, [pos("A", 1.5, 1000, 50), pos("B", 50, 10, 50)], [0, 0], [],
+     ["No whole share is sold (each sell is less than one share), so the $500.00 of buys cannot be funded in Rebalance mode and are shown as Hold. "
+      "Use New Money mode to invest new cash."]),
+    # The same ticker in two accounts: 0.4 of a share in one of them is no whole share, so only one account trades.
+    ("a ticker traded in two accounts only in fractions", "new_money", 1400,
+     [acct("X", 0, 1000, 50, "TFSA"), acct("X", 0.3, 1000, 50, "RRSP")],
+     [1, 0], ["X is bought in multiple account types (RRSP, TFSA) — make sure each account has the cash for its part."], []),
+]
+
+
+@pytest.mark.parametrize("name,mode,budget,positions,shares,fractional,whole", NOTES_BY_HAND, ids=[c[0] for c in NOTES_BY_HAND])
+def test_the_notes_describe_the_plan_that_is_shown(name, mode, budget, positions, shares, fractional, whole):
+    for engine, plan in both(positions, mode, budget):
+        assert "error" not in plan, plan
+        assert [r["wholeShares"] for r in plan["whole"]["results"]] == shares, engine
+        assert plan["warnings"] == fractional, engine
+        assert plan["whole"]["warnings"] == whole, engine
+
+
+def account_gaps(trades):
+    """Accounts whose buys cost over a cent more than their own sells bring in, with the gap; exact."""
+    net = {}
+    for account, value in trades:
+        net[account or "Unspecified"] = net.get(account or "Unspecified", 0) + value
+    bought = {account or "Unspecified" for account, value in trades if value > 0}
+    return {account: gap for account, gap in net.items() if account in bought and gap > CENT}
+
+
+def same_notes(a, b):
+    """The same text with the same amounts to a cent (JavaScript and Python print half a cent differently)."""
+    amount = re.compile(r"\$([\d,]+\.\d\d)")
+    numbers = lambda notes: [float(n.replace(",", "")) for note in notes for n in amount.findall(note)]  # noqa: E731
+    return ([amount.sub("$", n) for n in a] == [amount.sub("$", n) for n in b]
+            and all(abs(x - y) < 0.0101 for x, y in zip(numbers(a), numbers(b), strict=True)))
+
+
+def test_the_account_notes_of_random_plans_are_those_of_the_plan_that_is_shown():
+    rng = random.Random(777001)
+    cases = []
+    while len(cases) < 400:
+        rows = [acct(f"T{i % 5}", rng.choice([1, 3, 12.5, 40, 305]), round(rng.choice([rng.uniform(1, 60), rng.uniform(60, 3000)]), 2), rng.choice([0, 5, 10, 30]),
+                     rng.choice(["", "TFSA", "RRSP", "RESP"])) for i in range(rng.randint(2, 8))]
+        if any(r["targetWeight"] for r in rows):
+            cases.append((rows, rng.choice(["rebalance", "rebalance", "new_money"]), rng.choice([750, 25000])))
+    payload = [{"op": "whole", "positions": [{**p, "rowIndex": i} for i, p in enumerate(rows)], "fxToUsd": {"USD": 1.0}, "reportingKey": "USD", "mode": mode, "budget": budget}
+               for rows, mode, budget in cases]
+    differ = 0
+    for (rows, mode, budget), js in zip(cases, run_js("rebalancer-extras", payload), strict=True):
+        enriched = [{**p, "rowIndex": i, "currencyLabel": "USD", "fxToReporting": 1.0, "currentValue": p["shares"] * p["price"]} for i, p in enumerate(rows)]
+        summary, results, warnings = core.calculate_rebalance_plan(enriched, mode, budget)
+        desktop = core.apply_whole_shares(summary, results)
+        assert same_notes(js["plan"]["warnings"], warnings) and same_notes(js["whole"]["warnings"], desktop["warnings"]), (rows, mode, budget)
+        if not any(r["accountType"] for r in rows):
+            continue
+        views = [(warnings, [(r["accountType"], exact(r["tradeValue"])) for r in results], results, "action"),
+                 (desktop["warnings"], [(r["accountType"], r["wholeShares"] * exact(p["price"])) for r, p in zip(desktop["results"], rows)], desktop["results"], "wholeAction")]
+        found = []
+        for notes, trades, shown, action in views:
+            gaps = account_gaps(trades) if mode == "rebalance" else {}
+            named = {n.split(":")[0]: n for n in notes if "same-account sells" in n}
+            assert set(named) == set(gaps), (rows, mode, budget, notes, gaps)
+            for account, gap in gaps.items():
+                assert abs(float(named[account].split("The gap of $")[1].split(" ")[0].replace(",", "")) - float(gap)) < 0.0051
+            accounts = {}
+            for r in shown:
+                if r[action] != "Hold" and r["accountType"]:
+                    accounts.setdefault(r["ticker"], set()).add(r["accountType"])
+            assert {n.split(" ")[0] for n in notes if "multiple account types" in n} == {t for t, a in accounts.items() if len(a) > 1}
+            found.append((set(gaps), {n for n in notes if "multiple account types" in n}))
+        differ += found[0] != found[1]
+    assert differ > 20, f"the two views differ in {differ} plans"
+
+
+# ------------------------------------------------------------ numbers that cannot make a plan
+@pytest.mark.parametrize("name,positions,mode,budget,message", [
+    ("a value beyond the range", [pos("BIG", 1e308, 100, 50), pos("OK", 10, 100, 50)], "new_money", 1000, "Amounts of 10,000,000,000,000 or more"),
+    ("a value that is not a number", [pos("BIG", 1e308, 1e308, 50), pos("OK", 0, 100, 50)], "rebalance", 0, "Amounts of 10,000,000,000,000 or more"),
+    # Both targets divided by infinity were 0%: everything was to be sold.
+    ("targets that add up beyond the range", [pos("A", 10, 100, 1e308), pos("B", 30, 100, 1e308)], "rebalance", 0, "Target weights are too large"),
+    # 500 / 1e-310 is infinitely many shares.
+    ("a price too small to divide by", [pos("TINY", 0, 1e-310, 50), pos("OK", 10, 100, 50)], "new_money", 1000, "TINY: the price or exchange rate is too small"),
+])
+def test_values_beyond_the_range_of_a_number_make_no_plan(name, positions, mode, budget, message):
+    for engine, plan in both(positions, mode, budget):
+        assert plan.get("error", "").startswith(message), (engine, {k: plan[k] for k in plan if k != "whole"})
+
+
+def test_a_rate_too_small_to_divide_by_makes_no_plan():
+    position = {**pos("TINY", 1, 100, 50), "rowIndex": 0, "currencyLabel": "USD", "fxToReporting": 1e-310, "currentValue": 1e-308}
+    with pytest.raises(ValueError, match="^TINY: the price or exchange rate is too small"):
+        core.calculate_rebalance_plan([position], "new_money", 1000)
+    (web,) = run_js("rebalancer-extras", [{"op": "whole", "positions": [{**pos("TINY", 1, 100, 50), "rowIndex": 0}], "fxToUsd": {"USD": 1e-310, "CAD": 1.0}, "reportingKey": "CAD",
+                                           "mode": "new_money", "budget": 1000}])
+    assert web["error"].startswith("TINY: the price or exchange rate is too small")

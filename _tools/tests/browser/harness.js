@@ -80,17 +80,17 @@ function businessDays(startMs, endMs) {
   return out;
 }
 // Business days strictly before today (a central bank publishes after the close).
-function publishedDays(startMs, endMs) {
-  const today = Math.floor(Date.now() / DAY) * DAY;
+function publishedDays(startMs, endMs, now) {
+  const today = Math.floor(now / DAY) * DAY;
   return businessDays(startMs, Math.min(endMs, today - DAY));
 }
 
-function bocBody(url, fixed) {
+function bocBody(url, fixed, now) {
   const series = decodeURIComponent(url.pathname.split("/observations/")[1].split("/")[0]).split(",");
   const recent = Number(url.searchParams.get("recent")) || 0;
-  const end = url.searchParams.get("end_date") ? Date.parse(`${url.searchParams.get("end_date")}T00:00:00Z`) : Date.now();
+  const end = url.searchParams.get("end_date") ? Date.parse(`${url.searchParams.get("end_date")}T00:00:00Z`) : now;
   const start = url.searchParams.get("start_date") ? Date.parse(`${url.searchParams.get("start_date")}T00:00:00Z`) : end - 15 * DAY;
-  let days = publishedDays(start, end);
+  let days = publishedDays(start, end, now);
   if (recent) days = days.slice(-recent);
   return JSON.stringify({
     terms: { url: "https://www.bankofcanada.ca/terms/" },
@@ -99,12 +99,12 @@ function bocBody(url, fixed) {
   });
 }
 
-function ecbBody(url) {
+function ecbBody(url, now) {
   const currencies = url.pathname.split("/D.")[1].split(".EUR")[0].split("+");
   const last = Number(url.searchParams.get("lastNObservations")) || 0;
-  const end = url.searchParams.get("endPeriod") ? Date.parse(`${url.searchParams.get("endPeriod")}T00:00:00Z`) : Date.now();
+  const end = url.searchParams.get("endPeriod") ? Date.parse(`${url.searchParams.get("endPeriod")}T00:00:00Z`) : now;
   const start = url.searchParams.get("startPeriod") ? Date.parse(`${url.searchParams.get("startPeriod")}T00:00:00Z`) : end - 15 * DAY;
-  let days = publishedDays(start, end);
+  let days = publishedDays(start, end, now);
   if (last) days = days.slice(-last);
   const header = "KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS,TITLE_COMPL";
   const rows = [];
@@ -227,8 +227,8 @@ async function mockMarketData(context, mode = {}) {
     const [{ testGateway }, { yahooFetch }] = await loadGateway();
     // Upstream spacing (1 s per request) is tested in unit tests; here it is shortened
     // so a 14-holding run does not take 14 s, unless a test sets its own limits.
-    // `mode.now` (a clock function) is the time the synthetic source and the gateway use, for a
-    // test that also sets the browser's clock (context.clock); otherwise the real time.
+    // `mode.now` (a clock function) is the time the synthetic source, the gateway and the central
+    // banks use, for a test that also sets the browser's clock (context.clock); otherwise the real time.
     mode.gatewayInstance ||= testGateway({ fetchImpl: yahooFetch({ mode: mode.yahoo, now: mode.now }), now: mode.now, limits: { upstreamMinSpacingMs: 50, ...(mode.gatewayLimits || {}) } });
     const sent = req.headers();
     calls.gateway.push({ url: req.url(), method: req.method(), headers: sent, body: req.postData() });
@@ -245,12 +245,12 @@ async function mockMarketData(context, mode = {}) {
     calls.boc += 1;
     if (mode.fxHold) await mode.fxHold;
     if (mode.bocDown) return route.fulfill({ status: 503, headers: { "content-type": "text/html" }, body: "<html>Service unavailable</html>" });
-    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: bocBody(new URL(route.request().url()), mode.fxRates) });
+    return route.fulfill({ status: 200, headers: JSON_HEADERS, body: bocBody(new URL(route.request().url()), mode.fxRates, mode.now?.() ?? Date.now()) });
   });
   await context.route(/^https:\/\/data-api\.ecb\.europa\.eu\//, route => {
     calls.ecb += 1;
     if (mode.ecbDown) return route.abort("connectionrefused");
-    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "text/csv" }, body: ecbBody(new URL(route.request().url())) });
+    return route.fulfill({ status: 200, headers: { ...CORS, "content-type": "text/csv" }, body: ecbBody(new URL(route.request().url()), mode.now?.() ?? Date.now()) });
   });
   const held = async symbol => { const gate = mode.hold?.[symbol]; if (gate) await gate; };
   await context.route(/^https:\/\/www\.alphavantage\.co\//, async route => {
