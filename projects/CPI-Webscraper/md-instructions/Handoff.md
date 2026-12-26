@@ -4,6 +4,8 @@
 
 Branch `fix/pre-ui-cpi-data-integrity` (from `main` `ce77f5d`), not merged and not released. It first adopts the website's published v0.4.0 source, which had never been brought back here, then corrects the merge (Changelog "Unreleased", Decisions #008), keeps text in the raw sheet as text (Decisions #009) writes a month-end value only once the month's last day has a value (Decisions #010 to #012), repairs setup and the launcher (Decisions #013), and separates the tracked example from the local configuration (Decisions #014). The website repository carries a copy of the same source, with the sanitized public `files/CPI.xlsx`.
 
+Planning has accepted this state up to `93a6aaa` (P04-A, qualified pass). Since then, for P04-B: `scripts/verify.py` also finds a FRED key by its form, saved or only staged, because a new clone holds none to compare with (Decisions #014). The program and its download are unchanged. This awaits review.
+
 `scripts/verify.py` passes completely. It needs `files/tests/requirements.txt` installed.
 
 Before pulling into a clone in which a key was saved in `config.toml`, and before going back to an older revision, read Decisions #014: keep a copy of that file outside the repository first.

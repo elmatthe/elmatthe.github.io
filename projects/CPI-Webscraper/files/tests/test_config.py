@@ -126,11 +126,49 @@ def test_verify_sees_a_key_that_is_only_staged(tmp_path, monkeypatch):
     example.write_text(blank, encoding='utf-8')
     (tmp_path / 'scripts/config-default.toml').write_text(TEMPLATE, encoding='utf-8')
     git('add', '.')
-    assert verify.example_is_blank_default() and verify.without_keys([EXAMPLE.name], [b'test-only-placeholder'])
+    assert verify.example_is_blank_default() and verify.with_a_key([EXAMPLE.name], [b'test-only-placeholder']) == []
     example.write_text(blank.replace('api_key = ""', 'api_key = "test-only-placeholder"'), encoding='utf-8')
     git('add', '.')
     example.write_text(blank, encoding='utf-8')
     assert not verify.example_is_blank_default()
-    assert not verify.without_keys([EXAMPLE.name], [b'test-only-placeholder'])
+    assert verify.with_a_key([EXAMPLE.name], [b'test-only-placeholder']) == [EXAMPLE.name]
     git('add', '.')
-    assert verify.example_is_blank_default() and verify.without_keys([EXAMPLE.name], [b'test-only-placeholder'])
+    assert verify.example_is_blank_default() and verify.with_a_key([EXAMPLE.name], [b'test-only-placeholder']) == []
+
+
+def test_verify_knows_a_key_by_its_form(tmp_path, monkeypatch):
+    # A new clone holds no key to compare with, and the release is checked in one.
+    import verify
+    monkeypatch.setattr(verify, 'ROOT', tmp_path)
+    git = lambda *args: subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True)
+    git('init', '-q')
+    note = tmp_path / 'note.md'
+    form = 'not1a2key' + '3x' * 11 + '9'  # 32 small letters and digits, as FRED gives out; in pieces, or this file would be reported
+    for text in (f'https://example.invalid/?api_key={form}&file_type=json', f'api_key = "{form}"', form):
+        note.write_text(text, encoding='utf-8')
+        git('add', '.')
+        note.write_text('taken out again, in the file only', encoding='utf-8')
+        assert verify.with_a_key(['note.md'], []) == ['note.md'], text
+        git('add', '.')
+        assert verify.with_a_key(['note.md'], []) == []
+        note.write_text(text, encoding='utf-8')
+        assert verify.with_a_key(['note.md'], []) == ['note.md'], 'in the file, not staged'
+    # A commit, a checksum and an identifier in capitals are no keys.
+    note.write_text(' '.join(('93a6aaa1c4' * 4, 'b4fdbc9e' * 8, 'A1B2C3D4' * 4)), encoding='utf-8')
+    git('add', '.')
+    assert verify.with_a_key(['note.md'], []) == []
+
+
+def test_verify_does_not_pass_what_it_cannot_read(tmp_path, monkeypatch):
+    import verify
+    monkeypatch.setattr(verify, 'ROOT', tmp_path)
+    git = lambda *args: subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout
+    git('init', '-q')
+    (tmp_path / 'note.md').write_text('nothing special', encoding='utf-8')
+    git('add', '.')
+    assert verify.with_a_key(['note.md'], [], tracked=['note.md']) == []
+    blob = git('rev-parse', ':note.md').strip()
+    lost = tmp_path / '.git' / 'objects' / blob[:2] / blob[2:]
+    lost.chmod(0o600)
+    lost.unlink()
+    assert verify.with_a_key(['note.md'], [], tracked=['note.md']) == ['note.md']

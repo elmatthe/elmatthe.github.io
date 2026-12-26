@@ -10,6 +10,10 @@ from bootstrap import requirements, IMPORTS
 from cpi_config import ROOT, SUPPORTED_IDS, load_config
 
 
+# What FRED gives out: 32 small letters and digits. A new clone holds no key to compare with, so the form has to do.
+FRED_KEY=re.compile(rb'(?<![0-9A-Za-z])[0-9a-z]{32}(?![0-9A-Za-z])')
+
+
 def git(*args):
     return subprocess.run(['git',*args],cwd=ROOT,capture_output=True,text=True)
 
@@ -21,8 +25,14 @@ def versions(name):
     return (path.read_bytes() if path.is_file() else None), (staged.stdout if staged.returncode==0 else None)
 
 
-def without_keys(names,keys):
-    return not any(data and key in data for name in names for data in versions(name) for key in keys)
+def with_a_key(names,keys,tracked=()):
+    """The files that hold one of these keys or anything of a key's form, as they are or as the next commit would have them.
+    A tracked file of which Git cannot show the staged version counts too: nobody knows what is in it."""
+    found=[]
+    for name in names:
+        here,staged=versions(name)
+        if (staged is None and name in tracked) or any(data and (FRED_KEY.search(data) or any(key in data for key in keys)) for data in (here,staged)): found.append(name)
+    return found
 
 
 def example_is_blank_default():
@@ -70,7 +80,8 @@ def main():
         key=obj.get('fred_api_key')
         if isinstance(key,str) and key.strip(): keys.append(key.strip().encode())
     except (OSError,ValueError,AttributeError): pass
-    record('credential values absent from publishable files',without_keys(files,keys))
+    held=with_a_key(files,keys,tracked)
+    record('credential values absent from publishable files'+(': '+', '.join(held) if held else ''),not held)
     allowed={'scripts','files','md-instructions','README.md','.gitignore','config.example.toml','Setup_and_Run-cpi-webscraper.bat'}
     # A tracked secret file is reported above, once.
     unexpected=sorted({Path(f).parts[0] for f in files if f not in secret_paths}-allowed)
