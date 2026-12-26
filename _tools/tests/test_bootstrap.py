@@ -23,7 +23,7 @@ import stat
 import subprocess
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath  # the pure ones for "another system": Python 3.11 makes no real path of one
 from types import SimpleNamespace
 
 import pytest
@@ -162,7 +162,7 @@ def test_macos_offers_python_tk_for_homebrew_python_without_tkinter(boot, monkey
     monkeypatch.setattr(module, "brew", lambda: "/opt/homebrew/bin/brew")
     monkeypatch.setattr(module, "ask_yes_no", lambda q: True)
     monkeypatch.setattr(module, "run_visible", lambda args: calls.append([str(a) for a in args]) or 0)
-    lacking = module.PythonCandidate(Path("/opt/homebrew/bin/python3.12"), (), (3, 12, 7), ("tkinter",))
+    lacking = module.PythonCandidate(PurePosixPath("/opt/homebrew/bin/python3.12"), (), (3, 12, 7), ("tkinter",))
     assert module.offer_python_install([lacking]) is True
     assert calls[0] == ["/opt/homebrew/bin/brew", "install", "python-tk@3.12"]
     calls.clear()
@@ -221,7 +221,7 @@ def test_the_longest_folder_path_is_the_one_every_file_still_fits_below(boot, mo
     monkeypatch.setattr(module.os, "name", "nt")
     room = 259 - 1 - module.LONGEST_INSTALLED_PATH
     for length, too_long in ((room, False), (room + 1, True), (230, True)):
-        monkeypatch.setattr(module, "REPO_ROOT", Path("C" * (length - 5) + "/tool"))
+        monkeypatch.setattr(module, "REPO_ROOT", PureWindowsPath("C" * (length - 5) + "/tool"))
         problem = module.path_problem()
         assert bool(problem) == too_long, length
         if too_long:
