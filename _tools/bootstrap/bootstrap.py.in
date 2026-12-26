@@ -177,7 +177,9 @@ def contained_env(*, scratch: bool = False) -> dict[str, str]:
     """Environment for child processes. With scratch=True (installs), temp files and
     the pip cache are redirected into this folder; read-only probes create nothing."""
     env = os.environ.copy()
-    env.update(PIP_DISABLE_PIP_VERSION_CHECK="1", PYTHONNOUSERSITE="1")
+    # Redirected output is read as UTF-8 here; in this PC's own code page pip could not even print a folder
+    # name with other characters, and would look damaged.
+    env.update(PIP_DISABLE_PIP_VERSION_CHECK="1", PYTHONNOUSERSITE="1", PYTHONIOENCODING="utf-8")
     if scratch:
         PIP_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         env.update(PIP_CACHE_DIR=str(PIP_CACHE_DIR))

@@ -145,6 +145,19 @@ def test_the_installers_own_error_is_shown(root,capsys):
     b.run_command([sys.executable,'-c','print("quiet when it works")'],root)
     assert capsys.readouterr().out==''
 
+def test_installer_output_may_name_a_folder_outside_this_pcs_code_page(root,monkeypatch,capsys):
+    for name in ('PYTHONUTF8','PYTHONIOENCODING'): monkeypatch.delenv(name,raising=False)
+    b.run_command([sys.executable,'-c',r'print("Outils \u6771\u4eac")'],root)  # as pip does with its own path
+    with pytest.raises(b.BootstrapError):
+        b.run_command([sys.executable,'-c',r'print("Outils \u6771\u4eac"); raise SystemExit(1)'],root)
+    assert 'Outils \u6771\u4eac' in capsys.readouterr().out
+
+@windows
+def test_a_folder_name_python_cannot_use_is_named(root,monkeypatch):
+    folder=root/'a;b'; (folder/'scripts').mkdir(parents=True)
+    monkeypatch.setattr(b,'run_command',lambda args,root: pytest.fail('nothing is started'))
+    with pytest.raises(b.BootstrapError,match='contains ";"'): b.new_environment(folder)
+
 def test_exit_code_of_a_crash_is_passed_on():
     assert [b.exit_code(c) for c in (0,2,7,0xC0000005)]==[0,2,7,-1073741819]
 

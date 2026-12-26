@@ -71,7 +71,7 @@ def scratch_environment(root):
     """Installer scratch files stay in this folder. pip cannot install from a temporary folder on a network
     path (\\\\server\\share, also behind a mapped drive letter), so there this PC's own is used."""
     folder = str(root)
-    env = {'PIP_CACHE_DIR': folder + r'\files\temp\pip'}
+    env = {'PIP_CACHE_DIR': folder + r'\files\temp\pip', 'PYTHONIOENCODING': 'utf-8'}
     if not folder.startswith('\\\\'):
         env.update(TEMP=folder + r'\files\temp\bootstrap', TMP=folder + r'\files\temp\bootstrap')
     return env
@@ -89,7 +89,7 @@ def run_command(args, root):
         contained(root/folder,root)
         (root/folder).mkdir(parents=True, exist_ok=True)
     result = subprocess.run([str(a) for a in args], cwd=root, env={**os.environ, **scratch_environment(root)},
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace',
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
                             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
     if result.returncode:
         # The installer runs without a window of its own; without these lines its reason would be lost.
@@ -106,6 +106,9 @@ def put_back(backup, root):
 
 def new_environment(root):
     """A new, empty .venv. Returns where the previous one was put aside, or None."""
+    if os.pathsep in str(root):
+        raise BootstrapError(f'The path of this folder contains "{os.pathsep}", and Python cannot create its environment there. '
+                             'Rename the folder without it and run the launcher again.')
     venv = root/'.venv'
     backup = None
     if Path(sys.prefix).resolve() == venv.resolve():
@@ -185,6 +188,8 @@ def main():
     if sys.argv[1:] not in ([], ['--check-only']):
         print('Usage: bootstrap.py [--check-only]')
         return 2
+    if hasattr(sys.stdout,'reconfigure'):
+        sys.stdout.reconfigure(errors='replace')  # a folder name outside this PC's code page must not stop a message
     missing = [name for name in PROGRAM_FILES if not (ROOT/'scripts'/name).is_file()]
     if missing:
         print(f'[bootstrap] scripts\\{missing[0]} is missing. Extract the whole ZIP again and keep the folder together.')

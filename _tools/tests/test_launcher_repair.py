@@ -78,7 +78,8 @@ def wheels(tmp_path_factory) -> Path:
 
 def launch(root: Path, wheels: Path, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess:
     """The launcher a user double-clicks: cmd.exe on Windows (quoted as Explorer does), bash elsewhere."""
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("PIP_")}
+    # Without PYTHONUTF8 and the like, as on a user's PC: redirected output then has the system's own code page.
+    environment = {k: v for k, v in os.environ.items() if not k.startswith(("PIP_", "PYTHON"))}
     environment.update(AI_BOOTSTRAP_TEST_MODE="1", AI_BOOTSTRAP_ASSUME_NO="1", PIP_NO_INDEX="1", PIP_FIND_LINKS=str(wheels), **env)
     if WINDOWS:
         command: object = f'cmd.exe /d /s /c ""{root}\\Setup_and_Run-synthetic-tool.bat" {" ".join(args)}"'
