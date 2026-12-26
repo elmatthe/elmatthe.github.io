@@ -201,10 +201,8 @@ with fewer prices it cannot be told from two columns.
 - Saving years: `V = max(0, V(1 + r) + C)`, contributions at year-end growing by g.
 - Retirement years: `V = V(1 + r) − W`, year-end withdrawals; `W` grows with inflation
   each year (so the pension is effectively indexed). Ruin when `V ≤ 0` (a plan ending at
-  exactly $0 fails); the path then stays at 0. A balance of at most a billionth of that year's
-  withdrawal (`V ≤ 10⁻⁹ W`) counts as 0: binary rounding leaves up to 4 × 10⁻¹³ W in plans that
-  end at exactly $0 (4,336 of them, up to 120 years, checked with fractions). One cent is more
-  than that for withdrawals up to 10 million a year.
+  exactly $0 fails); the path then stays at 0. Anything above $0 is not ruin, however small it
+  is beside the withdrawal. This is decided exactly: see "Zero, and what a number can hold".
 - **Success** = paths that never fail ÷ all paths. It is shown with one decimal, and with two
   when one would read 100.0% although a path failed, or 0.0% although one survived.
 - **Spending basis (new, opt-in):** *Retirement-year dollars* (default, unchanged): the
@@ -229,6 +227,49 @@ with fewer prices it cannot be told from two columns.
   streams (documented, not changed: hashing seeds would change published results).
 - One number grammar for both apps (ASCII decimal with optional exponent; no hex, NaN,
   Infinity, underscores or non-ASCII digits); the audit's 18 parsing probes match.
+
+**Zero, and what a number can hold.** Both engines calculate with binary numbers (IEEE doubles), in
+which 100 × 1.1 × 1.1 − 121 leaves 3 × 10⁻¹⁴ instead of 0. No fixed allowance separates such
+rounding from money:
+
+- A share of the withdrawal is money once the withdrawal is large. With a billionth of it,
+  1,000,000,000,500 less a withdrawal of 1,000,000,000,000 counted as $0 although $500 is left.
+- It is no limit for rounding either, because the return of every later year multiplies what has
+  gathered. Of 500 plans that spend exactly their return, whose balance therefore never changes,
+  66 were reported ruined within 120 years.
+
+So there is none, and `V ≤ 0` is decided in two steps:
+
+1. Each path carries the most by which rounding can have moved its balance:
+   `D = |1 + r| · D + 10⁻¹² · (the amounts of that year) + 10⁻³⁰⁰`. An operation is off by at most
+   2⁻⁵³ (1.1 × 10⁻¹⁶) of its result. A year has about ten of them, and the last withdrawal has gone
+   through up to 240 years of inflation, which makes at most 1.4 × 10⁻¹³. More is added for a pension
+   that is nearly as large as the spending, and for amounts near the smallest number there is
+   (5 × 10⁻³²⁴), which have hardly a digit. While `|V| > D`, V is on the same side of $0 as the exact
+   balance.
+2. Otherwise the path is worked out again without any rounding, in decimals as long as needed:
+   the inputs as they are typed, and the same draws. That balance decides. Every plan has an exact
+   answer in this way, so none is left as uncertain.
+
+10⁻¹² is not an allowance. A larger share only has more balances worked out again and changes no
+decision (tested with a million times as much).
+
+What a number can hold sets these limits:
+
+- **Amounts.** Below 10 trillion every cent is held with all its digits. Up to 2⁴⁶ (70.4 trillion)
+  neighbouring numbers are less than a cent apart, so each cent still has its own. From there to
+  the largest input (10¹⁵) they are 1.6 to 12.5 cents apart. An input that says more than its number
+  holds is therefore kept as text (up to 400 digits): it decides as typed and is listed as typed in
+  the exports. 999,999,999,999,999.99 less 999,999,999,999,999.98 leaves a cent.
+- **Balances shown** (percentiles, charts, exports) stay binary numbers; the exact one replaces them
+  only where it was needed. In the 500 plans above they were off by up to 0.01% where the return
+  is over 30%, and by less than a millionth otherwise. Whether they are above $0 is exact all the same.
+- **Draws.** The decision is exact for the draws of the run. Those of the two apps can differ in the
+  last digit (see "Random numbers"), so a balance within about 10⁻¹⁵ of the withdrawal could in theory
+  be decided differently on the page and on the desktop. No such path has been seen.
+
+Checked in both engines against exact fractions (`test_monte_carlo_reference.py`): plans that end at,
+just above and just below $0, at sizes from the smallest number to 10¹⁵.
 
 ## 4. CPI Web Scraper (desktop v0.4.0 and web app)
 

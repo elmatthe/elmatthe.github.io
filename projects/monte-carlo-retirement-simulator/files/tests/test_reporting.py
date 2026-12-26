@@ -367,6 +367,28 @@ def test_the_workbook_shows_a_very_low_withdrawal_rate_as_such(tmp_path):
         assert shown(cell) == (text or withdrawal_rate_text(result.safe_withdrawal_rate))
 
 
+def test_an_amount_that_a_number_cannot_hold_is_used_and_reported_as_typed(tmp_path):
+    """999,999,999,999,999.99 is 1e15 as a number. One cent is left of a portfolio of 1e15, and
+    the report says what was typed: with the rounded amount nothing would be left."""
+    from dataclasses import replace
+    pytest.importorskip("openpyxl")
+    pytest.importorskip("matplotlib")
+    once = dict(annualContribution="0", yearsToRetirement="1", yearsInRetirement="1", expectedReturn="0", volatility="0", inflation="0", pensionIncome="0", simulations="1")
+    inputs = parse(currentPortfolio="1000000000000000", annualSpending=" 999999999999999.99 ", **once)
+    assert inputs.annual_spending == 1e15 and inputs.typed == {"annual_spending": "999999999999999.99"}
+    result = run_monte_carlo(inputs)
+    assert result.failed_simulations == 0 and result.median_final_value == 0.01
+    write_csv_export(tmp_path / "r.csv", result, inputs)
+    listed = next(r for r in csv.reader((tmp_path / "r.csv").open(encoding="utf-8-sig")) if r and r[0] == "Inputs")
+    assert {"currentPortfolio=1000000000000000", "annualSpending=999999999999999.99", "expectedReturn=0"} <= set(listed)
+    cells = summary_cells(write_excel_report(inputs, result, tmp_path / "r.xlsx"))
+    assert cells["Annual retirement spending (as entered)"].value == "999999999999999.99" and cells["Current portfolio"].value == 1e15
+    # What was typed belongs to that number only, and an ordinary amount is the number.
+    assert run_monte_carlo(replace(inputs, annual_spending=999999999999000.0)).median_final_value == 1000
+    assert parse(annualSpending=" 60000.00 ", expectedReturn="+7.", volatility="1.2e1").typed == {}
+    assert parse(contributionGrowth="1e-999999999", inflation="0." + "0" * 5000 + "1").typed == {}
+
+
 def test_report_and_csv_when_todays_dollars_exceed_the_range_of_a_number(tmp_path):
     """Inflation -99% over 240 years: 0.01^year becomes 0. The report is written; the values
     that cannot be given in today's dollars are n/a, the others are there."""

@@ -7,7 +7,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from monte_carlo.core import run_monte_carlo, validate_simulation_inputs
+from monte_carlo.core import parse_raw_inputs, run_monte_carlo, validate_simulation_inputs
 from monte_carlo.models import SimulationInputs, ValidationError
 
 
@@ -95,6 +95,25 @@ def test_simulation_count_bounds():
         validate_simulation_inputs(_inputs(simulations=0), error_type=ValidationError)
     with pytest.raises(ValidationError):
         validate_simulation_inputs(_inputs(simulations=10001), error_type=ValidationError)
+
+
+@pytest.mark.parametrize("portfolio, spending, left", [
+    ("1000000000500", "1000000000000", 500.0), ("1000000000001", "1000000000000", 1.0), ("1000000001001", "1000000000000", 1001.0),
+    ("1000000000000", "1000000000000", 0.0), ("999999999999", "1000000000000", 0.0),
+    ("1000000000000000", "999999999999999.875", 0.125),  # the largest amount and the number below it
+])
+def test_any_balance_above_zero_is_success_and_zero_is_ruin(portfolio, spending, left):
+    """However small it is beside the withdrawal. One saving and one retirement year, no return."""
+    plan = dict(annual_contribution=0.0, years_to_retirement=1, years_in_retirement=1, expected_return=0.0, volatility=0.0,
+                inflation_rate=0.0, pension_income=0.0, simulations=3, seed=1)
+    for inputs in (
+        _inputs(current_portfolio=float(portfolio), annual_spending=float(spending), **plan),
+        parse_raw_inputs(dict(currentPortfolio=portfolio, annualContribution="0", contributionGrowth="0", yearsToRetirement="1", yearsInRetirement="1",
+                              expectedReturn="0", volatility="0", inflation="0", annualSpending=spending, pensionIncome="0", simulations="3"), seed=1),
+    ):
+        result = run_monte_carlo(inputs)
+        assert (result.failed_simulations, result.success_probability) == ((0, 100.0) if left else (3, 0.0))
+        assert result.median_final_value == left and result.median_ruin_year == (None if left else 1)
 
 
 def test_every_package_the_program_needs_is_pinned():

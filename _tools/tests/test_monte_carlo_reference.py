@@ -8,6 +8,8 @@
 - a two-year case whose probability of success is a one-dimensional integral (scipy),
   checking that the seeded generator gives the right distribution end to end;
 - plans that end at exactly $0 by exact fractions, and the same plans with a cent left;
+- balances just above, at and just below $0 of any size, and plans whose rounding grows every
+  year, against the documented model in fractions of the amounts as they were typed (P03-R1-01);
 - figures that are undefined or cannot be represented, which are never shown as 0.
 """
 from __future__ import annotations
@@ -18,7 +20,7 @@ import random
 import shutil
 import subprocess
 import sys
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
 
@@ -334,6 +336,180 @@ def test_a_balance_of_zero_fails_even_in_a_year_without_a_withdrawal():
     assert [float(v) for v in d.p50] == [band["p50"] for band in b["bands"]] == [100, 100, 50, 0, 0]
     assert d.success_probability == b["summary"]["successProbability"] == 0
     assert d.median_ruin_year == b["summary"]["medianRuinYear"] == 2
+
+
+# ------------------------------------------------------------ just above $0, at $0 and just below (P03-R1-01)
+def exact_outcome(raw: dict, draws=()) -> tuple[Fraction, int | None]:
+    """The documented model without any rounding: the final balance and the retirement year of ruin.
+    Inputs are the decimals typed, a draw is the number as it is written; no draws: volatility 0."""
+    n, m = int(raw["yearsToRetirement"]), int(raw["yearsInRetirement"])
+    mean, deviation, saved, index = (Fraction(raw[k]) / 100 for k in ("expectedReturn", "volatility", "contributionGrowth", "inflation"))
+    returns = [mean + deviation * Fraction(repr(z)) for z in draws] or [mean] * (n + m)
+    first = (Fraction(raw["annualSpending"]) - Fraction(raw["pensionIncome"])) * ((1 + index) ** n if raw.get("spendingBasis") == "today" else 1)
+    value = Fraction(raw["currentPortfolio"])
+    for k in range(n):
+        value = max(Fraction(0), value * (1 + returns[k]) + Fraction(raw["annualContribution"]) * (1 + saved) ** k)
+    for k in range(m):
+        value = value * (1 + returns[n + k]) - first * (1 + index) ** k
+        if value <= 0:
+            return Fraction(0), k + 1
+    return value, None
+
+
+def in_both_engines(cases: list[tuple[dict, list | None]]):
+    """[(inputs as text, the draws of its one path or None)] -> (inputs, draws, [(failed, year of ruin, final balance) per engine]).
+    Both engines read the text themselves, as the page and the window hand it to them."""
+    browser = run_js([{"raw": raw, **({"seed": 1} if z is None else {"z": z})} for raw, z in cases])
+    for (raw, z), b in zip(cases, browser):
+        assert "error" not in b, (raw, b)
+        draws = iter(z or [])
+        inputs = mc_core.parse_raw_inputs(raw, workbook_path=Path("unused.xlsx"), seed=1)
+        d = mc_core.run_monte_carlo(inputs, normal=None if z is None else lambda: next(draws))
+        s = b["summary"]
+        yield raw, z or [], [(s["failedRuns"], s["medianRuinYear"], s["medianFinal"]["nominal"]), (d.failed_simulations, d.median_ruin_year, d.median_final_value)]
+
+
+def test_what_is_left_decides_however_small_it_is_beside_the_withdrawal():
+    """One saving and one retirement year without a return: exactly `left` remains. An allowance
+    that grows with the withdrawal erased up to $1,000 at a trillion a year."""
+    cases = []
+    for size in ("100", "1000000", "10000000000", "1000000000000", "10000000000000", "1000000000000000"):
+        for left in ("0.01", "1", "10", "50.5", "0", "-0.01", "-1"):
+            held, spent = Decimal(size) + min(Decimal(left), 0), Decimal(size) - max(Decimal(left), 0)
+            cases.append((dict(certain_plan(str(held), "0", 1, 1, "0", "0", str(spent)), simulations="1"), None))
+    # The cases of the review: 500, 1, 0 and 1,001 left of a trillion.
+    cases += [(dict(certain_plan(str(10 ** 12 + left), "0", 1, 1, "0", "0", str(10 ** 12)), simulations="1"), None) for left in (500, 1, 0, 1001)]
+    wrong = []
+    for raw, _, got in in_both_engines(cases):
+        left = Decimal(raw["currentPortfolio"]) - Decimal(raw["annualSpending"])
+        for failed, year, final in got:
+            # A balance is a binary number: right to the step between two of them at this size.
+            close_enough = abs(final - float(max(left, 0))) <= math.ulp(float(raw["annualSpending"]))
+            if (failed, year) != ((0, None) if left > 0 else (1, 1)) or not close_enough or (final > 0) != (left > 0):
+                wrong.append((raw["currentPortfolio"], raw["annualSpending"], str(left), failed, final))
+    assert not wrong, f"{len(wrong)} of {2 * len(cases)}: {wrong[:5]}"
+
+
+def test_rounding_that_grows_every_year_does_not_decide():
+    """The return of each year is spent, so the balance stays the same for 120 years. In binary
+    numbers it does not: a first error of 1e-14 grows by the return, at 40% to 100 dollars. That is
+    noticed before it can decide; the balance itself is right to a thousandth here, no better."""
+    cases = []
+    for expected, start, contribution, spending, stays in [
+        ("40", "50", "30.05", "40.02", "100.05"), ("40", "0.1", "0.035", "0.07", "0.175"), ("50", "100000", "49999.98", "99999.99", "199999.98"),
+        ("60", "100", "45.75", "123.45", "205.75"), ("80", "25", "5.0125", "40.01", "50.0125"), ("100", "20", "0.01", "40.01", "40.01"),
+        ("100", "20", "0.02", "40.02", "40.02"), ("100", "49999", "1.99", "99999.99", "99999.99"),
+    ]:
+        cases.append((dict(certain_plan(start, contribution, 1, 120, expected, "0", spending), simulations="1"), None))
+        assert exact_outcome(cases[-1][0]) == (Fraction(stays), None)
+    for raw, _, got in in_both_engines(cases):
+        final = float(exact_outcome(raw)[0])
+        for failed, year, value in got:
+            assert (failed, year) == (0, None) and math.isclose(value, final, rel_tol=1e-3), (raw, failed, year, value)
+
+
+def close_calls(count: int):
+    """Plans of all kinds whose portfolio is the amount that just lasts, rounded to a number of
+    decimals and moved by up to three of its last digits: the last balance is just above or below
+    $0, often by less than binary numbers can tell. With and without volatility (then with draws)."""
+    rng = random.Random(20261226)
+    while count:
+        n, m = rng.choice([1, 1, 2, 5, 20, 60, 120]), rng.choice([1, 2, 3, 10, 30, 75, 120])
+        size = 10 ** rng.uniform(0, 14)
+        raw = dict(currentPortfolio="1", annualContribution=rng.choice(["0", f"{size * rng.random() / n:.2f}"]), contributionGrowth=rng.choice(["0", "2.5", "-3", "7.25"]),
+                   yearsToRetirement=str(n), yearsInRetirement=str(m), expectedReturn=rng.choice(["0", "7", "-2.5", "4.35", "12", "40", "-60", "100"]),
+                   volatility=rng.choice(["0", "0", "12", "0.0000000001", "35.5"]), inflation=rng.choice(["0", "2.5", "-1", "9.99", "-50", "40"]),
+                   annualSpending=f"{size:.2f}", pensionIncome=rng.choice(["0", f"{size * 0.3:.2f}"]), simulations="1", spendingBasis=rng.choice(["retirement", "today"]))
+        z = [rng.gauss(0, 1) for _ in range(n + m)] if raw["volatility"] != "0" else None
+        # The final balance is a + b x portfolio while nothing is floored: two runs give a and b. Here
+        # 80 digits are enough; what a plan comes to is worked out in fractions afterwards.
+        percent = {k: Decimal(raw[k]) / 100 for k in ("expectedReturn", "volatility", "contributionGrowth", "inflation")}
+        ends = []
+        for value in (Decimal(0), Decimal(1)):
+            contribution, withdrawal = Decimal(raw["annualContribution"]), Decimal(raw["annualSpending"]) - Decimal(raw["pensionIncome"])
+            if raw["spendingBasis"] == "today":
+                withdrawal *= (1 + percent["inflation"]) ** n
+            for k in range(n + m):
+                value *= 1 + percent["expectedReturn"] + (percent["volatility"] * Decimal(repr(z[k])) if z else 0)
+                if k < n:
+                    value, contribution = value + contribution, contribution * (1 + percent["contributionGrowth"])
+                else:
+                    value, withdrawal = value - withdrawal, withdrawal * (1 + percent["inflation"])
+            ends.append(value)
+        growth = ends[1] - ends[0]
+        if growth <= 0 or not 1 <= -ends[0] / growth < 10 ** 15:
+            continue
+        digits = rng.choice([2, 2, 4, 8, 12])
+        portfolio = round(-ends[0] / growth * 10 ** digits) + rng.randint(-3, 3)
+        if not 0 < portfolio <= 10 ** (15 + digits):
+            continue
+        raw["currentPortfolio"] = str(Decimal(portfolio).scaleb(-digits))
+        count -= 1
+        yield raw, z
+
+
+def test_close_calls_of_all_kinds_are_decided_as_in_fractions():
+    with localcontext() as context:
+        context.prec = 80
+        cases = list(close_calls(600))
+    wrong, tiny, survived = [], 0, 0
+    for raw, z, got in in_both_engines(cases):
+        final, ruin = exact_outcome(raw, z)
+        survived += ruin is None
+        tiny += ruin in (None, int(raw["yearsInRetirement"])) and abs(final) < Fraction(raw["annualSpending"]) / 10 ** 12
+        for engine, (failed, year, value) in zip(("browser", "desktop"), got):
+            if (failed, year) != ((0, None) if ruin is None else (1, ruin)) or (value > 0) != (final > 0):
+                wrong.append((engine, raw, float(final), ruin, failed, year, value))
+    assert not wrong, f"{len(wrong)} of {2 * len(cases)}: {wrong[:2]}"
+    assert survived > 150 and len(cases) - survived > 150 and tiny > 100, (survived, tiny)  # the cases are as close as they are meant to be
+
+
+@pytest.mark.parametrize("raw, z, almost", [
+    # Everything is lost while saving (-160%), so the balance starts again at $0: 50; 50 x 1.1 - 55.
+    (dict(certain_plan("100", "50", 2, 1, "10", "0", "55"), volatility="10"), [-17, 0, 0], dict(annualSpending="54.9999999999999")),
+    # A loss of more than everything beside the only contribution: 1,000,000.1 x -0.1 + 100,000.02 is
+    # 0.01. The rounding of that sum grows by 40% a year for 60 years.
+    (dict(certain_plan("1000000.1", "100000.02", 60, 1, "40", "0", f"{14 ** 60}e-62"), contributionGrowth="-100", volatility="50"), [-3] + [0] * 60, dict(annualSpending=f"{14 ** 60 - 1}e-62")),
+    # -99.99999% leaves 0.0000001, as a binary number 0.00000010000000006: of the balance while saving and
+    # in retirement, of a withdrawal in today's dollars, of the contribution after everything was lost.
+    (dict(certain_plan("1000000000", "0", 1, 1, "0", "0", "100"), volatility="100"), [-0.9999999, 0], dict(annualSpending="99.99999999")),
+    (dict(certain_plan("1000000000", "0", 1, 1, "0", "0", "100"), volatility="100"), [0, -0.9999999], dict(annualSpending="99.99999999")),
+    (dict(certain_plan("100", "0", 1, 1, "0", "-99.99999", "1000000000"), spendingBasis="today"), None, dict(currentPortfolio="100.00000001")),
+    (dict(certain_plan("1", "1000000000", 3, 1, "0", "0", "0.00001"), contributionGrowth="-99.99999", volatility="100"), [0, -2, 0, 0], dict(annualSpending="0.00000999999999")),
+    # A pension of nearly all the spending: 0.1 is left to pay, as binary numbers 0.09997.
+    (dict(certain_plan("0.1", "0", 1, 1, "0", "0", "1000000000000.1"), pensionIncome="1000000000000"), None, dict(currentPortfolio="0.1000000000001")),
+    # The smallest numbers there are have hardly a digit: 2e-323 stays 2e-323 at 10% a year, where it
+    # should be 2.756e-319 after 100 years.
+    (certain_plan("2e-323", "0", 99, 1, "10", "0", "2.8e-319"), None, dict(annualSpending="2.7e-319")),
+    # 5e-324 is 4.94e-324 as a number, which is still a hundredth when it has doubled for 120 years:
+    # 5e-324 x (2^120 - 1) is 6.646e-288, to be paid here and saved in the next plan.
+    (certain_plan("6.6e-288", "0", 1, 120, "0", "100", "5e-324"), None, dict(currentPortfolio="6.7e-288")),
+    (dict(certain_plan("5e-324", "5e-324", 120, 1, "0", "0", "6.7e-288"), contributionGrowth="100"), None, dict(annualSpending="6.6e-288")),
+    # What is left can be less than the smallest number, and is not $0.
+    (certain_plan("1", "0", 1, 1, "0", "0", "1"), None, dict(annualSpending="0." + "9" * 330)),
+])
+def test_nothing_left_is_ruin_and_almost_nothing_is_not(raw, z, almost):
+    raw = dict(raw, simulations="1")
+    for plan, left in ((raw, False), ({**raw, **almost}, True)):
+        final, ruin = exact_outcome(plan, z or ())
+        assert (final > 0, ruin) == ((True, None) if left else (False, int(raw["yearsInRetirement"])))
+        ((_, _, got),) = in_both_engines([(plan, z)])
+        assert [(failed, year, value > 0) for failed, year, value in got] == [(0, None, True) if left else (1, ruin, False)] * 2, (plan, got)
+
+
+def test_draws_decide_a_plan_that_would_end_at_exactly_zero():
+    """100 x 1.1 x 1.1 - 121 with volatility. Draws of 0 leave exactly $0: ruin. With a volatility of
+    1e-12 % the draws move the balance by about 1e-12 dollars, which decides as any amount does."""
+    raw = dict(certain_plan("100", "0", 1, 1, "10", "0", "121"), volatility="12", simulations="1")
+    exact_zero = [(raw, [0, 0]), (raw, [-0.0, 0.0]), (dict(raw, currentPortfolio="100.01"), [0, 0])]
+    assert [[g[0] for g in got] for _, _, got in in_both_engines(exact_zero)] == [[1, 1], [1, 1], [0, 0]]
+    raw = dict(raw, volatility="0.000000000001", simulations="400")
+    draw = reference_normal(3)
+    failed = sum(exact_outcome(raw, [draw() for _ in range(2)])[1] is not None for _ in range(400))
+    assert 150 < failed < 250
+    (b,) = run_js([{"raw": raw, "seed": 3}])
+    d = mc_core.run_monte_carlo(mc_core.parse_raw_inputs(raw, workbook_path=Path("unused.xlsx"), seed=3))
+    assert b["summary"]["failedRuns"] == d.failed_simulations == failed
 
 
 # ------------------------------------------------------------ undefined is not 0

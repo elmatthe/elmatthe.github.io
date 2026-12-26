@@ -12,7 +12,7 @@ monte-carlo:
   guide: /projects/monte-carlo-guide/
   zip: /projects/monte-carlo-retirement-simulator.zip
   zip_name: monte-carlo-retirement-simulator.zip
-  zip_size: 45 KB
+  zip_size: 47 KB
   launcher_windows: Setup_and_Run-monte-carlo-retirement-simulator.bat
   launcher_macos: Setup_and_Run-monte-carlo-retirement-simulator.command
 cpi:

@@ -16,6 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from monte_carlo.core import RAW_FIELDS
 from monte_carlo.deps import (
     Alignment,
     Font,
@@ -83,20 +84,7 @@ def js_number(value) -> str:
 
 
 def raw_input_pairs(inputs: SimulationInputs) -> list[tuple[str, float | int | str]]:
-    return [
-        ("currentPortfolio", inputs.current_portfolio),
-        ("annualContribution", inputs.annual_contribution),
-        ("contributionGrowth", inputs.contribution_growth_rate),
-        ("yearsToRetirement", inputs.years_to_retirement),
-        ("yearsInRetirement", inputs.years_in_retirement),
-        ("expectedReturn", inputs.expected_return),
-        ("volatility", inputs.volatility),
-        ("inflation", inputs.inflation_rate),
-        ("annualSpending", inputs.annual_spending),
-        ("pensionIncome", inputs.pension_income),
-        ("simulations", inputs.simulations),
-        ("spendingBasis", inputs.spending_basis),
-    ]
+    return [*((name, inputs.as_entered(field)) for name, field in RAW_FIELDS.items()), ("spendingBasis", inputs.spending_basis)]
 
 
 def workbook_risks(path: Path) -> list[str]:
@@ -211,8 +199,8 @@ def summary_rows(inputs: SimulationInputs, result: SimulationResult) -> list[tup
         ("Random seed", result.seed if result.seed is not None else "n/a", None),
         ("Random generator", result.rng, None),
         ("Simulations run", inputs.simulations, None),
-        ("Current portfolio", inputs.current_portfolio, "$#,##0.00"),
-        ("Annual contribution", inputs.annual_contribution, "$#,##0.00"),
+        ("Current portfolio", inputs.as_entered("current_portfolio"), "$#,##0.00"),
+        ("Annual contribution", inputs.as_entered("annual_contribution"), "$#,##0.00"),
         ("Contribution growth rate", inputs.contribution_growth_rate / 100.0, "0.00%"),
         ("Years to retirement", inputs.years_to_retirement, None),
         ("Years in retirement", inputs.years_in_retirement, None),
@@ -220,8 +208,8 @@ def summary_rows(inputs: SimulationInputs, result: SimulationResult) -> list[tup
         ("Volatility (standard deviation)", inputs.volatility / 100.0, "0.00%"),
         ("Inflation rate", inputs.inflation_rate / 100.0, "0.00%"),
         ("Spending and pension entered in", basis_label, None),
-        ("Annual retirement spending (as entered)", inputs.annual_spending, "$#,##0.00"),
-        ("CPP / OAS / Pension income (as entered)", inputs.pension_income, "$#,##0.00"),
+        ("Annual retirement spending (as entered)", inputs.as_entered("annual_spending"), "$#,##0.00"),
+        ("CPP / OAS / Pension income (as entered)", inputs.as_entered("pension_income"), "$#,##0.00"),
         ("Net withdrawal as entered", result.net_withdrawal_entered, "$#,##0.00"),
         ("Conversion to retirement-year dollars", factor_text, None),
         ("First-year net withdrawal (retirement-year dollars)", result.net_withdrawal, "$#,##0.00"),

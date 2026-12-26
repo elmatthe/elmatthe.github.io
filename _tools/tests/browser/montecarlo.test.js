@@ -118,6 +118,24 @@ const OUT = fs.mkdtempSync(path.join(os.tmpdir(), "mc-test-"));
   check(await tile(2) === "$0" && await tile(4) === "n/a" && /^Initial withdrawal rate \(%\),n\/a\r?$/m.test(fs.readFileSync(path.join(OUT, "undefined.csv"), "utf8")),
     `no withdrawal rate when the median at retirement is $0 (${await tile(4)}; also in the CSV)`);
 
+  // What is left decides, however small it is beside the withdrawal (P03-R1-01): 500 and 0 of a trillion, and a
+  // cent of 1e15, which a number cannot hold. The file lists the amounts as they were typed.
+  const plan = { annualContribution: "0", contributionGrowth: "0", yearsToRetirement: "1", yearsInRetirement: "1", expectedReturn: "0", volatility: "0", inflation: "0", pensionIncome: "0", simulations: "1" };
+  for (const [portfolio, spending, success, failed, final] of [
+    ["1000000000500", "1000000000000", "100.0%", "0 of 1", "500"], ["1000000000000", "1000000000000", "0.0%", "1 of 1", "0"], ["1000000000000000", "999999999999999.99", "100.0%", "0 of 1", "0.01"],
+  ]) {
+    for (const [field, value] of Object.entries({ ...plan, currentPortfolio: portfolio, annualSpending: spending })) await page.fill(`#mc-${field}`, value);
+    await runAndWait();
+    const [file] = await Promise.all([page.waitForEvent("download"), page.click("#mcExportCsv")]);
+    await file.saveAs(path.join(OUT, "left.csv"));
+    const text = fs.readFileSync(path.join(OUT, "left.csv"), "utf8").trim().split(/\r?\n/);
+    check(await tile(1) === success && await tile(5) === failed && text.at(-1).split(",")[3] === final && text.some(l => l.startsWith("Inputs,") && l.includes(`,annualSpending=${spending},`)),
+      `${portfolio} less ${spending}: ${final} left (${await tile(1)}, ${await tile(5)}, ${text.at(-1)})`);
+  }
+  await page.fill("#mc-yearsInRetirement", "25");
+  await page.fill("#mc-annualSpending", "30000");
+  await page.fill("#mc-pensionIncome", "18000");
+
   // A year count that a run refuses is not worked through by the live note (1e12 years would block the page for hours).
   await page.selectOption("#mc-spendingBasis", "today");
   const refused = "Enter inflation (-100% to 100%) and years to retirement (1 to 120) to convert today's dollars.";

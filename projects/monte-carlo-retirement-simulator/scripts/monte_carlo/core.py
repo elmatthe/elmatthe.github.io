@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import re
+from decimal import MAX_EMAX, MIN_EMIN, Context, Decimal, Inexact, InvalidOperation, localcontext
 
 from monte_carlo.deps import np, require_numpy
 from monte_carlo.models import (
@@ -21,7 +22,6 @@ from monte_carlo.models import (
     MAX_VOLATILITY_INPUT,
     MAX_YEARS_INPUT,
     RNG_NAME,
-    RUIN_TOLERANCE,
     SPENDING_BASES,
     TOTAL_LOSS_WARN,
     SimulationInputs,
@@ -31,6 +31,18 @@ from monte_carlo.models import (
 # One number grammar for both apps (engine.js NUMBER_PATTERN): optional sign, ASCII
 # digits with an optional decimal point, optional exponent.
 NUMBER_PATTERN = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", re.ASCII)
+NUMBER_PARTS = re.compile(r"[+-]?(\d*)\.?(\d*)(?:[eE]([+-]?\d+))?", re.ASCII)
+
+# Whether a balance is above $0 is decided exactly, never with an allowance: any share of a large
+# withdrawal is real money. Each path carries `doubt`, the most by which rounding can have moved its
+# balance; within it the path is worked out again in decimals (_exact_balance). ROUNDING is what a
+# year adds to the doubt, as a share of the amounts in it, and TINY covers numbers near the smallest
+# there are. Why that is ample, and why its size changes no result: engine.js, ROUNDING.
+ROUNDING = 1e-12
+TINY = 1e-300
+# Decimal arithmetic that raises an error rather than drop a digit. The longest plans with the
+# longest inputs need fewer than 200,000 digits.
+EXACT = Context(prec=1_000_000, Emax=MAX_EMAX, Emin=MIN_EMIN, traps=[Inexact, InvalidOperation])
 
 RAW_FIELDS = {
     "currentPortfolio": "current_portfolio",
@@ -63,12 +75,25 @@ def parse_number_text(text) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _exactly(x: float | str) -> Decimal:
+    """The decimal a number is shown as (0.1, not the binary fraction nearest to it), or what a text
+    says; one that is hundreds of digits long is no amount and stands for its number."""
+    text = x.strip() if isinstance(x, str) else repr(float(x))
+    whole, fraction, power = NUMBER_PARTS.fullmatch(text).groups()  # type: ignore[union-attr]
+    if len(whole) + abs(len(fraction) - float(power or 0)) > 400:
+        return _exactly(float(text))
+    return Decimal(text)
+
+
 def parse_raw_inputs(raw: dict, error_type=FieldError, **extra) -> SimulationInputs:
     """Text inputs keyed like the web app -> validated SimulationInputs.
 
     Same parsing order and messages as engine.js validateInputs. `extra` supplies
-    workbook_path, csv_path and seed.
+    workbook_path, csv_path and seed. `typed` keeps the text of the inputs that say more than
+    a number holds.
     """
+    typed: dict[str, str] = {}
+
     def fail(message: str, field: str):
         if error_type is FieldError:
             raise FieldError(message, field)
@@ -80,6 +105,9 @@ def parse_raw_inputs(raw: dict, error_type=FieldError, **extra) -> SimulationInp
         value = parse_number_text(raw.get(field))
         if value is None:
             fail(message, field)
+        text = str(raw[field]).strip()
+        if _exactly(text) != _exactly(value):  # type: ignore[arg-type]
+            typed[RAW_FIELDS[field]] = text
         return value  # type: ignore[return-value]
 
     def integer(field: str, message: str) -> int:
@@ -110,6 +138,7 @@ def parse_raw_inputs(raw: dict, error_type=FieldError, **extra) -> SimulationInp
         csv_path=extra.get("csv_path"),
         spending_basis=basis,
         seed=extra.get("seed"),
+        typed=typed,
     )
     validate_simulation_inputs(inputs, error_type=error_type)
     return inputs
@@ -280,6 +309,34 @@ def _percentile_sorted(values: list[float], q: float) -> float:
     return values[lo] if lo == hi else values[lo] * (1 - (idx - lo)) + values[hi] * (idx - lo)
 
 
+def _exact_balance(inputs: SimulationInputs, shocks: list[float], retire_year: int) -> float:
+    """The balance after this retirement year on the path with these draws, by the same model in
+    exact decimals and rounded once at the end: 0 for $0 or less, and never 0 for more."""
+    def given(name: str) -> Decimal:
+        return _exactly(inputs.as_entered(name))
+
+    with localcontext(EXACT):
+        mean = 1 + given("expected_return").scaleb(-2)
+        volatility = given("volatility").scaleb(-2)
+        growth = 1 + given("contribution_growth_rate").scaleb(-2)
+        inflation = 1 + given("inflation_rate").scaleb(-2)
+        value = given("current_portfolio")
+        contribution = given("annual_contribution")
+        withdrawal = given("annual_spending") - given("pension_income")
+        if inputs.spending_basis == "today":
+            for _ in range(inputs.years_to_retirement):
+                withdrawal *= inflation
+        for year, shock in enumerate(shocks[:inputs.years_to_retirement + retire_year]):
+            value *= mean + volatility * _exactly(shock)
+            if year < inputs.years_to_retirement:
+                value = max(value + contribution, Decimal(0))
+                contribution *= growth
+            else:
+                value -= withdrawal
+                withdrawal *= inflation
+        return max(float(value), math.ulp(0.0)) if value > 0 else 0.0
+
+
 def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
     """Run the two-phase (accumulation + decumulation) Monte Carlo simulation.
 
@@ -321,10 +378,16 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
     contrib_growth = inputs.contribution_growth_rate / 100.0
     inflation_rate = inputs.inflation_rate / 100.0
     draws = 0
+    certain: dict[int, float] = {}  # without volatility all paths are one: its exact balances by year
+    # The share by which rounding can move later contributions and withdrawals: engine.js, contributionRounding.
+    contribution_rounding = ROUNDING + 1e-320 / (inputs.annual_contribution or 1.0)
+    withdrawal_rounding = ROUNDING + (2.0 ** -52 * (inputs.annual_spending + inputs.pension_income) + 1e-320) / first["entered"]
 
     for sim_idx in range(inputs.simulations):
         portfolio = inputs.current_portfolio
         contribution = inputs.annual_contribution
+        doubt = 0.0
+        shocks: list[float] = []  # the draws of this path
         row = [0.0] * (total_years + 1)
         row[0] = portfolio
         ruined = False
@@ -332,8 +395,12 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
 
         for year in range(1, inputs.years_to_retirement + 1):
             draws += 1
-            annual_return = mean_return + volatility * normal()
-            portfolio = portfolio * (1.0 + annual_return) + contribution
+            shocks.append(normal())
+            shock = volatility * shocks[-1]
+            factor = 1.0 + (mean_return + shock)
+            doubt = (abs(factor) * doubt + ROUNDING * (portfolio + doubt) * (1.0 + abs(mean_return) + abs(shock))
+                     + contribution_rounding * (inputs.annual_contribution + contribution) + TINY)
+            portfolio = portfolio * factor + contribution
             if not math.isfinite(portfolio):
                 raise ValueError(
                     "Simulation produced non-finite values. "
@@ -341,6 +408,8 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
                 )
             # Accumulation can recover via future contributions, so only clamp negatives.
             if portfolio < 0:
+                if portfolio < -doubt:
+                    doubt = 0.0  # certainly nothing left: exactly $0
                 portfolio = 0.0
             row[year] = portfolio
             contribution *= 1.0 + contrib_growth
@@ -359,15 +428,27 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
                 continue
 
             draws += 1
-            annual_return = mean_return + volatility * normal()
-            portfolio = portfolio * (1.0 + annual_return) - retirement_withdrawal
+            shocks.append(normal())
+            shock = volatility * shocks[-1]
+            factor = 1.0 + (mean_return + shock)
+            doubt = (abs(factor) * doubt + ROUNDING * (portfolio + doubt) * (1.0 + abs(mean_return) + abs(shock))
+                     + withdrawal_rounding * (first["entered"] + retirement_withdrawal) + TINY)
+            portfolio = portfolio * factor - retirement_withdrawal
             if not math.isfinite(portfolio):
                 raise ValueError(
                     "Simulation produced non-finite values during retirement. "
                     "Reduce large input magnitudes and try again."
                 )
+            if abs(portfolio) <= doubt:
+                exact = certain.get(retire_year) if volatility == 0 else None
+                if exact is None:
+                    exact = certain[retire_year] = _exact_balance(inputs, shocks, retire_year)
+                # What was computed stays when it is right up to the rounding of this one subtraction.
+                if exact == 0 or portfolio <= 0 or abs(portfolio - exact) > 2.0 ** -50 * retirement_withdrawal:
+                    portfolio = exact
+                doubt = ROUNDING * (portfolio + retirement_withdrawal)
             # Retirement cannot recover after hitting zero; treat zero as failure.
-            if portfolio <= RUIN_TOLERANCE * retirement_withdrawal:
+            if portfolio <= 0:
                 portfolio = 0.0
                 ruined = True
                 ruin_year = retire_year

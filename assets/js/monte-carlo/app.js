@@ -6,7 +6,7 @@
 
 import {
   validateInputs, runSimulation, LIMITS, ValidationError, boxMuller, mulberry32, parseSeed, MAX_SEED,
-  firstYearWithdrawal, typicalGrowth, parseNumberText, successText, withdrawalRateText, SPENDING_BASES, ENGINE_VERSION, RNG_NAME,
+  firstYearWithdrawal, typicalGrowth, parseNumberText, asEntered, successText, withdrawalRateText, SPENDING_BASES, ENGINE_VERSION, RNG_NAME,
 } from "./engine.js";
 import { toCsv, downloadBlob, timestampSlug } from "../shared/export-files.js";
 
@@ -290,7 +290,7 @@ function init() {
       ["Initial withdrawal rate (%)", r.summary.swr ?? "n/a"],
       ["Spending basis", SPENDING_BASES[r.summary.spendingBasis]],
       ["First-year net withdrawal (retirement-year dollars)", r.summary.netWithdrawal],
-      ["Inputs", ...FIELDS.map(f => `${f}=${r.inputs[f]}`), `spendingBasis=${r.inputs.spendingBasis}`],
+      ["Inputs", ...FIELDS.map(f => `${f}=${asEntered(r.inputs, f)}`), `spendingBasis=${r.inputs.spendingBasis}`],
       ["Random seed", state.seed],
       ["Random generator", RNG_NAME],
       ["Engine version", ENGINE_VERSION],

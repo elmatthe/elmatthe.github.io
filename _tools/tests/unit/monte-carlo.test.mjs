@@ -135,6 +135,38 @@ test("draw count: ruined paths stop drawing, and the summary reports how many dr
   assert.equal(used, 4 * (30 + 1));
 });
 
+// One saving and one retirement year without a return: what is left is the portfolio less the spending.
+const ONCE = { ...BASE, annualContribution: 0, yearsToRetirement: 1, yearsInRetirement: 1, expectedReturn: 0, volatility: 0, inflation: 0, pensionIncome: 0, simulations: 1 };
+const left = (currentPortfolio, annualSpending, more = {}) => { const s = run({ ...ONCE, currentPortfolio, annualSpending, ...more }).summary; return [s.successProbability, s.failedRuns, s.medianFinal.nominal]; };
+
+test("any balance above $0 is success, however small beside the withdrawal; $0 and less is ruin (P03-R1-01)", () => {
+  assert.deepEqual(left(1000000000500, 1000000000000), [100, 0, 500]);
+  assert.deepEqual(left(1000000000001, 1000000000000), [100, 0, 1]);
+  assert.deepEqual(left(1000000001001, 1000000000000), [100, 0, 1001]);
+  assert.deepEqual(left(1000000000000, 1000000000000), [0, 1, 0]);
+  assert.deepEqual(left(999999999999, 1000000000000), [0, 1, 0]);
+  // The largest amount, and the number below it: 1/8 less.
+  for (const spending of [999999999999999.875, "999999999999999.875"]) assert.deepEqual(left(1e15, spending), [100, 0, 0.125]);
+  assert.deepEqual(left(999999999999999.875, 1e15), [0, 1, 0]);
+  // 100 x 1.1 x 1.1 is 121; in binary numbers it is 3e-14 more.
+  assert.deepEqual(left(100, 121, { expectedReturn: 10 }), [0, 1, 0]);
+  assert.equal(left(100, 120.99, { expectedReturn: 10 })[0], 100);
+  assert.equal(left(100, 121.01, { expectedReturn: 10 })[0], 0);
+});
+
+test("an input with more digits than a number holds is kept as typed, and decides as typed (P03-R1-01)", () => {
+  const typed = text => E.validateInputs({ ...ONCE, annualSpending: text }).typed;
+  for (const text of ["60000", " 60000.00 ", "6e4", "+60000.", "0060000", "0.1", ".7", "5.", "1.5E-2", "208229.64865671168", 60000, 0.1]) assert.equal(typed(text), undefined, `${text}: the number is what was typed`);
+  const inputs = E.validateInputs({ ...ONCE, currentPortfolio: "1000000000000000", annualSpending: " 999999999999999.99 " });
+  assert.deepEqual([inputs.annualSpending, inputs.typed], [1e15, { annualSpending: "999999999999999.99" }], "a number has no cents at this size");
+  const summary = changed => E.runSimulation({ ...inputs, ...changed }, { normal: () => 0 }).summary;
+  assert.deepEqual([summary({}).failedRuns, summary({}).medianFinal.nominal], [0, 0.01]);
+  assert.deepEqual(left("999999999999999.99", "1000000000000000"), [0, 1, 0]);
+  assert.deepEqual([summary({ annualSpending: 999999999999000 }).medianFinal.nominal, summary({ currentPortfolio: 999999999999999 }).failedRuns], [1000, 1], "what was typed belongs to that number only");
+  // Too long or too small to be an amount: read as the number, at once.
+  for (const text of ["1e-999999999", `0.${"0".repeat(5000)}1`]) assert.equal(E.validateInputs({ ...ONCE, contributionGrowth: text }).typed, undefined);
+});
+
 test("success reads 100.0% only when no path failed and 0.0% only when every path did", () => {
   for (const total of [1, 2, 3, 500, 1999, 2000, 9999, E.LIMITS.maxSimulations]) {
     for (let failed = 0; failed <= total; failed += 1) {

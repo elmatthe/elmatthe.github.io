@@ -7,7 +7,7 @@
 //   retirement:   value = value x (1 + r) - withdrawal (year-end); the first-year
 //                 withdrawal is spending - pension income in retirement-year dollars and
 //                 grows with inflation each year; reaching 0 or less is a failure (ruin,
-//                 see RUIN_TOLERANCE) and the path stays at 0;
+//                 decided exactly: see ROUNDING) and the path stays at 0;
 //   r ~ Normal(expected return, volatility): the expected return is the ARITHMETIC mean
 //       of simple annual returns, drawn independently once per simulated year.
 // Spending basis: "retirement" (default, the original behaviour) means spending and
@@ -36,10 +36,19 @@ export const SPENDING_BASES = {
 };
 export const DEFAULT_SPENDING_BASIS = "retirement";
 
-// A balance below this share of the year's withdrawal counts as $0. It is not money but the
-// rounding of binary numbers: 100 x 1.1 x 1.1 - 121 leaves 3e-14, and the plans of 120 years
-// that were checked leave up to 4e-13 of a withdrawal.
-export const RUIN_TOLERANCE = 1e-9;
+// Whether a balance is above $0 is decided exactly, never with an allowance: any share of a large
+// withdrawal is real money. Binary numbers are off by a little (100 x 1.1 x 1.1 - 121 gives 3e-14
+// instead of 0) and in some plans by a lot, because the return of every later year multiplies an
+// error. So each path carries `doubt`, the most by which rounding can have moved its balance. Beyond
+// that the sign is certain; within it the path is worked out again in decimals (exactBalance).
+//
+// ROUNDING is what a year adds to the doubt, as a share of the amounts in it. Each operation is off
+// by 2^-53 (1.1e-16) of its result at most, and there are about ten of them; the withdrawal of the
+// last year has gone through up to 240 years of inflation, which makes at most 1.4e-13. The size is
+// no limit for a balance: a larger one has more of them worked out again and changes no result.
+// TINY is added because numbers near the smallest there are (1e-308) are rounded by more than that.
+const ROUNDING = 1e-12;
+const TINY = 1e-300;
 
 // Warning thresholds (shared with the desktop program).
 export const HIGH_VOLATILITY = 30;
@@ -67,15 +76,32 @@ export function parseNumberText(text) {
   return Number.isFinite(value) ? value : null;
 }
 
+// Exact decimals: { n, k } is n / 10^k with a BigInt n. A number stands for the decimal it is shown
+// as (0.1, not the binary fraction nearest to it) and a text for what it says; one that is hundreds
+// of digits long is no amount and stands for its number.
+function exactly(x) {
+  const [, sign, whole, fraction, power = "0"] = /^([+-]?)(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i.exec(String(x).trim());
+  const k = fraction.length - Number(power);
+  if (whole.length + Math.abs(k) > 400) return exactly(Number(x));
+  const n = BigInt(whole + fraction) * (sign === "-" ? -1n : 1n);
+  return k < 0 ? { n: n * 10n ** BigInt(-k), k: 0 } : { n, k };
+}
+const times = (a, b) => ({ n: a.n * b.n, k: a.k + b.k });
+const plus = (a, b) => (a.k < b.k ? plus(b, a) : { n: a.n + b.n * 10n ** BigInt(a.k - b.k), k: a.k });
+const minus = (a, b) => plus(a, { n: -b.n, k: b.k });
+
 // `raw` values are strings or numbers keyed as in LABELS plus contributionGrowth,
 // expectedReturn, volatility, inflation (percent), yearsToRetirement,
 // yearsInRetirement, simulations and the optional spendingBasis.
-// Returns numeric inputs with rates as percent.
+// Returns numeric inputs with rates as percent, and in `typed` the text of those that say more
+// than a number holds (it has no cents from 70 trillion on); without any there is no `typed`.
 export function validateInputs(raw) {
   const fail = (message, field) => { throw new ValidationError(message, field); };
+  const typed = {};
   const number = (field, message) => {
     const value = parseNumberText(raw[field]);
     if (value === null) fail(message, field);
+    if (minus(exactly(raw[field]), exactly(value)).n !== 0n) typed[field] = String(raw[field]).trim();
     return value;
   };
   const integer = (field, message) => {
@@ -118,6 +144,7 @@ export function validateInputs(raw) {
   if (inputs.pensionIncome >= inputs.annualSpending) {
     fail("CPP/OAS/Pension income must be less than annual retirement spending. If pension income fully covers spending, simulation is not required.", "pensionIncome");
   }
+  if (Object.keys(typed).length) inputs.typed = typed;
   return inputs;
 }
 
@@ -257,6 +284,40 @@ export const MODEL_NOTE = "Annual return ~ Normal(arithmetic expected return, vo
   + "ruin when the balance reaches 0 or less in retirement; withdrawal grows with inflation; "
   + "real = nominal / (1 + inflation)^year; percentiles by linear interpolation.";
 
+// An input as it was typed when that is more than its number (`typed`), else the number.
+export function asEntered(inputs, field) {
+  const text = inputs.typed?.[field];
+  return text !== undefined && Number(text) === inputs[field] ? text : inputs[field];
+}
+
+// The balance after retirement year `r` on the path with these draws, by the same model in exact
+// decimals and rounded once at the end: 0 for $0 or less, and never 0 for more.
+function exactBalance(inputs, shocks, r) {
+  const input = field => exactly(asEntered(inputs, field));
+  const percent = field => { const { n, k } = input(field); return { n, k: k + 2 }; };
+  const one = exactly(1);
+  const mean = plus(one, percent("expectedReturn"));
+  const vol = percent("volatility");
+  const growth = plus(one, percent("contributionGrowth"));
+  const inflation = plus(one, percent("inflation"));
+  let value = input("currentPortfolio");
+  let contribution = input("annualContribution");
+  let withdrawal = minus(input("annualSpending"), input("pensionIncome"));
+  if (inputs.spendingBasis === "today") for (let y = 0; y < inputs.yearsToRetirement; y += 1) withdrawal = times(withdrawal, inflation);
+  for (let y = 0; y < inputs.yearsToRetirement + r; y += 1) {
+    value = times(value, plus(mean, times(vol, exactly(shocks[y]))));
+    if (y < inputs.yearsToRetirement) {
+      value = plus(value, contribution);
+      if (value.n < 0n) value = exactly(0);
+      contribution = times(contribution, growth);
+    } else {
+      value = minus(value, withdrawal);
+      withdrawal = times(withdrawal, inflation);
+    }
+  }
+  return value.n > 0n ? Math.max(Number(`${value.n}e-${value.k}`), Number.MIN_VALUE) : 0;
+}
+
 export function runSimulation(inputs, { normal = boxMuller() } = {}) {
   const years = inputs.yearsToRetirement + inputs.yearsInRetirement;
   const mean = inputs.expectedReturn / 100;
@@ -270,15 +331,30 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
   const atRetirement = new Float64Array(inputs.simulations);
   const ruinYears = [];
   let draws = 0;
+  const shocks = new Float64Array(years); // the draws of the current path
+  const certain = []; // without volatility all paths are one: its exact balances by year
+  const exactAt = r => (vol === 0 ? certain[r] ??= exactBalance(inputs, shocks, r) : exactBalance(inputs, shocks, r));
+  // The share by which rounding can move the contributions and withdrawals of later years. It is larger for a
+  // withdrawal that is a small difference of two amounts, and for amounts near the smallest number there is
+  // (5e-324): 1e-320 is more than 240 years round those by.
+  const contributionRounding = ROUNDING + 1e-320 / (inputs.annualContribution || 1);
+  const withdrawalRounding = ROUNDING + (Number.EPSILON * (inputs.annualSpending + inputs.pensionIncome) + 1e-320) / first.entered;
 
   for (let sim = 0; sim < inputs.simulations; sim += 1) {
     let value = inputs.currentPortfolio;
     let contribution = inputs.annualContribution;
+    let doubt = 0;
     byYear[0][sim] = value;
     for (let y = 1; y <= inputs.yearsToRetirement; y += 1) {
       draws += 1;
-      value = finiteOrThrow(value * (1 + (mean + vol * normal())) + contribution, "Simulation produced non-finite values. Reduce large input magnitudes and try again.");
-      if (value < 0) value = 0;
+      const shock = vol * (shocks[y - 1] = normal());
+      const factor = 1 + (mean + shock);
+      doubt = Math.abs(factor) * doubt + ROUNDING * (value + doubt) * (1 + Math.abs(mean) + Math.abs(shock)) + contributionRounding * (inputs.annualContribution + contribution) + TINY;
+      value = finiteOrThrow(value * factor + contribution, "Simulation produced non-finite values. Reduce large input magnitudes and try again.");
+      if (value < 0) {
+        if (value < -doubt) doubt = 0; // certainly nothing left: exactly $0
+        value = 0;
+      }
       byYear[y][sim] = value;
       contribution = finiteOrThrow(contribution * (1 + growth), "Contribution growth produced non-finite values. Use smaller contribution inputs or growth rates.");
     }
@@ -288,8 +364,17 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
       const idx = inputs.yearsToRetirement + r;
       if (ruined) { byYear[idx][sim] = 0; continue; }
       draws += 1;
-      value = finiteOrThrow(value * (1 + (mean + vol * normal())) - withdrawal, "Simulation produced non-finite values during retirement. Reduce large input magnitudes and try again.");
-      if (value <= RUIN_TOLERANCE * withdrawal) { value = 0; ruined = true; ruinYears.push(r); }
+      const shock = vol * (shocks[idx - 1] = normal());
+      const factor = 1 + (mean + shock);
+      doubt = Math.abs(factor) * doubt + ROUNDING * (value + doubt) * (1 + Math.abs(mean) + Math.abs(shock)) + withdrawalRounding * (first.entered + withdrawal) + TINY;
+      value = finiteOrThrow(value * factor - withdrawal, "Simulation produced non-finite values during retirement. Reduce large input magnitudes and try again.");
+      if (Math.abs(value) <= doubt) {
+        const exact = exactAt(r);
+        // What was computed stays when it is right up to the rounding of this one subtraction.
+        if (exact === 0 || value <= 0 || Math.abs(value - exact) > 2 ** -50 * withdrawal) value = exact;
+        doubt = ROUNDING * (value + withdrawal);
+      }
+      if (value <= 0) { value = 0; ruined = true; ruinYears.push(r); }
       byYear[idx][sim] = value;
       withdrawal = finiteOrThrow(withdrawal * (1 + inflation), "Inflation-adjusted withdrawal produced non-finite values. Use smaller spending/pension inputs or inflation rates.");
     }

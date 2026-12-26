@@ -35,9 +35,6 @@ RNG_NAME = "mulberry32 + Box-Muller (cosine branch)"
 MAX_SEED = 4294967295
 SPENDING_BASES = {"retirement": "Retirement-year dollars", "today": "Today's dollars"}
 DEFAULT_SPENDING_BASIS = "retirement"
-# A balance below this share of the year's withdrawal counts as $0: it is the rounding of
-# binary numbers, not money (engine.js RUIN_TOLERANCE).
-RUIN_TOLERANCE = 1e-9
 HIGH_VOLATILITY = 30.0
 TOTAL_LOSS_WARN = 1e-4
 MODEL_NOTE = (
@@ -86,6 +83,13 @@ class SimulationInputs:
     csv_path: Path | None = None
     spending_basis: str = DEFAULT_SPENDING_BASIS
     seed: int | None = None
+    # The text of the inputs that say more than a number holds (it has no cents from 70 trillion on).
+    typed: dict[str, str] = field(default_factory=dict)
+
+    def as_entered(self, name: str) -> float | int | str:
+        """An input as it was typed when that is more than its number (`typed`), else the number."""
+        text, number = self.typed.get(name), getattr(self, name)
+        return text if text is not None and float(text) == number else number
 
 
 @dataclass
