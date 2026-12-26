@@ -20,8 +20,7 @@ work has not started.
 - Not done: any live source; what a person sees on a Mac, Finder and Gatekeeper; an Intel Mac; a share on another computer.
 - Last verification (HOME-PC, Windows 11): JavaScript 527, shared Python 653, Stock 318, Rebalancer 57, Monte Carlo 70,
   CPI 308 passed. On GitHub's Macs the three programs set themselves up, calculate and export from their ZIPs: macOS 26 with
-  Python 3.14 and with Homebrew's 3.13, macOS 15 with 3.11 (there without the setup and repair tests: up to this commit no
-  machine was free for them). CI runs on this branch by hand
+  Python 3.14 and with Homebrew's 3.13, macOS 15 with 3.11, both with the setup and repair tests. CI runs on this branch by hand
   (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`), and so does the Mac check (`macos-check.yml`).
 
 Next action: planning reviews this candidate. The owner goes through `Release-Candidate.md`, section 5, A to E, and confirms the

@@ -127,18 +127,18 @@ every figure is right in every case; section 6 lists what is known to be open.
 | | macOS 26.7 | macOS 15.8 |
 |---|---|---|
 | Python and Tk | 3.14 from python.org, Tk 9.0 | 3.11 from python.org, Tk 8.6 |
-| Setup of each program with its real packages; then a lost file, another version, a broken environment and a changed list, each put right | right | not run up to this commit: GitHub had no such Mac free. The P04-B report says whether a later run did it |
-| First start from the ZIP until the window is there: Monte Carlo, Rebalancer, Stock | 37, 7 and 35 s | 19, 5 and 16 s |
-| Second start | 3 to 6 s | 2 to 3 s |
+| Setup of each program with its real packages; then a lost file, another version, a broken environment and a changed list, each put right | right | right |
+| First start from the ZIP until the window is there: Monte Carlo, Rebalancer, Stock | 33 to 41, 6 to 8 and 26 to 35 s | 19 to 31, 5 to 6 and 16 to 22 s |
+| Second start | 2 to 5 s | 2 to 4 s |
 | Figures and exported files of B3, B4 and B5 | as on Windows | as on Windows |
 | Closing, Command-Q, a program that ends with an error, the `.command` file alone, opened through Terminal | as C5 and C6 say | same |
 | The programs' own tests in the environment that setup made | 70, 57 and 310 passed | 70, 57 and 310 passed |
 | No Python that fits: the menu comes, *Cancel* stops and says what to do, *Homebrew* installs Python 3.13, and all three programs work with it | right | not tried |
 
 The programs were worked from inside: fields filled, buttons pressed and files read back by a script. **So this does not show that a
-person can see and reach everything.** Nobody looks at that screen, and it is small (1024 x 768): *Fetch & Analyze* of Stock
-lies below the edge of the window there. Also not shown: setting up by hand from Finder, Gatekeeper, the mark of a download,
-an Intel Mac. HOME-MACOS could not be reached from this PC. Part C of the checklist is for all of that.
+person can see and reach everything.** Nobody looks at that screen, and it is small (1024 x 768): in the pictures taken there two
+windows do not fit (section 6). Also not shown: setting up by hand from Finder, Gatekeeper, the mark of a download, an
+Intel Mac. HOME-MACOS could not be reached from this PC. Part C of the checklist is for all of that.
 
 ## 4. Live sources
 
@@ -249,8 +249,9 @@ or *contains malware*, or puts it in the Bin: stop, override nothing, write it d
       program the gateway)
 - [ ] **C3.** Without Python 3.11 to 3.14 it offers Homebrew or python.org and waits for your choice. Then it sets itself up
       and the window opens. Note your macOS version and the Python version that it names.
-- [ ] **C4.** B3, B4 and B5 give the same results here (B4 live: Yahoo Finance), and the exported files open. If a button is
-      not in sight, make the window larger, and note which button it was and how large your screen is.
+- [ ] **C4.** B3, B4 and B5 give the same results here (B4 live: Yahoo Finance), and the exported files open. If something is
+      not in sight, make the window larger (Stock needs about 1340 x 780 points), and note what it was and how large your
+      screen is.
 - [ ] **C5.** Quit and start again: within a few seconds, without setting up again, with the source order kept.
       (The Terminal window may stay open. That is a setting of Terminal.) After closing, `pgrep -fl scripts/main.py` in
       Terminal prints nothing.
@@ -302,12 +303,13 @@ None of these stops the release in the agent's judgement. Planning and the owner
 | UI/UX redesign | WEB-02, WRB-02, WRB-04 (MEDIUM); WRB-07, WRB-08 (LOW); and the "Price files" field of the Stock page on small phones, which is not one of the 91 |
 | Gateway maintenance | GW-01, GW-02, GWC-02 (LOW) |
 
-**Seen during this work and left as it is.** The first five are the same in the published version.
+**Seen during this work and left as it is.** The first six are the same in the published version.
 
 | What | Kind |
 |---|---|
 | **With Smart App Control on, Windows 11 refuses all four downloads** (section 3). The pages and READMEs speak only of SmartScreen, where *Run anyway* exists | For planning to decide: say so on the pages with the redesign, or sign the programs. The web versions work on such a PC |
 | At 125% and 150% scaling some controls of the desktop programs are outside their window or dialog: *Fetch & Analyze* and *Export* of Stock and some buttons of the others until the window is maximised; in the Rebalancer's API-keys dialog *Forget all keys* at 125% and the Alpaca fields at 150%, on a 1080-line screen (LOW) | Accepted by planning as a criterion for the desktop programs (`Open-Acceptance-Criteria.md`). Not part of the website's redesign |
+| On a small screen two desktop windows do not fit, as seen on GitHub's Mac (1024 x 768). The Stock window ends before *Export folder*, *Fetch & Analyze*, *Export Results* and *Clear*; on a Mac it needs about 1340 x 780 points for everything. The Rebalancer stacks its two halves on a screen narrower than 1100 points, and its list of holdings then shows one of them at most. From 1280 x 800 on it shows two or more, and it scrolls (measured on Windows with simulated screens) (LOW) | For planning to decide: the same kind as the row above, but the accepted criterion names Windows scaling only |
 | The Date column of Stock's workbook shows ######## until it is widened. The dates are right | later UI improvement |
 | Half cents are shown rounded up on the page and to the even cent on the desktop. The amounts are the same | documented limitation |
 | A folder named exactly like a variable, such as `%TEMP%`, cannot be started by Windows' command processor | documented limitation |
