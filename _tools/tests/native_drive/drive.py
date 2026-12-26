@@ -69,9 +69,12 @@ def finish(job: dict, seen: dict, error: str = "") -> None:
         os._exit(70)
 
 
-def picture(job: dict) -> None:
-    if sys.platform == "darwin":
-        subprocess.run(["/usr/sbin/screencapture", "-x", str(Path(job["result"]).with_suffix(".png"))], check=False, timeout=20)
+def picture(job: dict, root=None) -> None:
+    """The whole screen only on GitHub's Mac, which nobody else uses; elsewhere the program's own window."""
+    if sys.platform != "darwin" or not (root or job["whole screen"]):
+        return
+    part = [] if job["whole screen"] else [f"-R{root.winfo_rootx()},{root.winfo_rooty() - 32},{root.winfo_width()},{root.winfo_height() + 32}"]
+    subprocess.run(["/usr/sbin/screencapture", "-x", *part, str(Path(job["result"]).with_suffix(".png"))], check=False, timeout=20)
 
 
 def run(root, job: dict, seen: dict) -> None:
@@ -79,7 +82,8 @@ def run(root, job: dict, seen: dict) -> None:
 
     seen.update({"window after": round(time.time() - job["began"], 1), "title": root.title(), "size": [root.winfo_width(), root.winfo_height()],
                  "screen": [root.winfo_screenwidth(), root.winfo_screenheight()], "python": platform.python_version(), "python from": sys.base_prefix,
-                 "machine": platform.machine(), "tk": root.tk.call("info", "patchlevel"), "window system": root.tk.call("tk", "windowingsystem")})
+                 "machine": platform.machine(), "tk": root.tk.call("info", "patchlevel"), "window system": root.tk.call("tk", "windowingsystem"),
+                 "all of it needs": [root.winfo_reqwidth(), root.winfo_reqheight()], "buttons outside": outside(root)})
     for name in ("showinfo", "showwarning", "showerror"):
         setattr(messagebox, name, lambda title="", message="", **_: seen["messages"].append(str(message)))
     messagebox.askyesno = lambda *_, **__: True
@@ -91,7 +95,7 @@ def run(root, job: dict, seen: dict) -> None:
         try:
             wait = next(steps)
         except StopIteration:
-            picture(job)
+            picture(job, root)
             finish(job, seen)
             close(root, job["close"])
         except Exception:  # noqa: BLE001 - reported to native_programs.py
@@ -124,6 +128,19 @@ def widgets(top):
         widget = todo.pop(0)
         todo += widget.winfo_children()
         yield widget
+
+
+def outside(root) -> list:
+    """The buttons a person would not find in the window as it opens. press() reaches them all the same."""
+    root.update_idletasks()
+    right, bottom = root.winfo_rootx() + root.winfo_width(), root.winfo_rooty() + root.winfo_height()
+    beyond = []
+    for w in widgets(root):
+        if w.winfo_class() != "TButton" or not w.winfo_manager() or not w.master.winfo_ismapped() or ".!canvas" in str(w):
+            continue  # another tab, or a list that scrolls
+        if not w.winfo_ismapped() or w.winfo_rootx() + w.winfo_width() > right or w.winfo_rooty() + w.winfo_height() > bottom:
+            beyond.append(str(w.cget("text")))
+    return beyond
 
 
 def press(top, text: str, nth: int = 0) -> None:

@@ -78,7 +78,10 @@ class Program:
     def extract(self) -> None:
         data = self.archive.read_bytes()
         got = (len(data), hashlib.sha256(data).hexdigest())
-        check(f"{self.key}: the ZIP is the one of Release-Candidate.md", published().get(self.archive.name) == got, f"{got[0]:,} bytes, {got[1]}")
+        named = published().get(self.archive.name) == got
+        check(f"{self.key}: the ZIP is the one of Release-Candidate.md", named, f"{got[0]:,} bytes, {got[1]}")
+        if not named:
+            raise SystemExit("Stopped: nothing is unpacked or started from another file than the named one.")
         parent = self.folder.parent
         parent.mkdir(parents=True, exist_ok=True)
         if MAC:  # keeps what the ZIP says about each file, as Finder does; unlike zipfile
@@ -94,7 +97,7 @@ class Program:
         self.starts += 1
         name = self.evidence / f"{self.key}-{self.starts}"
         job = {"scenario": scenario, "close": close, "limit": limit, "began": time.time(), "result": str(name.with_suffix(".json")), "again": False,
-               "save as": [str(name) + "-saved.xlsx", str(name) + "-saved.csv"], **more}
+               "save as": [str(name) + "-saved.xlsx", str(name) + "-saved.csv"], "whole screen": "GITHUB_ACTIONS" in os.environ, **more}
         return job, {"NATIVE_DRIVE": json.dumps(job), "PYTHONPATH": str(HERE / "native_drive"), "MD_GATEWAY_URL": ""}
 
     def start(self, scenario: str, close: str = "window", limit: int = 120, answer: str = "", **more) -> dict:
@@ -163,6 +166,7 @@ def use(program: Program, first: dict) -> None:
         check(f"{key}: {name}", right, "" if right else {k: v for k, v in first.items() if k not in ("printed", "job")})
     check(f"{key}: closing it ends everything", not program.left_running() and "Program closed." in first["printed"], program.left_running())
     print(f"     {key}: connections refused in the program: {sorted(set(first['refused connections'])) or 'none'}")
+    print(f"     {key}: window {first['size']} on a screen of {first['screen']}, all of it needs {first['all of it needs']}; buttons outside the window: {first['buttons outside'] or 'none'}")
     second = program.start("rb" if key == "rb" else "open", close="quit", again=True)
     healthy = not second["error"] and second["exit"] == 0 and "Installing" not in second["printed"] and "Reconciling" not in second["printed"]
     check(f"{key}: second start installs nothing; ended with Quit instead of the window's button", healthy and not program.left_running(), {k: second.get(k) for k in ("window after", "exit", "error")})
