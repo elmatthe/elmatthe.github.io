@@ -1,5 +1,14 @@
 # CPI-Webscraper — Decisions
 
+## 013 — Setup repairs by reinstalling, then by building again — 2026-12-25 — Claude Code
+
+**Status:** Awaiting review (pre-UI remediation P03: CPI-05, DSK-04, 05, 06, 08, and what DSK-01 to 03 and 09 have in common with this launcher).
+
+- **Order.** Install, reinstall everything, build a new `.venv`. The last step cures any damage inside `.venv`; it is not the first because it downloads everything. The old environment stays until the new one is proven, so a rebuild without an internet connection costs nothing.
+- **Packages that only others need are not pinned here,** unlike in the website's three other tools. One of them is `certifi`, the list of certificate authorities: a pinned one would age until requests to FRED and Statistics Canada fail. Their files are checked all the same.
+- **Folder path.** 259 characters less the longest file setup creates (107). A longer path is not refused as such: with long paths enabled this tool runs at 230. It is named when setup fails there.
+- **Root `config.toml` is tracked here,** although the README, `.gitignore` and `scripts/verify.py` say it must not be: it was uploaded by hand on 2026-09-15, equal to the template, with a blank key; no revision holds a key. `verify.py` keeps failing for it, now once and by name. It was not untracked in this change: a copy of the repository with a key saved in that file would lose it, or stop, on the next pull. For the owner: `git rm --cached config.toml` after keeping a copy.
+
 ## 012 — A later value does not stand in for the last day — 2026-12-25 — Claude Code
 
 Corrects #010, which accepted a value "for any later day" as proof that the month's end was known. It proves only that the source has moved on. The last day can be missing for three reasons: it is not published yet, the source lacks it, or the market was closed.

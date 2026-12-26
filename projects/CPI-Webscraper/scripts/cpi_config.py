@@ -7,6 +7,7 @@ import re
 import tempfile
 import tomllib
 
+VERSION = '0.4.0'  # the only place that states it; the window, the launcher and requests read it here
 ROOT = Path(__file__).resolve().parent.parent
 SUPPORTED_IDS = (
     'date', 'ca_cpi_headline_nsa', 'ca_cpi_headline_sa', 'ca_cpi_core_nsa',

@@ -78,7 +78,7 @@ def test_request_is_daily_gspc_without_key(monkeypatch):
     assert get.call_args.args==(ds.YAHOO_CHART_URL,)
     args=get.call_args.kwargs
     assert args['params']=={'period1':stamp('2024-01-01T05:00:00'),'period2':stamp('2024-03-01T05:00:00'),'interval':'1d'}
-    assert args['headers']['User-Agent']=='CPI-Webscraper/0.3.0'
+    assert args['headers']['User-Agent']==f'CPI-Webscraper/{ds.VERSION}'
     assert 'api_key' not in args['params']
 
 

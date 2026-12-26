@@ -90,6 +90,8 @@ DATE_CASES = [
     ("range", "2026", "1", "9999", "12"), ("range", "2024", "5", "2024", "4"), ("range", "2024", "13", "2025", "1"),
     ("single", "24", "1", "", ""), ("single", "2024", "0", "", ""), ("single", "abcd", "1", "", ""), ("range", "2020", "1", "", ""),
 ]
+_EDGES = [(str(y), str(m)) for y in (1850, 1912, 1913, 1914, 2025, 2026, 2027, 9999) for m in (1, 5, 10, 11, 12)]
+DATE_CASES += [("single", *a, "", "") for a in _EDGES] + [("range", *a, *b) for a in _EDGES for b in _EDGES]
 
 
 def test_month_rules_match_the_desktop():
@@ -97,8 +99,8 @@ def test_month_rules_match_the_desktop():
     browser = js({"op": "dates", "today": TODAY.isoformat(), "cases": [dict(zip(("mode", "y", "m", "y2", "m2"), c)) for c in DATE_CASES]})
     for case, b in zip(DATE_CASES, browser):
         try:
-            start, end, _ = gui.parse_months(*case, today=TODAY)
-            assert b == {"start": start, "end": end}, case
+            start, end, note = gui.parse_months(*case, today=TODAY)
+            assert b == {"start": start, "end": end, "note": note}, case
         except ValueError:
             assert "error" in b, (case, b)
 
@@ -109,7 +111,7 @@ def test_range_clamp_matches_normalize_range():
     browser = js({"op": "dates", "today": TODAY.isoformat(), "cases": [{"mode": "single" if single else "range", "y": s[:4], "m": s[5:], "y2": e[:4], "m2": e[5:]} for s, e, single in cases]})
     for (s, e, single), b in zip(cases, browser):
         start, end = ds.normalize_range(s, e, single, today=TODAY)
-        assert b == {"start": start, "end": end}, (s, e)
+        assert (b["start"], b["end"]) == (start, end), (s, e)
 
 
 def test_daily_end_of_month_reduction_identical():

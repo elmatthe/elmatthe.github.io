@@ -55,7 +55,7 @@ if (request.op === "schema") out = { columns: S.COLUMNS, groups: S.GROUPS, minMo
 else if (request.op === "gateway") out = { series: G.SERIES, limits: G.LIMITS, url: G.FRED_OBSERVATIONS_URL };
 else if (request.op === "dates") {
   out = request.cases.map(c => {
-    try { const r = D.parseMonths(c.mode, c.y, c.m, c.y2, c.m2, { today: request.today }); return { start: r.start, end: r.end }; }
+    try { const r = D.parseMonths(c.mode, c.y, c.m, c.y2, c.m2, { today: request.today }); return { start: r.start, end: r.end, note: r.notes.join(" ") }; }
     catch (error) { return { error: error.message }; }
   });
 } else if (request.op === "reduce") {

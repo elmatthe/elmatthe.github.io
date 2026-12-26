@@ -34,7 +34,8 @@ def main():
     files=candidates.stdout.splitlines()
     tracked=git('ls-files').stdout.splitlines()
     secret_paths=['config.toml','files/config.json','files/fred_api_key.md']
-    record('secret files ignored/untracked',all(p not in tracked and git('check-ignore','--quiet',p).returncode==0 for p in secret_paths))
+    exposed=[p+' is tracked' if p in tracked else p+' is not ignored' for p in secret_paths if p in tracked or git('check-ignore','--quiet',p).returncode]
+    record('secret files ignored/untracked'+(': '+', '.join(exposed) if exposed else ''),not exposed)
     keys=[]
     try:
         obj=tomllib.loads((ROOT/'config.toml').read_text(encoding='utf-8-sig'))
@@ -52,7 +53,9 @@ def main():
         if path.is_file() and any(key in path.read_bytes() for key in keys): safe=False
     record('credential values absent from publishable files',safe)
     allowed={'scripts','files','md-instructions','README.md','.gitignore','Setup_and_Run-cpi-webscraper.bat'}
-    record('shipped root structure',candidates.returncode==0 and all(Path(f).parts[0] in allowed for f in files))
+    # A tracked secret file is reported above, once.
+    unexpected=sorted({Path(f).parts[0] for f in files if f not in secret_paths}-allowed)
+    record('shipped root structure'+(': '+', '.join(unexpected) if unexpected else ''),candidates.returncode==0 and not unexpected)
     stale=re.compile(r'CPI Dashboard Downloader|cpi_dashboard_downloader|Setup_and_Run-cpi_automation|delete_rows\(')
     surfaces=[ROOT/'README.md',ROOT/'Setup_and_Run-cpi-webscraper.bat',* (ROOT/'scripts').glob('*.py'),*(ROOT/'md-instructions').glob('*.md')]
     # The temporary implementation drop is removed only at the final checkpoint.
@@ -60,6 +63,8 @@ def main():
     record('branding/obsolete entry points',not any(stale.search(p.read_text(encoding='utf-8')) for p in surfaces))
     required=['bootstrap.py','cpi_webscraper.py','cpi_config.py','data_sources.py','workbook_io.py','config-default.toml']
     record('application structure',all((ROOT/'scripts'/n).is_file() for n in required))
+    shipped=(ROOT/'README.md').read_text(encoding='utf-8')
+    record('README names no file that the download leaves out',not any(n in shipped for n in ('verify.py','files/tests','files\\tests','md-instructions')))
     record('permanent documentation',all((ROOT/'md-instructions'/n).is_file() for n in ('Briefing.md','Changelog.md','Decisions.md','Handoff.md')))
     result=subprocess.run([sys.executable,'-m','pytest',str(ROOT/'files/tests'),'-q','-p','no:cacheprovider','-p','no:faulthandler'],cwd=ROOT)
     record('pytest',result.returncode==0)

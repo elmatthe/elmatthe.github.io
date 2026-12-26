@@ -119,6 +119,15 @@ def test_end_month_is_clamped_to_the_current_month():
     assert (start, end) == ('2026-01', '2026-11') and 'current month' in note and 'left blank' in note
 
 
+@pytest.mark.parametrize('year,month', [('1900', '5'), ('1912', '12'), ('0001', '1')])
+def test_a_single_month_before_1913_is_not_called_the_current_month(year, month):
+    assert app.parse_months('single', year, month, '', '', today=date(2026, 11, 3)) == (
+        '1913-01', '1913-01', 'Data begins in January 1913; the start was moved to 1913-01.')
+    # A range that starts too early and one that ends too late each name only what was moved.
+    assert app.parse_months('range', '1900', '1', '1913', '6', today=date(2026, 11, 3))[2] == 'Data begins in January 1913; the start was moved to 1913-01.'
+    assert app.parse_months('range', '2026', '1', '2027', '6', today=date(2026, 11, 3))[2].startswith('The end was moved to 2026-11, the current month.')
+
+
 @pytest.mark.parametrize('status,retried,message', [
     (400, False, 'FRED rejected the request (HTTP 400). Check that your FRED API key is correct'),
     (403, False, 'FRED rejected the request (HTTP 403)'),

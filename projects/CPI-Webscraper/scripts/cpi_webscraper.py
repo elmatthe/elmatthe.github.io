@@ -4,12 +4,11 @@ import tkinter as tk
 import webbrowser
 from pathlib import Path
 from tkinter import messagebox, filedialog
-from cpi_config import load_config, ensure_config, save_api_key
+from cpi_config import VERSION, load_config, ensure_config, save_api_key
 from data_sources import (INCOMPLETE_MONTH_NOTE, Cancelled, build_rows, current_month, eastern_today, gap_note, long_gaps,
                           missing_end_note, normalize_range, pending_note, request_count)
 from workbook_io import RECALCULATE_NOTE, write_to_workbook, write_to_csv
 
-VERSION = "0.4.0"
 FRED_KEY_URL = "https://fred.stlouisfed.org/docs/api/api_key.html"
 YAHOO_DISABLED = ('The optional Yahoo Finance S&P 500 backfill ([sp500_history] add_missing_data = true) is not available '
                   'in this version: Yahoo does not permit automated collection, and S&P 500 history may not be redistributed '
@@ -57,7 +56,7 @@ def parse_months(mode, y, m, y2, m2, today=None):
     notes = []
     if clamped[0] != start:
         notes.append("Data begins in January 1913; the start was moved to 1913-01.")
-    if clamped[1] != end:
+    if clamped[1] < end:  # a single month before 1913 moves forward, with the start
         notes.append(f"The end was moved to {clamped[1]}, the current month.")
     if clamped[1] == current_month(today):
         notes.append(INCOMPLETE_MONTH_NOTE)

@@ -1,5 +1,18 @@
 # CPI-Webscraper — Changelog
 
+## Unreleased — 2026-12-25 (setup, launcher and one message)
+- **A damaged environment is always repaired.** Setup now looks at the files of every installed package, also those only
+  another package needs, and builds `.venv` again when reinstalling is not enough (pip refuses to replace a package
+  whose file list is gone; that failed on every start). The old `.venv` is deleted only when the new one works.
+- **A first start from a network folder works.** pip cannot install from a temporary folder on `\\server\share`.
+- When the installer fails, its own last lines are shown; it runs without a window, so its reason was lost. A folder
+  path too long for Windows and an incomplete copy are named, before anything is downloaded where that is certain.
+- The launcher prints no red "py is not recognized" text on PCs without the `py` command, asks for the whole ZIP when it
+  runs without its folder, and passes the program's own exit code on, also after a crash.
+- The launcher and the request header said 0.3.0. The version is stated once, in `cpi_config.py`.
+- The download no longer installs pytest, and its README names only files that are in it.
+- A single month before 1913 is moved to January 1913; the note no longer calls that "the current month".
+
 ## Unreleased — 2026-12-25 (a missing last day)
 - **A value of the next month no longer makes an earlier day the month's end.** With 3.80 for 30 October, nothing for
   31 October and 3.90 for 1 November, October was written as 3.80. M/N/O now need a value for the last day itself

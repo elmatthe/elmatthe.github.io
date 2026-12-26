@@ -8,6 +8,21 @@ The thin batch launcher delegates environment reconciliation to `bootstrap.py`. 
 
 Root `config.toml` contains the FRED key and is ignored; the committed blank-key template specifies sheet name and all nineteen stable IDs/headers in order. Legacy JSON is migration-only. Invalid existing config is preserved. Custom headers/order are supported, but custom sheet/order requires matching model formulas; the application never rewrites those formulas.
 
+## Developer verification
+
+Moved here from the README, which users get: tests, `scripts/verify.py` and these documents are not in the download. Test tools are pinned in `files/tests/requirements.txt`; the launcher does not install them.
+
+```powershell
+.venv\Scripts\python.exe -m pip install -r files\tests\requirements.txt
+.venv\Scripts\python.exe scripts\verify.py
+cmd /c Setup_and_Run-cpi-webscraper.bat --check-only
+$env:CPI_EXCEL_REGRESSION = '1'
+.venv\Scripts\python.exe -m pytest files/tests/test_workbook_regression.py -q -p no:cacheprovider -p no:faulthandler
+Remove-Item Env:CPI_EXCEL_REGRESSION
+```
+
+Normal tests are offline and do not launch Excel. The opt-in COM regression only writes a repository-contained copy, compares array formula definitions and model structure/formatting, and verifies the canonical hash. Optional live economic-source verification: `.venv\Scripts\python.exe files\tests\live_sources.py`; it deliberately excludes S&P. Optional real bootstrap provisioning/repair proof: `py -3.14 files/tests/bootstrap_proof.py` (downloads packages into a disposable fixture). Runtime/test scratch stays under `files/` and is ignored.
+
 ## Source map and verified depth
 
 | Column / ID | Default header | Source | First month |

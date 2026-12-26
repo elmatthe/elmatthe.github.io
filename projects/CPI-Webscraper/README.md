@@ -1,11 +1,11 @@
 # CPI-Webscraper 0.4.0
 
-Windows desktop GUI tool for downloading Canadian and US economic data into an existing Excel model, with optional CSV export. Version 0.4.0 (2026-11-03) merges downloads into the existing history, removes S&P 500 values and local metadata from the workbook in the website's download, and runs downloads in the background with progress and Cancel; see `md-instructions/Changelog.md`.
+Windows desktop GUI tool for downloading Canadian and US economic data into an existing Excel model, with optional CSV export. Version 0.4.0 (2026-11-03) merges downloads into the existing history, removes S&P 500 values and local metadata from the workbook in the website's download, and runs downloads in the background with progress and Cancel. The full change history is in the source repository.
 
 ## Setup and use
 
-1. Keep the project folder together and double-click `Setup_and_Run-cpi-webscraper.bat`.
-2. Setup finds stable Python 3.11–3.14, or offers a user-scope Python installation if needed. It repairs the private `.venv`, reconciles exact dependencies, validates configuration, and launches the GUI. Healthy repeat launches do not run pip.
+1. Extract the whole ZIP, keep the folder together and double-click `Setup_and_Run-cpi-webscraper.bat`. Keep the folder's full path at or below 140 characters; a network folder works too, more slowly.
+2. Setup finds stable Python 3.11–3.14, or offers a user-scope Python installation if needed. It checks the private `.venv` with every package in it, reinstalls what is missing or damaged, builds `.venv` again when that is not enough (the old one is kept until the new one works), validates the configuration, and launches the GUI. Healthy repeat launches do not run pip.
 3. Use **desktop Microsoft Excel for Windows**. Close the target workbook before downloading. Both `.xlsx` and `.xlsm` are supported.
 4. Choose a single month or a date range, choose your workbook, optionally select a `.csv` destination, and enter your [FRED API key](https://fred.stlouisfed.org/docs/api/api_key.html). Tick **Remember on this computer** to save the key in `config.toml` (plain text); untick it to remove a saved key.
 5. Click **Download & Write to Excel**. All required data is collected and validated before Excel opens; progress is shown and **Cancel** stops before the next request. A source failure stops the write. A rejected FRED key (HTTP 400/401/403) is not retried and is reported as such; Statistics Canada's overnight update window (HTTP 409) and rate limits (429) are retried briefly, then explained.
@@ -48,7 +48,7 @@ Production writing uses a private Excel COM instance through pywin32. It checks 
 
 **Replace all rows** (with a confirmation) makes the sheet hold exactly the downloaded months, as before 0.4.0. The undocumented OneDrive `/pause` and `/resume` calls were removed.
 
-Worksheet calculation is temporarily suppressed in the private Excel session so dynamic-array spills cannot modify model cells or formatting during the save (Decision 004). Workbook calculation mode is preserved. **As a result the saved model sheets still show results computed from the previous data until Excel recalculates:** press Ctrl+Alt+F9 in desktop Excel and save after a download. With real desktop Excel (Microsoft 365, automatic calculation) reopening the workbook recalculated the model to exactly the same results as Ctrl+Alt+F9 (verified 2026-11-23 on disposable copies); press Ctrl+Alt+F9 if your Excel uses manual calculation or values look stale. Macros, events and external-link updates are disabled during automation. Read-only/locked/protected targets, raw-area formulas and merged cells fail clearly. If Excel refuses the automation because it is busy or showing a prompt (for example Microsoft 365's privacy notice on a first start), the write stops with a message asking you to open Excel normally and answer the prompt; the workbook file is unchanged and the hidden Excel instance is closed.
+Worksheet calculation is temporarily suppressed in the private Excel session so dynamic-array spills cannot modify model cells or formatting during the save. Workbook calculation mode is preserved. **As a result the saved model sheets still show results computed from the previous data until Excel recalculates:** press Ctrl+Alt+F9 in desktop Excel and save after a download. With real desktop Excel (Microsoft 365, automatic calculation) reopening the workbook recalculated the model to exactly the same results as Ctrl+Alt+F9 (verified 2026-11-23 on disposable copies); press Ctrl+Alt+F9 if your Excel uses manual calculation or values look stale. Macros, events and external-link updates are disabled during automation. Read-only/locked/protected targets, raw-area formulas and merged cells fail clearly. If Excel refuses the automation because it is busy or showing a prompt (for example Microsoft 365's privacy notice on a first start), the write stops with a message asking you to open Excel normally and answer the prompt; the workbook file is unchanged and the hidden Excel instance is closed.
 
 CSV uses the very same configured columns and dataset, with `YYYY-MM-DD` dates. CSV failure is reported separately from an already completed Excel write; source collection is transactional, but Excel and CSV are separate files.
 
@@ -90,25 +90,9 @@ Canadian series are sourced from Statistics Canada through its supported [Web Da
 
 Column N retains the exact **S&P 500 price index, last trading-day close** meaning, using FRED SP500. It has only approximately ten years of history and third-party restrictions. [FRED's SP500 series notice](https://fred.stlouisfed.org/series/SP500) identifies permission requirements. **Confirm organizational rights before production business use.** FRED remains authoritative. Optional Yahoo history extends coverage for unofficial analysis only; it does not confer professional historical-data usage rights. No yfinance, adjusted-close substitution, CSV/crumb authentication or alternate benchmark is used.
 
-## Developer verification
+## Usage notes
 
-Stable entry point: `scripts/cpi_webscraper.py`. Focused modules: `bootstrap.py`, `cpi_config.py`, `data_sources.py`, and `workbook_io.py`.
-
-```powershell
-.venv\Scripts\python.exe scripts\verify.py
-cmd /c Setup_and_Run-cpi-webscraper.bat --check-only
-$env:CPI_EXCEL_REGRESSION = '1'
-.venv\Scripts\python.exe -m pytest files/tests/test_workbook_regression.py -q -p no:cacheprovider -p no:faulthandler
-Remove-Item Env:CPI_EXCEL_REGRESSION
-```
-
-Normal tests are offline and do not launch Excel. The opt-in COM regression only writes a repository-contained copy, compares array formula definitions and model structure/formatting, and verifies the canonical hash. Optional live economic-source verification: `.venv\Scripts\python.exe files\tests\live_sources.py`; it deliberately excludes S&P. Optional real bootstrap provisioning/repair proof: `py -3.14 files/tests/bootstrap_proof.py` (downloads packages into a disposable fixture). Runtime/test scratch stays under `files/` and is ignored.
-
-## Audit and usage notes
-
-The revised canonical workbook resolves all 38 recession-boundary corrections. The 2026-09-15 audit compared all 1,364 published AD months with USREC with no mismatches; September 2026 is provisionally 0 pending publication. The canonical raw S&P column matches FRED-only data exactly. The annotation in US Data BC1358 is intentionally retained with explicit user approval. See Handoff for verification and integration details.
-
-The release audit includes the offline suite, actual launcher health check, live FRED comparison and disposable-copy Excel preservation. The user exercised FALSE mode and reported successful TRUE-mode testing. Confirm S&P usage rights before professional production use. Other supported Python minors, fresh winget provisioning and VBA-bearing workbooks remain platform checks beyond the tested Windows/Python 3.14.2/.xlsx setup. No tag or GitHub Release was created as part of this checkpoint.
+The model's recession flags (US Data, column AD) were compared with USREC for all 1,364 published months on 2026-09-15 with no mismatches; September 2026 is provisionally 0 until it is published. The annotation in US Data BC1358 is intentional. Confirm S&P usage rights before professional production use.
 
 If setup fails, check its specific message, `config.toml` syntax against the template, network access and file permissions. For workbook failures, close the target workbook, ensure the configured sheet exists and is unprotected, and retry on a copy.
 

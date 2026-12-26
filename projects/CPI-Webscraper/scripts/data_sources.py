@@ -8,7 +8,7 @@ import math
 import re
 import time
 import requests
-from cpi_config import SUPPORTED_IDS
+from cpi_config import SUPPORTED_IDS, VERSION
 
 MIN_YM = "1913-01"
 STATCAN_WDS_BASE = "https://www150.statcan.gc.ca/t1/wds/rest"
@@ -330,7 +330,7 @@ def fetch_yahoo_sp500(start_ym, end_ym):
     params = {'period1': seconds(start), 'period2': seconds(end + timedelta(days=1)), 'interval': '1d'}
     try:
         payload = request_json(YAHOO_CHART_URL, params, 'Yahoo', headers={
-            'User-Agent': 'CPI-Webscraper/0.3.0', 'Accept': 'application/json'})
+            'User-Agent': f'CPI-Webscraper/{VERSION}', 'Accept': 'application/json'})
         return reduce_daily_eom(parse_yahoo_daily(payload, start, end))
     except SourceError:
         raise SourceError(YAHOO_ERROR) from None

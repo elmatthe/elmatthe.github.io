@@ -1,0 +1,2 @@
+# For the tests only; the download neither contains nor installs it.
+pytest==9.1.1
