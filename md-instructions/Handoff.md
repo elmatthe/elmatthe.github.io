@@ -1,3 +1,33 @@
+# Handoff - P04-A: release candidate, ready for review and for the owner (2026-12-26)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P03-R1 `b10db26`.
+Resolve this commit's SHA with Git. **Not merged, not released, not deployed.** Publication is not authorized, and UI/UX
+work has not started.
+
+- Accepted by planning: P00; P01, P01-R1, P02, P02-R1, P03 and P03-R1 as qualified passes. Accepted progress is
+  85%: 83 of the 91 audit findings. P04 is pending, and its acceptance comes with publication and closeout.
+- Everything about the candidate is in `Release-Candidate.md`: revisions and files, what was checked and by whom, the
+  owner's checklist, what stays open, the order of publication and the way back.
+- Changed since `b10db26`: only the CPI configuration files. `config.example.toml` is the tracked example, `config.toml`
+  is ignored and no longer tracked; `scripts/verify.py` also looks at what is staged; the tests run in a new clone
+  (`elmatthe/CPI-Webscraper` `93a6aaa`, Decisions #014 there, copied here). No program, page, figure, gateway, provider or
+  setting changed, and no ZIP was rebuilt.
+- Why each was decided this way: Decisions, 2026-12-26 (P04-A).
+- Eight findings stay deferred with unchanged criteria: `Open-Acceptance-Criteria.md`. One criterion is proposed for the
+  redesign, on 125% and 150% display scaling (`Release-Candidate.md`, section 6).
+- Not done: macOS, any live source, a share on another computer, Windows' and macOS' warnings about downloaded files.
+- Last verification (HOME-PC, Windows 11): JavaScript 527, shared Python 652, Stock 318, Rebalancer 57, Monte Carlo 70,
+  CPI 306 (canonical and copy; with its 7 opt-in tests on, the real-Excel file passes 10 of 10 on each workbook);
+  11 browser suites, 941 checks; the four programs started, used and closed from freshly extracted ZIPs. CI runs on
+  this branch by hand (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`).
+
+Next action: planning reviews this candidate, and the owner goes through `Release-Candidate.md`, section 5. After both, and
+only with an explicit go-ahead: section 7. Until then no merge, tag, release, deployment or UI work, and no further commit
+on either branch without a new review.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - P03-R1: two corrections from the review of P03 (2026-12-26)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P03

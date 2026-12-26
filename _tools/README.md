@@ -53,8 +53,9 @@ smoke test and rollback. The site setting that points at it is `_data/market_dat
 (the desktop apps: `DEFAULT_GATEWAY_URL` in `shared_py/market_data/gateway.py`).
 
 CPI Web Scraper is not rendered from these templates. Its folder
-`projects/CPI-Webscraper/` is a copy of `elmatthe/CPI-Webscraper` without the private root
-`config.toml` and with the public `files/CPI.xlsx` in place of the original workbook. Desktop
+`projects/CPI-Webscraper/` is a copy of `elmatthe/CPI-Webscraper` with the public
+`files/CPI.xlsx` in place of the original workbook. A root `config.toml` holds a key and is
+tracked in neither; `config.example.toml` is the tracked example. Desktop
 changes are made there first. The copy currently matches the branch
 `fix/pre-ui-cpi-data-integrity`; `main` there is still v0.3.0 until that branch is merged. The CPI launcher and bootstrap are that repository's own.
 

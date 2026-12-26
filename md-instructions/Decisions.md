@@ -417,3 +417,46 @@ P03-R1-02, of MDW-03. P03 and P03-R1 are implemented and wait for acceptance; ac
   rate to disk or keeps one between two starts (both were run to check it).
 - Not changed, and recorded: the Date column of Stock's workbook is too narrow at Excel's default width and
   shows ########; the half cents and the `%VAR%` folder are named under P03.
+
+## 2026-12-26 — Planning acceptance of P03 and P03-R1; release candidate (P04-A)
+
+P03 and P03-R1 are accepted (qualified pass). Accepted progress is 85%: 83 of the 91 audit findings (HIGH 3 of
+3, MEDIUM 19 of 22, LOW 61 of 66), eight deferred. Planning approved the exact decision at $0, the start of the
+Stock horizons and the common fixing day of official rates; they are not reopened without a new, concrete defect.
+P04-A prepares the publication and does not carry it out: `Release-Candidate.md`. P04 is not accepted.
+
+- **CPI: the template is tracked, the local configuration is not.** `config.example.toml` was added and `config.toml`
+  is no longer tracked, first in `elmatthe/CPI-Webscraper` (Decisions #014 there, with what was rejected). The
+  program, its default file and the download are unchanged. The history was not rewritten: the tracked file was
+  always blank. `scripts/verify.py` there now also looks at what is staged (a key that was added and then blanked only
+  in the file passed it), and its tests run in a new clone.
+- **No download was rebuilt.** The tests and documents that changed are not in the ZIPs, and planning has already
+  verified these four files. A rebuilt file would have to be verified again.
+- **CPI is merged first, the website second.** The copy here names its source, so the source has to be there. Either
+  can be taken back alone: the website does not depend on the CPI repository.
+- **A way back for CPI leaves `config.toml` untracked.** A plain revert would track it again, and the next pull would
+  overwrite a saved key without asking. Tried: it does.
+- **The candidate pages are shown from the owner's own PC,** not from a preview address on the Internet.
+  Yahoo Finance and FRED cannot be tried there, because both gateways answer browsers from the real site only. They
+  were not opened for it: that would be a deployment.
+- **The release labels and dates change after publication, in a change of their own.** What was verified is what is
+  published, to the byte. Until then the pages say "Updated Nov 3" or "Nov 4, 2026", and the programs keep their version
+  numbers.
+- **Merging into `main` is publishing, so every check comes before it.** An independent review (Codex, public files only)
+  saw that the first draft compared the result only afterwards. The merge that GitHub prepares for a pull request is
+  compared first now. A separate approval of the deployment would need another way of hosting or a workflow; that was
+  not proposed. The same review found commands that would not have stopped at a mistake, a way back that failed after
+  the closeout, and steps of the checklist that gave another result than stated. The commands are now run from the
+  document itself against throwaway repositories, with the mistakes put in (a moved `main`, a failing job, a late push,
+  a wrong download).
+- **Seen in P03 and classified now.** The narrow Date column of Stock's workbook: a later UI improvement, the dates are
+  right. Half cents and the `%VAR%` folder: documented limits. None stops the release; the published version does the
+  same.
+- **New, from the scaling check:** at 125% and 150% some desktop controls are outside their window or dialog, in the
+  published versions too. Not corrected (it is layout, and the redesign follows); a criterion is proposed in
+  `Release-Candidate.md`, section 6, for planning to accept.
+- **Pillow 12.2.0 in the Stock program was not raised now.** Its security notices are about hostile image files, and the
+  program opens only the charts that it has just drawn. Raising it would mean a new ZIP to verify, for no gain a user
+  would have. It belongs to the next rebuild; planning may decide otherwise.
+- **macOS was not tried**, because no session on the Mac could be reached. A Mac of GitHub's CI was considered and left
+  to planning: it needs a change of the workflow, and it cannot show what a person sees at the first start.

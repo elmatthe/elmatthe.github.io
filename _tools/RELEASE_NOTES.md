@@ -95,11 +95,11 @@ version numbers, no tag or release).
 - No text starts a formula when the file is split at commas, semicolons, tabs or line breaks.
   Checked in desktop Excel; another separator chosen by hand and other spreadsheet programs were not.
 
-## 2026-11-04 (latest, candidate on PR 46): Yahoo Finance with no key, and your own source order
+## 2026-11-04 (published 2026-11-24, PR 46): Yahoo Finance with no key, and your own source order
 
 Nothing below is investment advice. No calculation engine changed.
 
-### Corrections after independent review (still candidate on PR 46)
+### Corrections after independent review (PR 46)
 - **A reused ticker no longer mixes two securities (website).** SPCX and CBRS have a recorded
   listing date. Prices from before it belong to a different security that used the symbol
   earlier; the website now removes them from every comparison, snapshot and export, as the
