@@ -53,8 +53,9 @@ version numbers, no tag or release).
   a part and saying "Imported 50 holdings"; anything left out is named. The page reads its own
   holdings file back.
 - A holding in the reporting currency, and a typed rate, work while official rates are unavailable.
-- **All official rates of a plan come from one central bank.** Two were mixed when a currency was added
-  later. Rates more than 7 days old or dated in the future are not used.
+- **All official rates of a plan come from one central bank and one day.** Two banks were mixed when a
+  currency was added later, and two days when a bank had not published every currency yet. Rates more
+  than 7 days old or dated in the future are not used, also in a page or window left open for days.
 - **"Use these older prices" covers the prices that were shown.** It covered every later one too.
 - **The notes on funding describe the whole shares that are shown.** An account could buy more than it
   sells without a word.

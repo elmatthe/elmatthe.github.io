@@ -15,7 +15,8 @@ are candidates.
   GW-01, GW-02, GWC-02 for gateway maintenance.
 - Figures users will see change: Stock horizons start one session earlier (the close before their first
   day; YTD from the last close of the year before); 99.96% instead of 100.0% when paths failed; a plan
-  that ends at exactly $0 fails; a desktop week or month cut by the end date is left out.
+  that ends at exactly $0 fails; a desktop week or month cut by the end date is left out; all official
+  rates of a Rebalancer plan are of one bank and one day, and expire after seven days.
 - CPI: the source of truth is `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`,
   revision `15c7727`; the copy here is identical except for the root `config.toml` and the public
   workbook. Its `main` is still v0.3.0. Its `scripts/verify.py` reports one point for the owner: the
@@ -24,9 +25,13 @@ are candidates.
   New tests: `test_launcher_repair.py`, `test_packaging.py`, `test_fx_latest.py`,
   `test_market_data_robustness.py`, `official-rates`, `source-robustness`, `horizon-base` and
   `chart-library` unit tests, `test_completed_periods.py` (Stock), `test_official_rates.py` (Rebalancer).
-- No gateway, provider, provider order, hosting or design changed. macOS not exercised.
-- Last verification: see the pull request or the completion report of P03 for counts and platforms.
-  CI runs on this branch by hand (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`).
+- No gateway, provider, provider order, hosting or design changed. macOS and live providers not
+  exercised; the network path was `\\localhost\C$` on this PC, not another computer's share.
+- Last verification (HOME-PC, Windows 11): JavaScript 519, shared Python 637, Stock 304, Rebalancer 50,
+  Monte Carlo 59, CPI 292 (canonical and copy; 7 opt-in tests run separately with real Excel); window
+  tests 14, 7, 3 and 10; 11 browser suites on the strict Jekyll build, 933 checks; Workers runtime 53;
+  48 launcher cases and real first starts of all four programs from freshly extracted ZIPs. CI runs
+  on this branch by hand (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`).
 
 Next action: independent planning review of P03. Do not merge, release, deploy or start P04 or UI
 work before it.

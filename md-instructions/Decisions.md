@@ -336,12 +336,19 @@ waits for acceptance.
 - **Paths (DSK-02, 03).** Launchers use absolute paths, so `\\server\share` works. Limits are named
   before anything starts: cmd.exe starts no program from a folder of more than 258 characters.
   Programs started by setup write UTF-8, because pip fails on names outside the PC's code page.
-- **One central bank per plan (MDD-04, MDW-03).** A rate between two currencies divides two fixings,
-  and the banks fix at different hours. All currencies in use are asked for together: the Bank of
-  Canada, or the ECB if the Bank lacks one. Two are used only when neither has all, and it is said.
-  Leaving out every currency the Bank lacks was rejected: those holdings could not be valued.
-- **Fixings (MDD-05, MDW-04).** Not after today and at most 7 days old, in a saved copy too: the limit
-  the historical rates already had.
+- **One central bank and one day per plan (MDD-04, MDW-03).** A rate between two currencies divides two
+  fixings, so both have to be of the same moment. The banks fix at different hours, and one bank can
+  have today's fixing of one currency and only last Friday's of another. All currencies in use are
+  asked for together and the last day with all of them is used: of the Bank of Canada, or of the ECB if
+  the Bank has no such day. Two banks or two days are used only when neither has one, and it is said.
+  Taking each currency's newest fixing was rejected: Monday's USD with Friday's GBP moved a GBP/USD rate
+  by 0.43%. So was leaving out every currency the Bank lacks: those holdings could not be valued.
+- **Fixings (MDD-05, MDW-04).** Not after today and at most 7 days old: in an answer, in a saved copy, and
+  while a page or window stays open for days. It is the limit the historical rates already had.
+- **Answers that cannot be read (MDD-07).** On the desktop everything that reads one source's answer runs
+  inside one boundary (`errors.reading`): what goes wrong there is that source's failure, and the next
+  one is asked. Checking each field where it is used was not enough: answers damaged at random still
+  got past it.
 - **Saved keys (MDD-03).** A file that cannot be read is reported, never replaced: it may only be
   locked. Its content is never shown. *Forget all keys* also removes the copies kept.
 - **Plan limits (MDD-02)** are whole numbers from 1 to 1,000,000,000; anything else is the plan's own.

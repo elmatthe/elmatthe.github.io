@@ -44,7 +44,7 @@ rebalancer:
   guide: /projects/portfolio-rebalancer-guide/
   zip: /projects/portfolio-rebalancer.zip
   zip_name: portfolio-rebalancer.zip
-  zip_size: 128 KB
+  zip_size: 129 KB
   launcher_windows: Setup_and_Run-portfolio-rebalancer.bat
   launcher_macos: Setup_and_Run-portfolio-rebalancer.command
 stock:
@@ -58,6 +58,6 @@ stock:
   guide: /projects/stock-data-dashboard-guide/
   zip: /projects/stock-data-dashboard-tool.zip
   zip_name: stock-data-dashboard-tool.zip
-  zip_size: 132 KB
+  zip_size: 133 KB
   launcher_windows: Setup_and_Run-stock-data-dashboard-tool.bat
   launcher_macos: Setup_and_Run-stock-data-dashboard-tool.command
