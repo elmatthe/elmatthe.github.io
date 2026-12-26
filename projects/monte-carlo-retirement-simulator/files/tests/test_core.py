@@ -1,5 +1,6 @@
 """Unit tests for the Monte Carlo simulation engine and input validation."""
 import sys
+import time
 from pathlib import Path
 
 import numpy as np  # noqa: F401 - used in assertions
@@ -95,6 +96,17 @@ def test_simulation_count_bounds():
         validate_simulation_inputs(_inputs(simulations=0), error_type=ValidationError)
     with pytest.raises(ValidationError):
         validate_simulation_inputs(_inputs(simulations=10001), error_type=ValidationError)
+
+
+def test_a_path_is_worked_out_exactly_once_at_most():
+    """Amounts this small are decided exactly in every year. Going back to the first year each time made
+    10,000 such paths take many minutes; the longest exact plans take seconds."""
+    started = time.perf_counter()
+    result = run_monte_carlo(_inputs(current_portfolio=2e-322, annual_contribution=0.0, years_to_retirement=120, years_in_retirement=120, expected_return=7.0,
+                                     volatility=12.0, inflation_rate=6.0, annual_spending=2e-321, pension_income=0.0, simulations=200, seed=7))
+    seconds = time.perf_counter() - started
+    assert 40 < result.failed_simulations < 160  # both outcomes occur
+    assert seconds < 5, f"{seconds:.1f} s"
 
 
 @pytest.mark.parametrize("portfolio, spending, left", [

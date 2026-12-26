@@ -40,7 +40,7 @@ export const DEFAULT_SPENDING_BASIS = "retirement";
 // withdrawal is real money. Binary numbers are off by a little (100 x 1.1 x 1.1 - 121 gives 3e-14
 // instead of 0) and in some plans by a lot, because the return of every later year multiplies an
 // error. So each path carries `doubt`, the most by which rounding can have moved its balance. Beyond
-// that the sign is certain; within it the path is worked out again in decimals (exactBalance).
+// that the sign is certain; within it the path is worked out again in decimals (exactPath).
 //
 // ROUNDING is what a year adds to the doubt, as a share of the amounts in it. Each operation is off
 // by 2^-53 (1.1e-16) of its result at most, and there are about ten of them; the withdrawal of the
@@ -87,7 +87,9 @@ function exactly(x) {
   return k < 0 ? { n: n * 10n ** BigInt(-k), k: 0 } : { n, k };
 }
 const times = (a, b) => ({ n: a.n * b.n, k: a.k + b.k });
-const plus = (a, b) => (a.k < b.k ? plus(b, a) : { n: a.n + b.n * 10n ** BigInt(a.k - b.k), k: a.k });
+const POWERS = []; // of ten: long plans need the same large ones again and again
+const power = k => POWERS[k] ??= 10n ** BigInt(k);
+const plus = (a, b) => (a.k < b.k ? plus(b, a) : { n: a.n + b.n * power(a.k - b.k), k: a.k });
 const minus = (a, b) => plus(a, { n: -b.n, k: b.k });
 
 // `raw` values are strings or numbers keyed as in LABELS plus contributionGrowth,
@@ -290,9 +292,10 @@ export function asEntered(inputs, field) {
   return text !== undefined && Number(text) === inputs[field] ? text : inputs[field];
 }
 
-// The balance after retirement year `r` on the path with these draws, by the same model in exact
-// decimals and rounded once at the end: 0 for $0 or less, and never 0 for more.
-function exactBalance(inputs, shocks, r) {
+// One path with these draws, by the same model in exact decimals: a function that returns the balance
+// after a year of retirement, rounded once: 0 for $0 or less, and never 0 for more. It goes on from the
+// year it was asked for last, so a path is worked out once at most.
+function exactPath(inputs, shocks) {
   const input = field => exactly(asEntered(inputs, field));
   const percent = field => { const { n, k } = input(field); return { n, k: k + 2 }; };
   const one = exactly(1);
@@ -304,18 +307,24 @@ function exactBalance(inputs, shocks, r) {
   let contribution = input("annualContribution");
   let withdrawal = minus(input("annualSpending"), input("pensionIncome"));
   if (inputs.spendingBasis === "today") for (let y = 0; y < inputs.yearsToRetirement; y += 1) withdrawal = times(withdrawal, inflation);
-  for (let y = 0; y < inputs.yearsToRetirement + r; y += 1) {
-    value = times(value, plus(mean, times(vol, exactly(shocks[y]))));
-    if (y < inputs.yearsToRetirement) {
-      value = plus(value, contribution);
-      if (value.n < 0n) value = exactly(0);
-      contribution = times(contribution, growth);
-    } else {
-      value = minus(value, withdrawal);
-      withdrawal = times(withdrawal, inflation);
+  let year = 0;
+  return r => {
+    for (; year < inputs.yearsToRetirement + r; year += 1) {
+      value = times(value, plus(mean, times(vol, exactly(shocks[year]))));
+      if (year < inputs.yearsToRetirement) {
+        value = plus(value, contribution);
+        if (value.n < 0n) value = exactly(0);
+        contribution = times(contribution, growth);
+      } else {
+        value = minus(value, withdrawal);
+        withdrawal = times(withdrawal, inflation);
+      }
     }
-  }
-  return value.n > 0n ? Math.max(Number(`${value.n}e-${value.k}`), Number.MIN_VALUE) : 0;
+    if (value.n <= 0n) return 0;
+    // 400 decimals are more than the smallest number has; one digit stands for those after them.
+    const text = value.k > 400 ? `${value.n / power(value.k - 400)}1e-401` : `${value.n}e-${value.k}`;
+    return Math.max(Number(text), Number.MIN_VALUE);
+  };
 }
 
 export function runSimulation(inputs, { normal = boxMuller() } = {}) {
@@ -332,8 +341,8 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
   const ruinYears = [];
   let draws = 0;
   const shocks = new Float64Array(years); // the draws of the current path
-  const certain = []; // without volatility all paths are one: its exact balances by year
-  const exactAt = r => (vol === 0 ? certain[r] ??= exactBalance(inputs, shocks, r) : exactBalance(inputs, shocks, r));
+  let path = null; // the current path in exact decimals, from the first time it is needed
+  let known = []; // its balances by year of retirement; without volatility all paths are one and share them
   // The share by which rounding can move the contributions and withdrawals of later years. It is larger for a
   // withdrawal that is a small difference of two amounts, and for amounts near the smallest number there is
   // (5e-324): 1e-320 is more than 240 years round those by.
@@ -344,6 +353,7 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
     let value = inputs.currentPortfolio;
     let contribution = inputs.annualContribution;
     let doubt = 0;
+    if (vol !== 0) { path = null; known = []; }
     byYear[0][sim] = value;
     for (let y = 1; y <= inputs.yearsToRetirement; y += 1) {
       draws += 1;
@@ -369,7 +379,8 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
       doubt = Math.abs(factor) * doubt + ROUNDING * (value + doubt) * (1 + Math.abs(mean) + Math.abs(shock)) + withdrawalRounding * (first.entered + withdrawal) + TINY;
       value = finiteOrThrow(value * factor - withdrawal, "Simulation produced non-finite values during retirement. Reduce large input magnitudes and try again.");
       if (Math.abs(value) <= doubt) {
-        const exact = exactAt(r);
+        path ??= exactPath(inputs, shocks);
+        const exact = known[r] ??= path(r);
         // What was computed stays when it is right up to the rounding of this one subtraction.
         if (exact === 0 || value <= 0 || Math.abs(value - exact) > 2 ** -50 * withdrawal) value = exact;
         doubt = ROUNDING * (value + withdrawal);

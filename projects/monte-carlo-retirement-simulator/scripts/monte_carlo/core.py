@@ -35,7 +35,7 @@ NUMBER_PARTS = re.compile(r"[+-]?(\d*)\.?(\d*)(?:[eE]([+-]?\d+))?", re.ASCII)
 
 # Whether a balance is above $0 is decided exactly, never with an allowance: any share of a large
 # withdrawal is real money. Each path carries `doubt`, the most by which rounding can have moved its
-# balance; within it the path is worked out again in decimals (_exact_balance). ROUNDING is what a
+# balance; within it the path is worked out again in decimals (_exact_path). ROUNDING is what a
 # year adds to the doubt, as a share of the amounts in it, and TINY covers numbers near the smallest
 # there are. Why that is ample, and why its size changes no result: engine.js, ROUNDING.
 ROUNDING = 1e-12
@@ -309,9 +309,10 @@ def _percentile_sorted(values: list[float], q: float) -> float:
     return values[lo] if lo == hi else values[lo] * (1 - (idx - lo)) + values[hi] * (idx - lo)
 
 
-def _exact_balance(inputs: SimulationInputs, shocks: list[float], retire_year: int) -> float:
-    """The balance after this retirement year on the path with these draws, by the same model in
-    exact decimals and rounded once at the end: 0 for $0 or less, and never 0 for more."""
+def _exact_path(inputs: SimulationInputs, shocks: list[float]):
+    """One path with these draws, by the same model in exact decimals: a function that returns the
+    balance after a year of retirement, rounded once: 0 for $0 or less, and never 0 for more. It goes
+    on from the year it was asked for last, so a path is worked out once at most."""
     def given(name: str) -> Decimal:
         return _exactly(inputs.as_entered(name))
 
@@ -326,15 +327,23 @@ def _exact_balance(inputs: SimulationInputs, shocks: list[float], retire_year: i
         if inputs.spending_basis == "today":
             for _ in range(inputs.years_to_retirement):
                 withdrawal *= inflation
-        for year, shock in enumerate(shocks[:inputs.years_to_retirement + retire_year]):
-            value *= mean + volatility * _exactly(shock)
-            if year < inputs.years_to_retirement:
-                value = max(value + contribution, Decimal(0))
-                contribution *= growth
-            else:
-                value -= withdrawal
-                withdrawal *= inflation
-        return max(float(value), math.ulp(0.0)) if value > 0 else 0.0
+    year = 0
+
+    def balance(retire_year: int) -> float:
+        nonlocal value, contribution, withdrawal, year
+        with localcontext(EXACT):
+            while year < inputs.years_to_retirement + retire_year:
+                value *= mean + volatility * _exactly(shocks[year])
+                if year < inputs.years_to_retirement:
+                    value = max(value + contribution, Decimal(0))
+                    contribution *= growth
+                else:
+                    value -= withdrawal
+                    withdrawal *= inflation
+                year += 1
+            return max(float(value), math.ulp(0.0)) if value > 0 else 0.0
+
+    return balance
 
 
 def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
@@ -378,7 +387,8 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
     contrib_growth = inputs.contribution_growth_rate / 100.0
     inflation_rate = inputs.inflation_rate / 100.0
     draws = 0
-    certain: dict[int, float] = {}  # without volatility all paths are one: its exact balances by year
+    path = None  # the current path in exact decimals, from the first time it is needed
+    known: dict[int, float] = {}  # its balances by year of retirement; without volatility all paths are one and share them
     # The share by which rounding can move later contributions and withdrawals: engine.js, contributionRounding.
     contribution_rounding = ROUNDING + 1e-320 / (inputs.annual_contribution or 1.0)
     withdrawal_rounding = ROUNDING + (2.0 ** -52 * (inputs.annual_spending + inputs.pension_income) + 1e-320) / first["entered"]
@@ -388,6 +398,8 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
         contribution = inputs.annual_contribution
         doubt = 0.0
         shocks: list[float] = []  # the draws of this path
+        if volatility != 0:
+            path, known = None, {}
         row = [0.0] * (total_years + 1)
         row[0] = portfolio
         ruined = False
@@ -440,9 +452,10 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
                     "Reduce large input magnitudes and try again."
                 )
             if abs(portfolio) <= doubt:
-                exact = certain.get(retire_year) if volatility == 0 else None
-                if exact is None:
-                    exact = certain[retire_year] = _exact_balance(inputs, shocks, retire_year)
+                if retire_year not in known:
+                    path = path or _exact_path(inputs, shocks)
+                    known[retire_year] = path(retire_year)
+                exact = known[retire_year]
                 # What was computed stays when it is right up to the rounding of this one subtraction.
                 if exact == 0 or portfolio <= 0 or abs(portfolio - exact) > 2.0 ** -50 * retirement_withdrawal:
                     portfolio = exact

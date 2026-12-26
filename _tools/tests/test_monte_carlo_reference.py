@@ -494,7 +494,10 @@ def test_nothing_left_is_ruin_and_almost_nothing_is_not(raw, z, almost):
         final, ruin = exact_outcome(plan, z or ())
         assert (final > 0, ruin) == ((True, None) if left else (False, int(raw["yearsInRetirement"])))
         ((_, _, got),) = in_both_engines([(plan, z)])
-        assert [(failed, year, value > 0) for failed, year, value in got] == [(0, None, True) if left else (1, ruin, False)] * 2, (plan, got)
+        exact, paid = max(float(final), 5e-324) if left else 0, float(Fraction(plan["annualSpending"]) - Fraction(plan["pensionIncome"]))
+        for failed, year, value in got:
+            assert (failed, year, value > 0) == ((0, None, True) if left else (1, ruin, False)), (plan, got)
+            assert abs(value - exact) <= 2 ** -50 * paid, (plan, value, exact)  # the rounding of the last subtraction
 
 
 def test_draws_decide_a_plan_that_would_end_at_exactly_zero():

@@ -154,6 +154,16 @@ test("any balance above $0 is success, however small beside the withdrawal; $0 a
   assert.equal(left(100, 121.01, { expectedReturn: 10 })[0], 0);
 });
 
+test("a path is worked out exactly once at most, however many of its years need it (P03-R1-01)", () => {
+  // Amounts this small are decided exactly in every year. Going back to the first year each time made
+  // 10,000 such paths take a quarter of an hour; the longest exact plans take seconds.
+  const start = performance.now();
+  const { summary } = run({ ...BASE, currentPortfolio: "2e-322", annualContribution: 0, yearsToRetirement: 120, yearsInRetirement: 120, inflation: 6, annualSpending: "2e-321", pensionIncome: 0, simulations: 1000 });
+  const ms = Math.round(performance.now() - start);
+  assert.ok(summary.failedRuns > 200 && summary.failedRuns < 800, `${summary.failedRuns} of 1,000: both outcomes occur`);
+  assert.ok(ms < 8000, `${ms} ms`);
+});
+
 test("an input with more digits than a number holds is kept as typed, and decides as typed (P03-R1-01)", () => {
   const typed = text => E.validateInputs({ ...ONCE, annualSpending: text }).typed;
   for (const text of ["60000", " 60000.00 ", "6e4", "+60000.", "0060000", "0.1", ".7", "5.", "1.5E-2", "208229.64865671168", 60000, 0.1]) assert.equal(typed(text), undefined, `${text}: the number is what was typed`);

@@ -249,7 +249,7 @@ So there is none, and `V ≤ 0` is decided in two steps:
    balance.
 2. Otherwise the path is worked out again without any rounding, in decimals as long as needed:
    the inputs as they are typed, and the same draws. That balance decides. Every plan has an exact
-   answer in this way, so none is left as uncertain.
+   answer in this way, so none is left as uncertain. A path is worked out like this once at most.
 
 10⁻¹² is not an allowance. A larger share only has more balances worked out again and changes no
 decision (tested with a million times as much).
