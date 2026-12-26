@@ -19,6 +19,14 @@
   <div class="pj-details-body"><p>Another copy of the program (or a terminal using its Python) is still open. Close it and run the launcher again.</p></div>
 </details>
 <details class="pj-details">
-  <summary>The window closes or an error mentions a missing file</summary>
-  <div class="pj-details-body"><p>Extract the whole ZIP again into a normal folder, not a cloud-sync placeholder or the ZIP preview, and keep the folder structure intact. The setup log in <code>files/test-logs/</code> shows the last step that ran.</p></div>
+  <summary>An error says a file is missing or the copy is incomplete</summary>
+  <div class="pj-details-body"><p>Extract the whole ZIP again into a normal folder, not a cloud-sync placeholder or the ZIP preview, and keep the folder structure intact.</p></div>
+</details>
+<details class="pj-details">
+  <summary>“The path of this folder is too long” (Windows)</summary>
+  <div class="pj-details-body"><p>Windows opens the program's files reliably only when the folder's full path has at most about 140 characters. Move the whole folder to a shorter path, for example <code>C:\Tools</code>, and run the launcher there.</p></div>
+</details>
+<details class="pj-details">
+  <summary>“The program ended with an error”</summary>
+  <div class="pj-details-body"><p>Setup is fine; the program itself stopped. Its message is in the setup window, above that line. If you report the problem, copy that text: <code>files/test-logs/setup-and-run-latest.log</code> holds the setup steps and the exit code, not the program's own message.</p></div>
 </details>

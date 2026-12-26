@@ -10,13 +10,15 @@ Portfolio Rebalancer, and Stock Comparison & Analytics Tool.
 |---|---|
 | `bootstrap/` | Shared launcher/bootstrap templates and `projects.toml` (one small declarative block per Python desktop tool). |
 | `bootstrap/render.py` | Renders `scripts/bootstrap.py`, `Setup_and_Run-<tool>.bat` (CRLF), `.command` (LF, executable) and `config.toml` into each tool folder. |
-| `build_project_zips.py` | Builds the four user ZIPs in `projects/` deterministically, with an include list per tool and a secret scan. |
+| `build_project_zips.py` | Builds the four user ZIPs in `projects/` deterministically, with an include list per tool and a secret scan, and writes the size the project pages show (`_data/tool_projects.yml`). |
 | `shared_py/market_data/` | Canonical Python mirror of `assets/js/market-data/` (stdlib only). `sync_shared_py.py` copies it into the Rebalancer and Stock desktop tools; `--check` fails on drift. |
 | `cpi_public_workbook.py` | Scrubs and checks the public `CPI.xlsx` (no S&P 500 values, cached results or local metadata); `--write` / `--check`. |
 | `tests/test_engine_parity.py` | Browser engines (`assets/js/monte-carlo`, `assets/js/portfolio-rebalancer`) vs the desktop `core.py` files. Uses Node through `tests/js_engines.mjs`. |
 | `tests/test_financial_reference.py` | Hand-calculated rebalancer cases and closed-form Monte Carlo paths, checked in both browser and desktop engines. |
 | `tests/test_analytics_reference.py` | Browser Stock analytics vs an independent numpy/scipy reference (returns, annualization, Sharpe, drawdown, correlation, OLS). |
-| `tests/test_bootstrap.py` | Bootstrap contract tests (mocked) and opt-in end-to-end runs (`-m e2e`). |
+| `tests/test_bootstrap.py` | Bootstrap contract tests (mocked) and opt-in end-to-end runs with the real packages (`-m e2e`). |
+| `tests/test_launcher_repair.py` | The launchers and the bootstrap run for real on a small synthetic tool with local packages (no network): first and repeat start, every kind of package damage, exit codes and the log, incomplete downloads, folder names; on Windows also a network path. |
+| `tests/test_packaging.py` | The four ZIPs: the size shown on the site, one version everywhere, no test tools, and every file a README names. |
 | `tests/test_market_data_parity.py` | JS vs Python market-data layer: identity, the ordered source list (every function, including message text), gateway symbol/venue/error tables, catalog, notice classification, quote adapters, freshness, valuation, whole shares, sample portfolio, gateway address. Fixtures in `tests/fixtures/providers/`. |
 | `tests/test_desktop_gateway.py`, `tests/gateway_server.mjs` | The desktop market-data package against the REAL gateway Worker code served on 127.0.0.1 (synthetic Yahoo upstream): zero keys, the 14-holding sample, history, order and fallback, exhausted and rejected keys, pauses across restarts, the circuit breaker, a switched-off source, persistence. |
 | `tests/test_rebalancer_reference.py` | Whole shares: results worked out by hand, random portfolios against the rules in exact fractions, extreme price spreads and exact fits, in both engines. |

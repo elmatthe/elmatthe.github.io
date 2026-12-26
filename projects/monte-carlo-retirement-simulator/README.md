@@ -59,7 +59,8 @@ folder — nothing is installed system-wide, and you can move or delete the fold
 1. Go to <https://elmatthe.github.io/projects/monte-carlo-simulator/>.
 2. Click **Download monte-carlo-retirement-simulator.zip**.
 3. Extract it anywhere you can write to (Desktop, Documents). Don't run it from inside
-   the ZIP preview.
+   the ZIP preview. On Windows, keep the folder's full path at or below 140 characters.
+   A network folder works too, more slowly.
 
 You'll get a `monte-carlo-retirement-simulator` folder containing this README, the two setup launchers,
 `config.toml` and the `scripts` folder.
@@ -94,12 +95,13 @@ Healthy later launches skip straight to opening the program; no downloads happen
 > space), drag the file onto the window, and press Enter.
 
 ### Repair, move and reset
-- **Moved the folder or something broke?** Just run the launcher again. It detects a
-  stale or damaged `.venv`, rebuilds it (keeping a backup until the rebuild works) and
-  reinstalls only the packages that are missing or at the wrong version.
+- **Moved the folder or something broke?** Just run the launcher again. It checks every
+  package, reinstalls those that are missing, damaged or at another version, and builds
+  `.venv` again when that is not enough (the old one is kept until the new one works).
 - **Start completely fresh:** delete the `.venv` folder and run the launcher.
-- **Logs:** the last setup log is `files/test-logs/setup-and-run-latest.log`; scratch
-  files and the package cache stay in `files/temp/`.
+- **Logs:** `files/test-logs/setup-and-run-latest.log` describes the last start: the setup
+  steps, a setup error and the program's exit code. What the program itself reports stays in
+  the setup window. Scratch files and the package cache stay in `files/temp/`.
 - **Advanced options** (run from a terminal in this folder):
   `--venv-check` (report health, change nothing), `--repair-venv` (force a rebuild),
   `--setup-only` (set up without launching), `--launch-only` (launch only if already healthy).

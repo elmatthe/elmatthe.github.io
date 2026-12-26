@@ -36,7 +36,7 @@ sections:
 <section class="pj-section" id="install" aria-labelledby="install-h">
   <h2 id="install-h">Install and first run</h2>
   <ol class="pj-steps">
-    <li><strong>Download <a href="{{ p.zip | relative_url }}" download>{{ p.zip_name }}</a></strong> and extract it to a normal folder such as Documents. Keep the <code>CPI-Webscraper</code> folder together.</li>
+    <li><strong>Download <a href="{{ p.zip | relative_url }}" download>{{ p.zip_name }}</a></strong> and extract it to a normal folder such as Documents. Keep the <code>CPI-Webscraper</code> folder together, and its full path at or below 140 characters; don't run the launcher from inside the ZIP.</li>
     <li><strong>Double-click <code>{{ p.launcher_windows }}</code>.</strong> If SmartScreen warns about a downloaded file, choose <em>More info → Run anyway</em> only if you trust the source; on a work PC, ask IT first.</li>
     <li><strong>If asked, allow the Python install</strong> (Y/N). It uses <code>winget</code> with user scope and leaves PATH unchanged.</li>
     <li><strong>The program opens</strong> after setup has proven the environment. The first run also creates <code>config.toml</code> from the blank template.</li>
@@ -45,8 +45,8 @@ sections:
     <summary>What the launcher does, step by step</summary>
     <div class="pj-details-body">
       <ol>
-        <li><strong>Assess:</strong> finds a stable Python 3.11–3.14 with tkinter (never the Microsoft Store placeholder), then checks the private <code>.venv</code>: version, exact package pins and real imports.</li>
-        <li><strong>Repair / provision:</strong> rebuilds a missing or broken <code>.venv</code> (keeping a backup until the rebuild succeeds) and installs only what's missing or drifted.</li>
+        <li><strong>Assess:</strong> finds a stable Python 3.11–3.14 with tkinter (never the Microsoft Store placeholder), then checks that the program is complete and the private <code>.venv</code>: its version, exact package pins, the files of every package and real imports.</li>
+        <li><strong>Repair / provision:</strong> installs what's missing or drifted and reinstalls damaged packages. A missing <code>.venv</code>, or one that reinstalling cannot repair, is built again (keeping the old one until the new one works).</li>
         <li><strong>Prove:</strong> re-checks the environment and validates <code>config.toml</code>.</li>
         <li><strong>Launch and report:</strong> opens the program, or stops with a message naming the failing step. Healthy repeat launches skip pip entirely.</li>
       </ol>
@@ -99,6 +99,10 @@ sections:
   <details class="pj-details">
     <summary>“A stable Python 3.11-3.14 installation is required” and the install fails</summary>
     <div class="pj-details-body"><p><code>winget</code> may be missing or blocked. Install Python 3.14 from <a href="https://www.python.org/downloads/windows/">python.org</a> (<em>Install for me only</em>, with tcl/tk) and run the launcher again.</p></div>
+  </details>
+  <details class="pj-details">
+    <summary>“… is missing. Extract the whole ZIP again” or “The path of this folder is too long”</summary>
+    <div class="pj-details-body"><p>Extract the whole ZIP into a normal folder and keep its files together; the launcher does not work alone or from the ZIP preview. If the path is too long, move the folder to a shorter one, for example <code>C:\Tools</code>.</p></div>
   </details>
   <details class="pj-details">
     <summary>Setup failed: config.toml</summary>

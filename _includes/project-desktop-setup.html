@@ -19,7 +19,7 @@
 <section class="pj-section" id="install" aria-labelledby="install-h">
   <h2 id="install-h">Install and first run</h2>
   <ol class="pj-steps">
-    <li><strong>Download <a href="{{ p.zip | relative_url }}" download>{{ p.zip_name }}</a></strong> and extract it somewhere you can write to, such as Documents. Keep the <code>{{ include.folder }}</code> folder together; don't run the program from inside the ZIP.</li>
+    <li><strong>Download <a href="{{ p.zip | relative_url }}" download>{{ p.zip_name }}</a></strong> and extract it somewhere you can write to, such as Documents. Keep the <code>{{ include.folder }}</code> folder together; don't run the program from inside the ZIP. On Windows, keep the folder's full path at or below 140 characters.</li>
     <li>
       <strong>Double-click the launcher</strong> in that folder:
       <ul>
@@ -34,13 +34,13 @@
     <summary>What the launcher does, step by step</summary>
     <div class="pj-details-body">
       <ol>
-        <li><strong>Assess:</strong> checks the private <code>.venv</code> in the folder: its Python version, exact package versions, and that every package actually imports.</li>
-        <li><strong>Reconcile:</strong> if something is wrong, it repairs only that part. A damaged or missing <code>.venv</code> is rebuilt from a separate Python; drifted or missing packages are reinstalled to the pinned versions.</li>
+        <li><strong>Assess:</strong> checks that the program is complete, then the private <code>.venv</code> in the folder: its Python version, every package's exact version and files, and that the packages actually import.</li>
+        <li><strong>Reconcile:</strong> if something is wrong, it repairs only that part: missing, damaged or drifted packages are reinstalled at their pinned versions. When that is not enough, or <code>.venv</code> is missing, it is built again from a separate Python; the old one is kept until the new one works.</li>
         <li><strong>Provision (only if needed):</strong> with your permission, installs Python for your user. On Windows it uses <code>winget</code> (Python 3.13, user scope, PATH unchanged). On macOS it uses Homebrew (<code>python@3.13</code> + <code>python-tk@3.13</code>), or you can use the python.org installer instead.</li>
         <li><strong>Prove:</strong> re-checks everything after repair before launching.</li>
         <li><strong>Launch and report:</strong> starts the program and reports how it finished.</li>
       </ol>
-      <p>Healthy later launches only run the quick check and start immediately, with no downloads. Setup scratch files and the package cache stay in <code>files/temp/</code>; the last setup log is <code>files/test-logs/setup-and-run-latest.log</code>.</p>
+      <p>Healthy later launches only run the quick check and start immediately, with no downloads. Setup scratch files and the package cache stay in <code>files/temp/</code>; <code>files/test-logs/setup-and-run-latest.log</code> describes the last start (setup steps, setup errors and the program's exit code).</p>
     </div>
   </details>
 </section>
