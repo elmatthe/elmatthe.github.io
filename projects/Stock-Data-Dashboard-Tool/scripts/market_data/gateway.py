@@ -36,7 +36,8 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlencode, urlsplit
 
-from .errors import DataError
+from .contract import positive
+from .errors import UNREADABLE, DataError, reading
 from .sessions import unfinished_from
 
 DEFAULT_GATEWAY_URL = "https://market-data-gateway.elmatthe.workers.dev"
@@ -149,7 +150,8 @@ def _short(text: object, limit: int = 300) -> str:
 
 
 def _positive(v: object) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 and v == v and v != float("inf")
+    """A price as the gateway gives it: a number, never text."""
+    return not isinstance(v, str) and positive(v) is not None
 
 
 def _local_day(epoch_s: float, time_zone: str | None) -> str:
@@ -254,20 +256,22 @@ class GatewayClient:
             self.status = {"state": "unreachable", "message": f"{MESSAGES['unreachable']} (HTTP {status})"}
             return dict(self.status)
         try:
-            body = json.loads(text)
-        except ValueError:
-            body = None
-        keyless = (body or {}).get("keyless") if isinstance(body, dict) else None
-        if not isinstance(body, dict) or body.get("schema") != SCHEMAS["health"] or not isinstance((keyless or {}).get("enabled"), bool):
+            with reading(GATEWAY_NAME):
+                self.status = self._health(json.loads(text))
+        except DataError:
             self.status = {"state": "unreachable", "message": f"{MESSAGES['unreachable']} (unexpected answer)"}
-        elif not keyless["enabled"]:
-            self.status = {"state": "disabled", "message": MESSAGES["disabled"], "reason": _short(keyless.get("reason")) or None}
-        else:
-            upstream = body.get("upstream") or {}
-            if upstream.get("state") in ("cooling_down", "halted") and isinstance(upstream.get("retryAfterSeconds"), (int, float)):
-                self._pause("rate_limited", upstream["retryAfterSeconds"], "the data gateway is pausing Yahoo Finance requests")
-            self.status = {"state": "enabled", "message": None, "attribution": _short(keyless.get("attribution")) or None, "version": _short(body.get("version"), 20)}
         return dict(self.status)
+
+    def _health(self, body: dict) -> dict:
+        keyless = body["keyless"]
+        if body["schema"] != SCHEMAS["health"] or not isinstance(keyless["enabled"], bool):
+            raise _invalid("schema")
+        if not keyless["enabled"]:
+            return {"state": "disabled", "message": MESSAGES["disabled"], "reason": _short(keyless.get("reason")) or None}
+        upstream = body.get("upstream")
+        if isinstance(upstream, dict) and upstream.get("state") in ("cooling_down", "halted") and isinstance(upstream.get("retryAfterSeconds"), (int, float)):
+            self._pause("rate_limited", upstream["retryAfterSeconds"], "the data gateway is pausing Yahoo Finance requests")
+        return {"state": "enabled", "message": None, "attribution": _short(keyless.get("attribution")) or None, "version": _short(body.get("version"), 20)}
 
     def availability(self) -> dict:
         if not self.enabled():
@@ -296,7 +300,7 @@ class GatewayClient:
                 sec = (body.get("error") or {}).get("retryAfterSeconds")
                 if isinstance(sec, (int, float)) and not isinstance(sec, bool) and sec >= 0:
                     after_s = float(min(sec, MAX_PAUSE_S))
-        except ValueError:
+        except UNREADABLE:
             pass
         if code == "source_disabled":
             self.status = {"state": "disabled", "message": MESSAGES["disabled"], "reason": None}
@@ -348,7 +352,7 @@ class GatewayClient:
                 raise self._gateway_error(status, text)
             try:
                 return json.loads(text)
-            except ValueError:
+            except (ValueError, RecursionError):
                 raise _invalid("not JSON") from None
         raise DataError("The data gateway could not be reached.", kind="network", provider=GATEWAY_NAME)
 
@@ -369,8 +373,8 @@ class GatewayClient:
         if not isinstance(body.get("rawCurrency"), str) or len(body["rawCurrency"]) > 5:
             raise _invalid("raw currency")
         try:
-            dt.datetime.fromisoformat(str(body.get("retrievedAt")).replace("Z", "+00:00"))
-        except ValueError:
+            dt.datetime.fromisoformat(str(body.get("retrievedAt")).replace("Z", "+00:00")).timestamp()
+        except (ValueError, OverflowError, OSError):  # no time, or none this computer can count with
             raise _invalid("retrieval time") from None
         cache = body.get("cache") or {}
         if cache.get("status") not in ("hit", "miss") or not isinstance(cache.get("ageSeconds"), (int, float)) or cache["ageSeconds"] < 0:
@@ -468,7 +472,8 @@ class GatewayClient:
         rows, left_out = closes(packed, saved_at) if packed else ([], None)
         if not packed or (left_out and self.now() - saved_at >= UNFINISHED_RECHECK_S):
             try:
-                packed = self._request_history(identity, symbol, bucket, cancelled)
+                with reading(GATEWAY_NAME):
+                    packed = self._request_history(identity, symbol, bucket, cancelled)
                 saved = False
                 rows, left_out = closes(packed, self.now())
             except DataError as error:

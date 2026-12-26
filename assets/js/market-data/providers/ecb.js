@@ -10,7 +10,7 @@
 
 import { DataError, fetchText, httpError, withRetry } from "../http.js";
 import { csvRecords } from "../csv.js";
-import { isIsoDay } from "../contract.js";
+import { isIsoDay, positiveNumber } from "../contract.js";
 
 export const ECB_PROVIDER = "European Central Bank";
 export const ECB_BASE = "https://data-api.ecb.europa.eu/service/data/EXR";
@@ -34,15 +34,16 @@ export function ecbUrl(codes, { last = null, start = null, end = null } = {}) {
 // CSV body -> { CUR: [{ date, perEur }] } ascending.
 export function parseEcbCsv(text) {
   const { headers, records } = csvRecords(text);
-  if (!headers.includes("CURRENCY") || !headers.includes("TIME_PERIOD") || !headers.includes("OBS_VALUE")) {
+  // Every row names its currency; one that does not is the rest of a damaged line.
+  if (!headers.includes("CURRENCY") || !headers.includes("TIME_PERIOD") || !headers.includes("OBS_VALUE") || !records.every(r => /^[A-Z]{3}$/.test(r.CURRENCY))) {
     throw new DataError("ECB response was not the expected CSV", { kind: "invalid", provider: ECB_PROVIDER });
   }
   const out = {};
   for (const r of records) {
     if (r.CURRENCY_DENOM && r.CURRENCY_DENOM !== "EUR") continue;
     if (!isIsoDay(r.TIME_PERIOD) || r.OBS_VALUE === "" || r.OBS_VALUE === "NaN") continue;
-    const value = Number(r.OBS_VALUE);
-    if (!Number.isFinite(value) || value <= 0) throw new DataError(`ECB ${r.CURRENCY} had an invalid value on ${r.TIME_PERIOD}`, { kind: "invalid", provider: ECB_PROVIDER });
+    const value = positiveNumber(r.OBS_VALUE);
+    if (value === null) throw new DataError(`ECB ${r.CURRENCY} had an invalid value on ${r.TIME_PERIOD}`, { kind: "invalid", provider: ECB_PROVIDER });
     (out[r.CURRENCY] ||= []).push({ date: r.TIME_PERIOD, perEur: value });
   }
   for (const list of Object.values(out)) list.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
@@ -68,15 +69,11 @@ async function request(url, { fetchImpl, signal }) {
   }, { signal, retries: 1 });
 }
 
-export async function fetchEcbLatestCadRates(codes, { fetchImpl, signal } = {}) {
+// As fetchRecentCadRates in boc.js.
+export async function fetchEcbRecentCadRates(codes, { fetchImpl, signal } = {}) {
   const wanted = [...new Set(codes)].filter(c => c !== "CAD");
   const series = toCadPer(parseEcbCsv(await request(ecbUrl(wanted, { last: 5 }), { fetchImpl, signal })));
-  const result = { CAD: { date: null, cadPer: 1 } };
-  for (const code of wanted) {
-    const last = series[code]?.[series[code].length - 1];
-    if (last) result[code] = last; // a currency without a recent observation is left out
-  }
-  return result;
+  return Object.fromEntries(wanted.map(code => [code, series[code] || []]));
 }
 
 export async function fetchEcbCadHistory(codes, start, end, { fetchImpl, signal } = {}) {

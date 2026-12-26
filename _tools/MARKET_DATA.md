@@ -180,19 +180,23 @@ is the same module or function on both platforms, compared by `test_market_data_
   published and never rewritten. A typed rate is stored for its pair ("USD per 1 CAD" while
   reporting in USD) and used for nothing else. *Reload official rates* replaces typed rates only
   once official ones have arrived.
-- **One central bank per plan** (`fx.js` / `fx.py` `latest`, `official-rates.js` /
-  `official_rates.py`): one bank is asked for every currency in use, the Bank of Canada first. If it
-  lacks one of them, all come from the ECB when that has them all. Only when neither does are both
-  used; each rate, the note and `mixed` then say so. A new currency is loaded together with those in
-  use, so a rate between two currencies never divides one bank's fixing by the other's. A currency
-  that neither bank gives is named (`missing`) and needs a typed rate; the others keep theirs.
+- **One central bank and one day per plan** (`fx.js` `latest` / `fx.py` `latest_cad_rates`,
+  `official-rates.js` / `official_rates.py`): one bank is asked for every currency in use, the Bank of
+  Canada first, and the last day on which it has them all is used. If it lacks a currency, or has no
+  such day in the last week, all come from the ECB when that has one. Only when neither does are two
+  banks (`mixed`) or two days used; each rate shows its own and the note says it. A new currency is
+  loaded together with those in use, so a rate between two currencies divides two fixings of one bank
+  and one day. A currency that neither bank gives is named (`missing`) and needs a typed rate; the
+  others keep theirs.
 - **Latest official rates are recent.** A fixing dated in the future or more than 7 days ago is not
-  used, in the saved copy either; the other bank is asked. An answer that lacks a currency which
-  could have been had is not saved.
-- **What a provider may answer** (`contract.py`; the adapters on both platforms): days that exist
+  used: not from a bank (the other one is asked), not from the saved copy, and no longer in a page or
+  window that has been open for days, where the note asks to reload the rates. An answer that lacks a
+  currency which could have been had is not saved.
+- **What a provider may answer** (`contract.js` / `contract.py` and the adapters): days that exist
   (`2026-02-30` is not one) and finite numbers above 0. A figure that is left out is missing, never
   0. An answer that names another symbol than the one asked for, is cut off, or has another shape is
-  a failure, and the next source is asked.
+  a failure, and the next source is asked. On the desktop that holds for whatever goes wrong while an
+  answer is read (`errors.reading`).
 - **Temporary or not** (`temporaryGap` / `temporary_gap`): when every source that could be asked is
   paused or out of requests, the failure says until when and is not remembered as "no data". *Check
   again* clears a recorded limit only after a good answer.
@@ -576,11 +580,9 @@ bring-your-own-key provider.
     types; the others withhold the plan. No built-in rate is used.
   - Alpha Vantage down or out of quota: typed prices, CSV files and the demo keep
     working. Saved copies are labelled.
-- **Refreshing the built-in FX estimates.** These are used only before official rates
-  load. Update `DEFAULT_FX_AS_OF` and `fxToUsd` in
-  `assets/js/portfolio-rebalancer/engine.js` and the matching values in
-  `projects/portfolio-rebalancer-tool/scripts/portfolio_rebalancer/fx.py` (USD per
-  unit = `FX<CODE>CAD / FXUSDCAD` from Valet). Then run the parity tests.
+- **Built-in exchange rates need no upkeep.** `DEFAULT_FX_AS_OF` and `fxToUsd` in
+  `assets/js/portfolio-rebalancer/engine.js` serve the engine's older interface and its tests.
+  No plan uses them.
 - **If the owner ever licenses a display-permitted feed (option B).**
   - Deploy a Worker that builds upstream URLs itself; never accept a URL from a client.
   - Allow-list the origin `https://elmatthe.github.io`.

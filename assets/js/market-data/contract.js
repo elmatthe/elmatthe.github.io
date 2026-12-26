@@ -36,6 +36,13 @@ export const INTRADAY_MS = 30 * 60000;
 export const STALE_AFTER_MS = 4 * 86400000;
 
 export const isPositive = value => typeof value === "number" && Number.isFinite(value) && value > 0;
+const PLAIN_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
+// A finite number above 0, given as one or as plain decimal text, else null (contract.py positive).
+// Number() alone would also read "0x1", true and [1].
+export function positiveNumber(value) {
+  const n = typeof value === "string" && PLAIN_NUMBER.test(value.trim()) ? Number(value) : value;
+  return isPositive(n) ? n : null;
+}
 export const isoDay = date => date.toISOString().slice(0, 10);
 const CURRENCY = /^[A-Z]{3}$/;
 

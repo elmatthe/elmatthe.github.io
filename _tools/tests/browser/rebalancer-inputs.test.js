@@ -1,7 +1,7 @@
 // Browser test: what the user supplies in the Portfolio Rebalancer web app (exchange rates,
-// holdings and price files, extreme prices), with every amount checked against a value worked
-// out here (RB-01, RB-02, RB-04, RB-07, WRB-09). Prices are the user's own; the banks are
-// mocked with fixed rates (harness.js).
+// holdings and price files, extreme prices) and the days of the official rates, with every
+// amount checked against a value worked out here (RB-01, RB-02, RB-04, RB-07, WRB-09, MDW-03,
+// MDW-04). Prices are the user's own; the banks are mocked with fixed rates (harness.js).
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -19,8 +19,9 @@ const RATES = { USD: 1.4, EUR: 1.62 }; // CAD per unit
   const problems = [];
   const outside = [];
 
-  async function open(mode, { wait = true, viewport = { width: 1440, height: 900 } } = {}) {
+  async function open(mode, { wait = true, viewport = { width: 1440, height: 900 }, at = null } = {}) {
     const context = await browser.newContext({ acceptDownloads: true, viewport });
+    if (at) await context.clock.install({ time: at });
     await mockMarketData(context, mode);
     const page = await context.newPage();
     const net = watchNetwork(page);
@@ -194,6 +195,31 @@ const RATES = { USD: 1.4, EUR: 1.62 }; // CAD per unit
     check(/^Import failed: Line 2 has 4 values for 3 columns/.test(said) && !/user-supplied|My price/.test(await page.locator("#rbRows .rb-line").first().innerText()), `a price file with a misplaced value is refused, and nothing is applied (${said.slice(0, 110)})`);
     said = await send("#rbImportPrices", "prices.csv", ["ticker,currency,price", "AAPL,USD,1234.56"]);
     check(/^Applied 1 user-supplied price/.test(said), "the same price written plainly is applied");
+    await context.close();
+  }
+
+  /* ---------- one fixing day for all rates, and a page that stays open for days (MDW-03, MDW-04) ---------- */
+  {
+    let now = Date.parse("2026-11-17T15:00:00Z"); // a Tuesday; Monday has a fixing of the dollar, 1.50, and none of the euro
+    const monday = "2026-11-16";
+    const mode = { now: () => now, fxRates: { USD: day => (day === monday ? 1.5 : 1.4), EUR: day => (day === monday ? null : 1.62) } };
+    const { context, page } = await open(mode, { at: now });
+    await page.selectOption("#rbReporting", "USD");
+    await hold(page, [["USX", 100, 50, 100, "USD"], ["EUX", 100, 50, 100, "EUR"]]);
+    await page.fill("#rbBudget", "1000");
+    await page.click("#rbRun");
+    await page.click("#rbFxPanel > summary");
+    // Friday's rates: 10,000 + 16,200/1.40. Friday's euro over Monday's dollar would give 20,800.00.
+    check(await tile(page, "Current value") === "US$21,571.43" && (await rates(page)).EUR[1] === "Bank of Canada, 2026-11-13", `both rates are of the last day that has both (${await tile(page, "Current value")}, ${JSON.stringify(await rates(page))})`);
+    now += 12 * 86400000; // Sunday the 29th
+    await context.clock.setSystemTime(new Date(now));
+    await page.click("#rbRun");
+    check(/Plan withheld/.test(await results(page)) && /EUX: no exchange rate for EUR/.test(await results(page)) && !/USX: no/.test(await results(page)), `twelve days later the rate on the page is not used any more (${(await results(page)).replace(/\s+/g, " ").slice(0, 140)})`);
+    check((await rates(page)).EUR.join() === ",Not loaded yet" && /The rates of .*\bEUR\b.* loaded before are more than a week old and are not used any more; reload the official rates\./.test(await page.locator("#rbFxNote").innerText()),
+      `and the panel says why, without the old rate (${JSON.stringify(await rates(page))}, ${(await page.locator("#rbFxNote").innerText()).slice(-150)})`);
+    await page.click("#rbFxRefresh");
+    await shows(page, "US$");
+    check(await tile(page, "Current value") === "US$21,571.43" && (await rates(page)).EUR[1] === "Bank of Canada, 2026-11-27" && !/week old/.test(await page.locator("#rbFxNote").innerText()), `reloaded: Friday the 27th (${await tile(page, "Current value")}, ${JSON.stringify(await rates(page))})`);
     await context.close();
   }
 

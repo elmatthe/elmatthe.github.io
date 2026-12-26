@@ -29,7 +29,7 @@ from .adapters import _MINOR, ADAPTERS, date_in, json_object, json_rows, normali
 from .catalog import PROVIDERS, venue_matches
 from . import sources as src
 from .contract import is_iso_day, number, positive
-from .errors import DataError
+from .errors import DataError, reading
 from .fx import BOC_CURRENCIES, BOC_PROVIDER, ECB_CURRENCIES, ECB_PROVIDER, boc_series, boc_url, ecb_series, ecb_url
 from .gateway import GATEWAY_ID, HISTORY_BUCKETS
 from .sessions import closes_only
@@ -124,10 +124,7 @@ def history_by_sources(md, identity: dict, start: str, end: str, analysis_freque
 
     def fetch(candidate: dict) -> dict:
         pid = candidate["id"]
-        try:
-            h = fetch_history(md, pid, identity, start, end, cancelled)
-        except (ValueError, TypeError, KeyError, AttributeError):  # not the shape its documentation gives
-            raise DataError(f"{src.source_name(pid)}'s answer could not be read.", kind="invalid", provider=src.source_name(pid)) from None
+        h = fetch_history(md, pid, identity, start, end, cancelled)
         h = {**h, "coverage": coverage_of(h, identity, start, end, today, adjusted)}
         if h["coverage"]["complete"]:
             return h
@@ -179,7 +176,8 @@ def fetch_history(md, pid: str, identity: dict, start: str, end: str, cancelled=
     """{"observations": [(date, close, adjClose)], "currency", "basisNote", "frequency", "provider", "symbol"},
     without any price from outside the window, from before the listing's date or from a session
     (for weekly prices, a week) that was still trading when the source was asked."""
-    h = _fetch_history(md, pid, identity, start, end, cancelled)
+    with reading(src.source_name(pid)):
+        h = _fetch_history(md, pid, identity, start, end, cancelled)
     rows = _within(h["observations"], start, end)
     if pid != GATEWAY_ID:  # asked just now; the gateway client knows when its copy was taken
         rows = closes_only(rows, h["frequency"], identity.get("mic"), identity.get("timeZone"), md.now())
@@ -371,9 +369,8 @@ def official_fx_history(md, codes: list[str], start: str, end: str) -> dict:
             failures.append(f"{name}: does not publish {', '.join(unsupported)}")
             continue
         try:
-            return {"series": fetch(md, wanted, start, end), "provider": name, "failures": failures}
+            with reading(name):
+                return {"series": fetch(md, wanted, start, end), "provider": name, "failures": failures}
         except DataError as error:
             failures.append(f"{name}: {error.message}")
-        except (ValueError, KeyError, TypeError, AttributeError) as error:
-            failures.append(f"{name}: unexpected response ({type(error).__name__})")
     raise DataError(f"Official exchange rates could not be retrieved ({'; '.join(failures)}).", kind="unavailable")

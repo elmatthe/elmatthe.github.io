@@ -1,7 +1,7 @@
 """The latest official exchange rates in the browser and on the desktop (MDD-04 to MDD-06, MDW-03, MDW-04).
 
-One bank gives every rate of a plan; two only when no bank has all the currencies, and then
-every rate names its own. A value that is not a finite positive number, a day that does not
+One bank gives every rate of a plan, of one day: the last on which it has them all. Two banks or
+two days are used only when neither bank has such a day, and every rate names its own. A value that is not a finite positive number, a day that does not
 exist, a fixing dated after today or more than seven days old is not used. The expected rates
 in fixtures/fx/latest-rates.json were worked out by hand from the invented fixings.
 """

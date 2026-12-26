@@ -250,7 +250,7 @@ def test_a_typed_rate_stays_with_its_reporting_currency():
     assert value() == pytest.approx(typed_usd)
 
     def reload_rates():
-        app.official.note = "waiting"
+        app.official._note = "waiting"
         app._fx_dialog()
         pump(root, 0.1)
         fx_dialog_widgets(root)[2].invoke()

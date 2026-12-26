@@ -5,6 +5,7 @@ desktop half of MDW-05 and MDW-06; TSTB-07). Every key here is made up.
 """
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import http.server
 import json
@@ -24,7 +25,7 @@ from market_data import alphavantage as av  # noqa: E402
 from market_data import catalog as cat  # noqa: E402
 from market_data import history as hist  # noqa: E402
 from market_data.adapters import ADAPTERS  # noqa: E402
-from market_data.errors import DataError  # noqa: E402
+from market_data.errors import DataError, reading  # noqa: E402
 from market_data.freshness import freshness_of  # noqa: E402
 from market_data.service import MarketData, default_http  # noqa: E402
 
@@ -256,6 +257,140 @@ def test_no_malformed_answer_escapes_as_anything_but_a_data_error(pid, answer):
     assert kind_of(lambda: md.price_with(pid, identity)) in ("invalid", "not_found")
     if pid != "finnhub":
         assert kind_of(lambda: hist.fetch_history(md, pid, identity, "2026-10-01", "2026-11-02")) in ("invalid", "not_found")
+
+
+@pytest.mark.parametrize("raised", [ValueError("x"), TypeError("x"), KeyError("x"), IndexError("x"), AttributeError("x"), OverflowError("x"), ZeroDivisionError("x"), OSError(22, "x"), RecursionError("x"), csv.Error("x")], ids=lambda e: type(e).__name__)
+def test_whatever_reading_an_answer_raises_is_a_failure_of_that_source(raised):
+    with pytest.raises(DataError) as e, reading("Finnhub"):
+        raise raised
+    assert (e.value.kind, e.value.provider, e.value.message) == ("invalid", "Finnhub", "Finnhub's answer could not be read.")
+
+
+def test_a_source_error_keeps_its_own_words_and_a_programming_mistake_is_not_hidden():
+    with pytest.raises(DataError, match="its own words"), reading("Finnhub"):
+        raise DataError("its own words", kind="auth")
+    with pytest.raises(AssertionError), reading("Finnhub"):
+        raise AssertionError
+
+
+GATEWAY = "https://md.gateway.test"
+HEALTH = {"schema": "md-gateway.health.v1", "status": "ok", "keyless": {"enabled": True, "reason": None}, "upstream": {"state": "ok"}}
+LISTED = {"listing": {"symbol": "AAPL", "mic": "US"}, "source": {"attribution": "x"}, "currency": "USD", "rawCurrency": "USD", "quoteUnit": "major", "unitScale": 1,
+          "retrievedAt": "2026-11-03T15:00:00.000Z", "cache": {"status": "miss", "ageSeconds": 0}}
+GATEWAY_QUOTE = {"schema": "md-gateway.quote.v1", **LISTED, "price": 198.5, "rawPrice": 198.5, "priceBasis": "regular_market_price", "adjusted": False,
+                 "tradingDate": "2026-11-02", "sourceTime": "2026-11-02T21:00:00.000Z", "delay": {"realTime": False}}
+GATEWAY_HISTORY = {"schema": "md-gateway.history.v1", **LISTED, "range": "1mo", "interval": "1d", "frequency": "daily", "adjustment": {"adjCloseAvailable": True},
+                   "observations": [["2026-10-30", 197.0, 196.0], ["2026-11-02", 198.5, 198.5]]}
+NESTED = "[" * 100000  # deeper than Python reads
+# Parts of an answer that are not the object, text or number its documentation gives.
+ODD = [("listing", "AAPL"), ("listing", [1]), ("source", [1]), ("delay", "none"), ("cache", ["miss", 0]), ("retrievedAt", "0001-01-01T00:00:00Z"), ("retrievedAt", "0001-01-01T00:00:00"), ("price", 10**400), ("rawPrice", 10**400),
+       ("adjustment", ["x"]), ("observations", [[1, 2, 3]]), ("observations", [["2026-11-02", 10**400, 1]]), ("tradingDate", ["2026-11-02"]), ("unitScale", [1]), ("currency", {"code": "USD"})]
+
+
+def gateway_and_marketstack(*answers: str):
+    """The gateway gives these answers in turn, and the last one from then on."""
+    left = list(answers)
+
+    def http(url: str, headers: dict) -> tuple[int, str]:
+        if "md.gateway.test" in url:
+            return 200, json.dumps(HEALTH) if url.endswith("/v1/health") else left.pop(0) if len(left) > 1 else left[0]
+        return 200, QUOTE
+    md = market(http, gateway_url=GATEWAY)
+    md.gateway.check()
+    md.set_key("marketstack", MS)
+    return md
+
+
+def test_the_gateway_answers_used_here_are_accepted_when_nothing_is_wrong():
+    md = gateway_and_marketstack(json.dumps(GATEWAY_QUOTE))
+    assert (md.price_instrument(md.resolve("AAPL"))["providerId"], md.gateway.status["state"]) == ("yahoo", "enabled")
+    md = gateway_and_marketstack(json.dumps(GATEWAY_HISTORY))
+    assert [r[0] for r in hist.fetch_history(md, "yahoo", md.resolve("AAPL"), "2026-10-20", "2026-11-02")["observations"]] == ["2026-10-30", "2026-11-02"]
+
+
+@pytest.mark.parametrize("part,value", [*ODD, (None, NESTED)], ids=lambda v: str(v)[:24])
+def test_a_gateway_answer_of_another_shape_sends_the_question_to_the_next_source(part, value):
+    answer = NESTED if part is None else json.dumps({**GATEWAY_QUOTE, part: value})
+    md = gateway_and_marketstack(answer)
+    quote = md.price_instrument(md.resolve("AAPL"))
+    if part in ("source", "delay", "retrievedAt", "adjustment", "observations") and quote["providerId"] == "yahoo":
+        return  # a part no price depends on
+    assert quote["providerId"] == "marketstack" and [(a["providerId"], a["kind"]) for a in quote["fallbackFrom"]] == [("yahoo", "invalid")]
+
+
+@pytest.mark.parametrize("part,value", [*ODD, (None, NESTED)], ids=lambda v: str(v)[:24])
+def test_a_gateway_history_of_another_shape_is_a_failure_of_that_source_only(part, value):
+    answer = NESTED if part is None else json.dumps({**GATEWAY_HISTORY, part: value})
+    md = gateway_and_marketstack(answer, json.dumps(GATEWAY_HISTORY))
+    closes = lambda: [r[0] for r in hist.fetch_history(md, "yahoo", md.resolve("AAPL"), "2026-10-20", "2026-11-02")["observations"]]  # noqa: E731
+    if part not in ("source", "delay", "price", "rawPrice", "tradingDate"):  # parts that a history does not have or need
+        assert kind_of(closes) == "invalid"
+    assert closes() == ["2026-10-30", "2026-11-02"], "nothing of the damaged answer is kept"
+
+
+def test_closes_saved_from_the_gateway_are_used_when_a_newer_answer_cannot_be_read():
+    clock, answer = [dt.datetime(2026, 11, 2, 22, tzinfo=dt.timezone.utc).timestamp()], [json.dumps({**GATEWAY_HISTORY, "retrievedAt": "2026-11-02T22:00:00.000Z"})]
+    asked = []
+
+    def http(url: str, headers: dict) -> tuple[int, str]:
+        asked.append(urlsplit(url).path)
+        return 200, json.dumps(HEALTH) if url.endswith("/v1/health") else answer[0]
+    md = market(http, gateway_url=GATEWAY, now=lambda: clock[0])
+    md.gateway.check()
+    closes = lambda: [r[0] for r in hist.fetch_history(md, "yahoo", md.resolve("AAPL"), "2026-10-20", "2026-11-02")["observations"]]  # noqa: E731
+    assert closes() == ["2026-10-30"], "the session of 2 November was not over for certain"
+    clock[0] += 10 * 3600  # 3 November in New York: now it is over, and asked for again
+    answer[0] = json.dumps({**GATEWAY_HISTORY, "listing": "AAPL"})
+    assert closes() == ["2026-10-30"] and asked.count("/v1/history") == 2
+
+
+HEALTH_ANSWERS = [(NESTED, "unreachable", False), ("null", "unreachable", False), ("[1]", "unreachable", False), ('{"keyless": [1]}', "unreachable", False),
+                  (json.dumps({**HEALTH, "keyless": [1]}), "unreachable", False), (json.dumps({**HEALTH, "keyless": "on"}), "unreachable", False),
+                  (json.dumps({**HEALTH, "upstream": ["ok"]}), "enabled", True), (json.dumps({**HEALTH, "upstream": {"state": "halted", "retryAfterSeconds": 10**400}}), "enabled", False)]
+
+
+@pytest.mark.parametrize("answer,state,available", HEALTH_ANSWERS, ids=[a[0][:60] for a in HEALTH_ANSWERS])
+def test_a_health_answer_of_another_shape_never_stops_the_program(answer, state, available):
+    md = market(lambda url, headers: (200, answer), gateway_url=GATEWAY)
+    assert (md.gateway.check()["state"], md.gateway.availability()["available"]) == (state, available)
+
+
+@pytest.mark.parametrize("body", [NESTED, "null", '{"schema": "md-gateway.error.v1", "error": [1]}', '{"schema": "md-gateway.error.v1", "error": {"code": "x", "retryAfterSeconds": %d}}' % 10**400], ids=lambda v: v[:60])
+def test_a_refusal_of_another_shape_is_a_failure_of_the_gateway(body):
+    def http(url: str, headers: dict) -> tuple[int, str]:
+        return (200, json.dumps(HEALTH)) if url.endswith("/v1/health") else (400, body)
+    md = market(http, gateway_url=GATEWAY)
+    md.gateway.check()
+    assert kind_of(lambda: md.price_with("yahoo", md.resolve("AAPL"))) == "http"
+
+
+def test_an_alpha_vantage_answer_that_is_nested_too_deep_is_its_failure():
+    md = market(lambda url, headers: (200, NESTED if "alphavantage" in url else QUOTE))
+    md.set_key("alphavantage", AV)
+    md.set_key("marketstack", MS)
+    quote = md.price_instrument(md.resolve("AAPL"))
+    assert (quote["providerId"], [a["kind"] for a in quote["fallbackFrom"]]) == ("marketstack", ["invalid"])
+    assert kind_of(lambda: hist.fetch_history(md, "alphavantage", md.resolve("AAPL"), "2026-10-01", "2026-11-02")) == "invalid"
+
+
+# A stray carriage return, a quote that never ends and a bank's answer that is nested too deep.
+CSV_HEAD = "CURRENCY,TIME_PERIOD,OBS_VALUE\r\nCAD,2026-11-02,1.6309\r\n"
+BANK_ERRORS = {"a stray carriage return": CSV_HEAD + "USD,2026-11-02,1.1\r560", "a quote that never ends": CSV_HEAD + '"USD,2026-11-02,1.1560' + "x" * 140000}
+
+
+@pytest.mark.parametrize("table", BANK_ERRORS.values(), ids=BANK_ERRORS)
+def test_an_unreadable_answer_of_the_ecb_is_a_missing_rate_with_its_reason(table):
+    md = market(lambda url, headers: (503, "") if "bankofcanada" in url else (200, table))
+    for call in (lambda: md.latest_fx(["USD"]), lambda: hist.official_fx_history(md, ["USD"], "2026-10-01", "2026-11-02")):
+        with pytest.raises(DataError) as e:
+            call()
+        assert e.value.kind == "unavailable" and "European Central Bank" in e.value.message
+
+
+def test_an_unreadable_answer_of_the_bank_of_canada_sends_the_question_to_the_ecb():
+    md = market(lambda url, headers: (200, NESTED) if "bankofcanada" in url else (200, CSV_HEAD + "USD,2026-11-02,1.1560"))
+    assert md.latest_fx(["USD"])["provider"] == "European Central Bank"
+    assert hist.official_fx_history(md, ["USD"], "2026-10-01", "2026-11-02")["provider"] == "European Central Bank"
 
 
 def test_an_answer_no_source_may_replace_stops_the_list():

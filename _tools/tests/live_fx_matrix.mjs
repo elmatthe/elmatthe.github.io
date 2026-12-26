@@ -1,13 +1,14 @@
 // OPT-IN live check: the FX matrix from both official sources through the site's own
 // market-data code, cross-validated against each other. Two small requests.
 //   node _tools/tests/live_fx_matrix.mjs        (behind a proxy: NODE_USE_ENV_PROXY=1)
-import { fetchLatestCadRates, crossFromCad } from "../../assets/js/market-data/providers/boc.js";
-import { fetchEcbLatestCadRates } from "../../assets/js/market-data/providers/ecb.js";
+import { fetchRecentCadRates, crossFromCad } from "../../assets/js/market-data/providers/boc.js";
+import { fetchEcbRecentCadRates } from "../../assets/js/market-data/providers/ecb.js";
 
 const CODES = ["USD", "EUR", "JPY", "GBP", "CNY"];
 const PAIRS = [["USD", "CAD"], ["CAD", "USD"], ["EUR", "USD"], ["USD", "JPY"], ["GBP", "USD"], ["USD", "CNY"]];
-const boc = await fetchLatestCadRates(CODES);
-const ecb = await fetchEcbLatestCadRates(CODES);
+const latest = rates => ({ CAD: { date: null, cadPer: 1 }, ...Object.fromEntries(CODES.map(code => [code, rates[code].at(-1)])) });
+const boc = latest(await fetchRecentCadRates(CODES));
+const ecb = latest(await fetchEcbRecentCadRates(CODES));
 let worst = 0;
 console.log("pair      Bank of Canada (date)          ECB (date)                     diff");
 for (const [a, b] of PAIRS) {

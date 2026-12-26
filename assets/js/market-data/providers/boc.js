@@ -10,7 +10,7 @@
 // These are indicative daily averages, not executable market quotes; the UI says so.
 
 import { DataError, fetchText, httpError, withRetry } from "../http.js";
-import { validateFx, isIsoDay } from "../contract.js";
+import { validateFx, isIsoDay, positiveNumber } from "../contract.js";
 
 export const BOC_PROVIDER = "Bank of Canada";
 export const BOC_BASE = "https://www.bankofcanada.ca/valet";
@@ -46,8 +46,8 @@ export function parseObservations(text, codes) {
     for (const code of Object.keys(out)) {
       const cell = row[seriesId(code)];
       if (!cell || cell.v === undefined || cell.v === null || cell.v === "") continue;
-      const value = Number(cell.v);
-      if (!Number.isFinite(value) || value <= 0) throw new DataError(`Bank of Canada ${seriesId(code)} had an invalid value on ${row.d}`, { kind: "invalid", provider: BOC_PROVIDER });
+      const value = positiveNumber(cell.v);
+      if (value === null) throw new DataError(`Bank of Canada ${seriesId(code)} had an invalid value on ${row.d}`, { kind: "invalid", provider: BOC_PROVIDER });
       out[code].push({ date: row.d, cadPer: value });
     }
   }
@@ -63,18 +63,12 @@ async function request(url, { fetchImpl, signal }) {
   }, { signal, retries: 2 });
 }
 
-// Latest published rate for each currency: { CODE: { date, cadPer } } plus CAD = 1. A currency
-// without a recent observation is left out; whether a date is usable is decided in ../fx.js.
-export async function fetchLatestCadRates(codes, { fetchImpl, signal } = {}) {
+// The last published rates of each currency, oldest first: { CODE: [{ date, cadPer }] }. Which
+// day is used is decided in ../fx.js.
+export async function fetchRecentCadRates(codes, { fetchImpl, signal } = {}) {
   const wanted = [...new Set(codes)].filter(c => c !== "CAD");
-  const result = { CAD: { date: null, cadPer: 1 } };
-  if (!wanted.length) return result;
-  const parsed = parseObservations(await request(observationsUrl(wanted, { recent: 5 }), { fetchImpl, signal }), wanted);
-  for (const code of wanted) {
-    const last = parsed[code][parsed[code].length - 1];
-    if (last) result[code] = last;
-  }
-  return result;
+  if (!wanted.length) return {};
+  return parseObservations(await request(observationsUrl(wanted, { recent: 5 }), { fetchImpl, signal }), wanted);
 }
 
 // Daily history { CODE: [{ date, cadPer }] } between start and end (YYYY-MM-DD).

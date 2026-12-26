@@ -14,10 +14,10 @@ unit, ECB as fallback), or rates the user typed: `value = shares × price × fx`
 the reporting currency, else the rate typed for exactly that pair of currencies, else the
 official cross rate through CAD. A typed rate is used only while reporting in the currency it
 was typed for. It never changes an official rate and is labelled "Entered by you" in the plan
-and exports. The official rates of a plan come from one bank: the Bank of Canada, or the ECB for
-every currency when the Bank of Canada lacks one. Only when neither has them all are both used,
-and a rate built from two banks names both. Fixings more than 7 days old or dated in the future
-are not used.
+and exports. The official rates of a plan come from one bank and one day: the last day on which the
+Bank of Canada has every currency, or else the last one on which the ECB has. Only when neither has
+such a day are two banks or two days used, and a rate built from them names both. Fixings more than
+7 days old or dated in the future are not used.
 
 **Modes and invariants (unchanged).**
 - *New Money*: buy-only; buys toward targets are scaled down to fit the budget.

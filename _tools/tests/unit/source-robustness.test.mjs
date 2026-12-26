@@ -11,7 +11,7 @@ import { planOf } from "../../../assets/js/market-data/catalog.js";
 import * as S from "../../../assets/js/market-data/sources.js";
 import { parseGlobalQuote, parseSeries } from "../../../assets/js/market-data/providers/alphavantage.js";
 import { ADAPTERS } from "../../../assets/js/market-data/providers/quote-adapters.js";
-import { fetchLatestCadRates } from "../../../assets/js/market-data/providers/boc.js";
+import { fetchRecentCadRates } from "../../../assets/js/market-data/providers/boc.js";
 import * as F from "./fixtures.mjs";
 
 const REFERENCE = JSON.parse(fs.readFileSync(new URL("../../../assets/data/instruments.v1.json", import.meta.url), "utf8"));
@@ -184,9 +184,9 @@ test("a wait given only in the Retry-After header is kept (TSTB-08)", async () =
   for (const [seconds, requests] of [["1", 2], ["30", 1]]) {
     let sent = 0;
     const started = performance.now();
-    const latest = fetchLatestCadRates(["USD"], { fetchImpl: async () => { sent += 1; return sent === 1 ? F.response(429, "slow down", { "retry-after": seconds }) : F.response(200, F.bocJson([{ d: "2026-11-02", FXUSDCAD: 1.4 }])); } });
+    const latest = fetchRecentCadRates(["USD"], { fetchImpl: async () => { sent += 1; return sent === 1 ? F.response(429, "slow down", { "retry-after": seconds }) : F.response(200, F.bocJson([{ d: "2026-11-02", FXUSDCAD: 1.4 }])); } });
     if (requests === 2) {
-      assert.equal((await latest).USD.cadPer, 1.4);
+      assert.equal((await latest).USD[0].cadPer, 1.4);
       assert.ok(performance.now() - started >= 990, "not before the second is over");
     } else assert.equal((await failure(latest)).retryAfterMs, 30000);
     assert.equal(sent, requests);

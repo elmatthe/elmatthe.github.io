@@ -11,19 +11,23 @@ import * as F from "./fixtures.mjs";
 const HOUR = 3600000;
 const DAY = "2026-11-16";
 const BOC = { USD: 1.405, GBP: 1.8477, INR: 0.0158, TWD: 0.0432 };
+const [EARLIER, BEFORE] = ["2026-11-13", { USD: 1.399, GBP: 1.84, INR: 0.0157, TWD: 0.043 }];
 const ECB = { CAD: 1.6309, USD: 1.156, GBP: 0.8827, INR: 102.5, DKK: 7.46 }; // units per euro
 const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b)), `${what}: ${a} is not ${b}`);
 
 // Both banks behind one fetch; `bank.boc` and `bank.ecb` are the HTTP status each answers with,
 // `bank.day` the date of the fixings, `bank.now` the clock; `bank.first` holds the statuses of
-// the Bank of Canada's first answers.
+// the Bank of Canada's first answers. The currencies in `bank.late` have no fixing there on
+// `bank.day`, only the one of EARLIER, a day on which the others have theirs too if `bank.common`.
 function market() {
-  const bank = { boc: 200, ecb: 200, first: [], day: DAY, now: Date.parse("2026-11-17T15:00:00Z") };
+  const bank = { boc: 200, ecb: 200, first: [], day: DAY, late: [], common: true, now: Date.parse("2026-11-17T15:00:00Z") };
   const fetchImpl = F.stubFetch(url => {
     if (url.hostname === "www.bankofcanada.ca") {
       const series = url.pathname.split("/").at(-2).split(",");
       const status = bank.first.shift() ?? bank.boc;
-      return status === 200 ? F.response(200, F.bocJson([{ d: bank.day, ...Object.fromEntries(series.map(s => [s, BOC[s.slice(2, 5)]])) }], series)) : F.response(status, "no");
+      const row = (d, rates, has) => ({ d, ...Object.fromEntries(series.filter(s => has(s.slice(2, 5))).map(s => [s, rates[s.slice(2, 5)]])) });
+      const late = code => bank.late.includes(code);
+      return status === 200 ? F.response(200, F.bocJson([row(EARLIER, BEFORE, code => late(code) || bank.common), row(bank.day, BOC, code => !late(code))], series)) : F.response(status, "no");
     }
     assert.equal(url.hostname, "data-api.ecb.europa.eu");
     const codes = url.pathname.split("/").at(-1).split(".")[1].split("+");
@@ -46,7 +50,7 @@ test("saved rates belong to the currencies they were asked for (TSTB-04)", async
   const range = ["2026-11-01", "2026-11-17"];
   const first = await fx.history(["USD"], ...range);
   const second = await fx.history(["GBP"], ...range);
-  assert.deepEqual([first.series.USD, second.series.GBP], [[{ date: DAY, cadPer: 1.405 }], [{ date: DAY, cadPer: 1.8477 }]]);
+  assert.deepEqual([first.series.USD, second.series.GBP], [[{ date: EARLIER, cadPer: 1.399 }, { date: DAY, cadPer: 1.405 }], [{ date: EARLIER, cadPer: 1.84 }, { date: DAY, cadPer: 1.8477 }]]);
   assert.equal(second.series.USD, undefined);
   assert.equal(calls.length, 4);
   assert.equal((await fx.history(["USD"], "2026-11-02", "2026-11-17")).cached, false, "and to their own period");
@@ -114,6 +118,48 @@ test("when no bank has every currency, two are used and both the rates and the n
   assert.deepEqual(banks(official.rates).sort(), ["Bank of Canada", "European Central Bank"]);
   assert.equal(fxQuote(official.rates, {}, "DKK", "USD").label, `DKK: European Central Bank, ${DAY}; USD: Bank of Canada, ${DAY}`);
   assert.match(official.note(), /Rates of both banks are in use/);
+});
+
+test("all rates are of one day when the bank has a day with all of them", async () => {
+  const { fx, bank } = market();
+  const official = createOfficialRates(fx);
+  bank.late = ["GBP"];
+  assert.equal(await official.ensure(["USD", "GBP"]), true);
+  assert.equal(fxQuote(official.rates, {}, "GBP", "USD").label, `Bank of Canada, ${EARLIER}`);
+  near(fxQuote(official.rates, {}, "GBP", "USD").rate, 1.84 / 1.399, "USD per GBP on one day");
+  assert.doesNotMatch(official.note(), /different days/);
+});
+
+test("rates of different days are used only when no day has them all, and the note says so", async () => {
+  const { fx, bank } = market();
+  const official = createOfficialRates(fx);
+  Object.assign(bank, { late: ["GBP"], common: false });
+  await official.ensure(["USD", "GBP"]);
+  assert.deepEqual(banks(official.rates), ["European Central Bank"], "the ECB has them all on one day");
+  bank.ecb = 404;
+  assert.equal(await official.ensure([], { force: true }), true);
+  assert.equal(fxQuote(official.rates, {}, "GBP", "USD").label, `GBP: Bank of Canada, ${EARLIER}; USD: Bank of Canada, ${DAY}`);
+  assert.match(official.note(), /of different days/);
+});
+
+test("a rate loaded on a page left open is not used once its fixing is more than a week old", async () => {
+  const { fx, bank } = market();
+  const official = createOfficialRates(fx);
+  await official.ensure(["USD", "GBP"]);
+  bank.now = Date.parse("2026-11-23T23:00:00Z"); // seven days after the fixing
+  assert.equal(fxQuote(official.rates, {}, "USD", "CAD").rate, 1.405);
+  assert.doesNotMatch(official.note(), /more than a week old/);
+  bank.now = Date.parse("2026-11-24T01:00:00Z"); // eight
+  assert.deepEqual([fxQuote(official.rates, {}, "USD", "CAD"), Object.keys(official.rates)], [null, ["CAD"]]);
+  assert.match(official.note(), /GBP, USD.* more than a week old/);
+  bank.boc = bank.ecb = 404;
+  assert.equal(await official.ensure(["USD"]), false);
+  assert.deepEqual(Object.keys(official.rates), ["CAD"]);
+  assert.doesNotMatch(official.note(), /stay in use/);
+  Object.assign(bank, { boc: 200, day: "2026-11-23" });
+  assert.equal(await official.ensure(["USD"]), true, "asked for again although it was loaded once");
+  assert.deepEqual([official.rates.USD.label, official.rates.GBP.label], ["Bank of Canada, 2026-11-23", "Bank of Canada, 2026-11-23"], "with the others that were in use");
+  assert.doesNotMatch(official.note(), /more than a week old/);
 });
 
 test("a currency without a rate is named; the rates already loaded stay", async () => {

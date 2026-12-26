@@ -1,7 +1,12 @@
 """DataError: one error type for every provider, mirroring http.js DataError."""
 from __future__ import annotations
 
+import csv
+from contextlib import contextmanager
+
 RETRYABLE_KINDS = {"network", "timeout", "unavailable", "provider_notice"}
+# What can be raised while an answer is read that is not built as its documentation says.
+UNREADABLE = (ValueError, TypeError, LookupError, AttributeError, ArithmeticError, OSError, RecursionError, csv.Error)
 
 
 class DataError(Exception):
@@ -62,3 +67,13 @@ class DataError(Exception):
             "quotaScope": self.quota_scope,
             "message": self.message,
         }
+
+
+@contextmanager
+def reading(source: str):
+    """Around all that reads one source's answer: an answer that cannot be read is a failure of that
+    source (a DataError, "invalid"), so that the next one is asked."""
+    try:
+        yield
+    except UNREADABLE as error:
+        raise DataError(f"{source}'s answer could not be read.", kind="invalid", provider=source) from error

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { DataError, withRetry, backoffDelay, createDeduper, createLimiter, validateBaseUrl, fetchText, httpError, parseRetryAfter } from "../../../assets/js/market-data/http.js";
 import { createCache } from "../../../assets/js/market-data/cache.js";
 import { classifyFreshness, validateQuote, validateHistory, selectBasis, INTRADAY_MS, STALE_AFTER_MS } from "../../../assets/js/market-data/contract.js";
-import { parseObservations, crossFromCad, crossHistory, observationsUrl, fetchLatestCadRates } from "../../../assets/js/market-data/providers/boc.js";
+import { parseObservations, crossFromCad, crossHistory, observationsUrl, fetchRecentCadRates } from "../../../assets/js/market-data/providers/boc.js";
 import { parseEcbCsv, toCadPer, ecbUrl } from "../../../assets/js/market-data/providers/ecb.js";
 import { createFxService } from "../../../assets/js/market-data/fx.js";
 import { toAvSymbol, parseAvBody, pickListing, parseGlobalQuote, parseSeries, createUsageCounter, redactKey, createAlphaVantageClient } from "../../../assets/js/market-data/providers/alphavantage.js";
@@ -189,14 +189,12 @@ test("BoC rejects unsupported currencies and invalid values", () => {
   assert.throws(() => parseObservations("<html>", ["USD"]), e => e.kind === "invalid");
 });
 
-test("BoC latest fetch picks the most recent observation and handles a holiday gap", async () => {
+test("the Bank of Canada's recent rates come oldest first, with a gap for a holiday", async () => {
   const fetchImpl = F.stubFetch(url => {
     assert.equal(url.hostname, "www.bankofcanada.ca");
     return F.response(200, F.bocJson([{ d: "2026-10-29", FXUSDCAD: 1.3985 }, { d: "2026-10-30", FXUSDCAD: 1.3960 }]));
   });
-  const latest = await fetchLatestCadRates(["USD", "CAD"], { fetchImpl });
-  assert.deepEqual(latest.USD, { date: "2026-10-30", cadPer: 1.396 });
-  assert.equal(latest.CAD.cadPer, 1);
+  assert.deepEqual(await fetchRecentCadRates(["USD", "CAD"], { fetchImpl }), { USD: [{ date: "2026-10-29", cadPer: 1.3985 }, { date: "2026-10-30", cadPer: 1.396 }] });
 });
 
 /* ---------------- ECB ---------------- */

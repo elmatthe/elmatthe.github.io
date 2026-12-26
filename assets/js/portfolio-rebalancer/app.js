@@ -53,7 +53,7 @@ function init() {
   const official = createOfficialRates(md.fx);
   const state = {
     rows: [],
-    fx: official.rates, // official rates only, CAD per unit
+    get fx() { return official.rates; }, // official rates only, CAD per unit; without those that are too old by now
     typedFx: {}, // rates the user entered, by pair (E.fxPair)
     plan: null,
     planRequested: false,
@@ -571,8 +571,8 @@ function init() {
   function afterChange() {
     renderSummary();
     renderEstimate();
-    renderFxList();
     if (state.planRequested) computePlan({ quiet: true });
+    else renderFxList();
   }
 
   /* ---------------- exchange rates ---------------- */
@@ -840,6 +840,7 @@ function init() {
 
   function computePlan({ quiet = false } = {}) {
     state.planRequested = true;
+    renderFxList(); // a rate can have become too old since the list was last shown
     const now = Date.now();
     const valuation = E.assessValuation(state.rows.map(r => R.valuationRow(r, { now, fxAvailable })), { acceptedStale: state.acceptedStale });
     state.plan = null;

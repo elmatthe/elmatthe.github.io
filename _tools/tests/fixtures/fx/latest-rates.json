@@ -554,6 +554,225 @@
    "expect": {
     "USD": ["1.6309 / 1.1560", "2026-11-16", "European Central Bank"]
    }
+  },
+  {
+   "name": "the last day lacks one of the currencies: the last day that has them all",
+   "today": "2026-11-17",
+   "codes": ["USD", "GBP"],
+   "boc": [
+    {"d": "2026-11-12", "USD": "1.3900", "GBP": "1.8300"},
+    {"d": "2026-11-13", "USD": "1.3990", "GBP": "1.8400"},
+    {"d": "2026-11-16", "USD": "1.4050"}
+   ],
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.3990", "2026-11-13", "Bank of Canada"],
+    "GBP": ["1.8400", "2026-11-13", "Bank of Canada"]
+   }
+  },
+  {
+   "name": "the same at the ECB",
+   "today": "2026-11-17",
+   "codes": ["USD", "GBP"],
+   "boc": 404,
+   "ecb": [
+    ["CAD", "2026-11-13", "1.6300"],
+    ["USD", "2026-11-13", "1.1500"],
+    ["GBP", "2026-11-13", "0.8800"],
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"]
+   ],
+   "expect": {
+    "USD": ["1.6300 / 1.1500", "2026-11-13", "European Central Bank"],
+    "GBP": ["1.6300 / 0.8800", "2026-11-13", "European Central Bank"]
+   }
+  },
+  {
+   "name": "no day of the Bank of Canada has them all: the bank that has one",
+   "today": "2026-11-17",
+   "codes": ["USD", "GBP"],
+   "boc": [
+    {"d": "2026-11-13", "GBP": "1.8400"},
+    {"d": "2026-11-16", "USD": "1.4050"}
+   ],
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.6309 / 1.1560", "2026-11-16", "European Central Bank"],
+    "GBP": ["1.6309 / 0.8827", "2026-11-16", "European Central Bank"]
+   }
+  },
+  {
+   "name": "a common day of more than a week ago is none",
+   "today": "2026-11-17",
+   "codes": ["USD", "GBP"],
+   "boc": [
+    {"d": "2026-11-09", "USD": "1.4100", "GBP": "1.8600"},
+    {"d": "2026-11-10", "GBP": "1.8500"},
+    {"d": "2026-11-16", "USD": "1.4050"}
+   ],
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.6309 / 1.1560", "2026-11-16", "European Central Bank"],
+    "GBP": ["1.6309 / 0.8827", "2026-11-16", "European Central Bank"]
+   }
+  },
+  {
+   "name": "a common day exactly a week ago is one",
+   "today": "2026-11-17",
+   "codes": ["USD", "GBP"],
+   "boc": [
+    {"d": "2026-11-10", "USD": "1.4100", "GBP": "1.8600"},
+    {"d": "2026-11-16", "USD": "1.4050"}
+   ],
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.4100", "2026-11-10", "Bank of Canada"],
+    "GBP": ["1.8600", "2026-11-10", "Bank of Canada"]
+   }
+  },
+  {
+   "name": "no bank has a day with them all: each currency's last day",
+   "today": "2026-11-17",
+   "codes": ["USD", "GBP"],
+   "boc": [
+    {"d": "2026-11-13", "GBP": "1.8400"},
+    {"d": "2026-11-16", "USD": "1.4050"}
+   ],
+   "ecb": 404,
+   "expect": {
+    "USD": ["1.4050", "2026-11-16", "Bank of Canada"],
+    "GBP": ["1.8400", "2026-11-13", "Bank of Canada"]
+   }
+  },
+  {
+   "name": "two banks: one day in each",
+   "today": "2026-11-17",
+   "codes": ["USD", "TWD", "DKK"],
+   "boc": [
+    {"d": "2026-11-13", "USD": "1.3990", "TWD": "0.0430"},
+    {"d": "2026-11-16", "USD": "1.4050"}
+   ],
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.3990", "2026-11-13", "Bank of Canada"],
+    "TWD": ["0.0430", "2026-11-13", "Bank of Canada"],
+    "DKK": ["1.6309 / 7.4600", "2026-11-16", "European Central Bank"]
+   }
+  },
+  {
+   "name": "a currency without a rate does not move the others to an older day",
+   "today": "2026-11-17",
+   "codes": ["USD", "TRY"],
+   "boc": [
+    {"d": "2026-11-13", "USD": "1.3990"},
+    {"d": "2026-11-16", "USD": "1.4050"}
+   ],
+   "ecb": 404,
+   "expect": {
+    "USD": ["1.4050", "2026-11-16", "Bank of Canada"],
+    "TRY": null
+   }
+  },
+  {
+   "name": "Bank of Canada value '0x1'",
+   "today": "2026-11-17",
+   "codes": ["USD"],
+   "boc": "{\"observations\": [{\"d\": \"2026-11-16\", \"FXUSDCAD\": {\"v\": \"0x1\"}}]}",
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.6309 / 1.1560", "2026-11-16", "European Central Bank"]
+   }
+  },
+  {
+   "name": "Bank of Canada value True",
+   "today": "2026-11-17",
+   "codes": ["USD"],
+   "boc": "{\"observations\": [{\"d\": \"2026-11-16\", \"FXUSDCAD\": {\"v\": true}}]}",
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.6309 / 1.1560", "2026-11-16", "European Central Bank"]
+   }
+  },
+  {
+   "name": "Bank of Canada value [1.405]",
+   "today": "2026-11-17",
+   "codes": ["USD"],
+   "boc": "{\"observations\": [{\"d\": \"2026-11-16\", \"FXUSDCAD\": {\"v\": [1.405]}}]}",
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.6309 / 1.1560", "2026-11-16", "European Central Bank"]
+   }
+  },
+  {
+   "name": "Bank of Canada value {'v': 1}",
+   "today": "2026-11-17",
+   "codes": ["USD"],
+   "boc": "{\"observations\": [{\"d\": \"2026-11-16\", \"FXUSDCAD\": {\"v\": {\"v\": 1}}}]}",
+   "ecb": [
+    ["CAD", "2026-11-16", "1.6309"],
+    ["USD", "2026-11-16", "1.1560"],
+    ["GBP", "2026-11-16", "0.8827"],
+    ["DKK", "2026-11-16", "7.4600"]
+   ],
+   "expect": {
+    "USD": ["1.6309 / 1.1560", "2026-11-16", "European Central Bank"]
+   }
+  },
+  {
+   "name": "an ECB answer with a stray carriage return",
+   "today": "2026-11-17",
+   "codes": ["USD"],
+   "boc": 404,
+   "ecb": "CURRENCY,TIME_PERIOD,OBS_VALUE\r\nCAD,2026-11-16,1.6309\r\nUSD,2026-11-16,1.1\r560",
+   "expect": null
+  },
+  {
+   "name": "an ECB answer with a line broken in two",
+   "today": "2026-11-17",
+   "codes": ["USD"],
+   "boc": 404,
+   "ecb": "CURRENCY,TIME_PERIOD,OBS_VALUE\r\nCAD,2026-11-16,1.6309\r\nUSD,2026-11-16,1.1\r\n560",
+   "expect": null
   }
  ]
 }

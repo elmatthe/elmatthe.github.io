@@ -33,8 +33,8 @@ from . import alphavantage as av
 from .adapters import ADAPTERS, normalize_currency
 from . import sources as src
 from .catalog import PROVIDER_IDS, PROVIDERS, is_us_venue, key_valid, plan_limit, plan_of, provider_available
-from .errors import DataError
-from .fx import latest_cad_rates
+from .errors import DataError, reading
+from .fx import latest_cad_rates, latest_problem
 from .gateway import GATEWAY_ID, GATEWAY_NAME, GATEWAY_VIA, GatewayClient, configured_gateway_url
 from .instruments import InstrumentResolver
 from .pacing import Scheduler, UsageCounter
@@ -594,8 +594,10 @@ class MarketData:
 
     def price_with(self, pid: str, identity: dict, use_cache: bool = True, cancelled: Callable[[], bool] = lambda: False, probe: bool = False) -> dict:
         """One source's latest price. `probe` ("Check again") asks although a limit or a rejected key is on record."""
-        if pid == GATEWAY_ID:
-            return self._price_gateway(identity, use_cache, cancelled)
+        with reading(src.source_name(pid)):
+            return self._price_gateway(identity, use_cache, cancelled) if pid == GATEWAY_ID else self._price_keyed(pid, identity, use_cache, cancelled, probe)
+
+    def _price_keyed(self, pid: str, identity: dict, use_cache: bool, cancelled: Callable[[], bool], probe: bool) -> dict:
         name = PROVIDERS[pid]["name"]
         s = self._session(pid)
         if not s:
@@ -746,7 +748,14 @@ class MarketData:
     def latest_fx(self, codes: list[str]) -> dict:
         def get(url: str, headers: dict) -> tuple[int, str]:
             return self.http(url, headers)
-        return latest_cad_rates(codes, get, dt.datetime.fromtimestamp(self.now(), dt.timezone.utc).date().isoformat())
+        return latest_cad_rates(codes, get, self._utc_day())
+
+    def fx_in_date(self, day: str) -> bool:
+        """Whether an official rate of this fixing day, loaded some time ago, may still be used."""
+        return latest_problem(day, self._utc_day()) is None
+
+    def _utc_day(self) -> str:
+        return dt.datetime.fromtimestamp(self.now(), dt.timezone.utc).date().isoformat()
 
     def status(self, pid: str) -> dict:
         p = PROVIDERS[pid]

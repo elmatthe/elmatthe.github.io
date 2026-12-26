@@ -67,7 +67,7 @@ class RebalancerApp:
         self.root = root
         self.md = market or MarketData(RUNTIME)
         self.rows: list[Row] = [Row()]
-        self.official = OfficialRates(self.md.latest_fx)
+        self.official = OfficialRates(self.md)
         self.typed_fx: dict[str, dict] = {}  # rates the user entered, by pair (core.fx_pair)
         self.run: dict | None = None
         self.plan_requested = False
@@ -91,7 +91,7 @@ class RebalancerApp:
 
     @property
     def fx(self) -> dict[str, dict]:
-        """Official rates only, CAD per unit."""
+        """Official rates only, CAD per unit; without those that are too old by now."""
         return self.official.rates
 
     # ------------------------------------------------------------------ layout

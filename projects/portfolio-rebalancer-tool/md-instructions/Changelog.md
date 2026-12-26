@@ -1,10 +1,11 @@
 # Portfolio Rebalancer — Changelog
 
 ## Unreleased — 2026-12-25 (rates, prices and notes at the edges; web and desktop)
-- **The rates of one plan come from one central bank.** A currency added later could be valued with the ECB beside
-  others from the Bank of Canada, of another day. All currencies in use are loaded together now, from the ECB if the
-  Bank of Canada lacks one. Both are used only when neither has them all, and the plan names them. Fixings more than
-  7 days old or dated in the future are not used.
+- **The rates of one plan come from one central bank and one day.** A currency added later could be valued with the
+  ECB beside others from the Bank of Canada, and Monday's rate of one currency was combined with Friday's of another.
+  All currencies in use are loaded together now, for the last day that has them all, from the ECB if the Bank of
+  Canada has none. Two banks or days are used only when neither has one, and the plan names them. Fixings more than
+  7 days old or dated in the future are not used, also in a window or page that stays open for days.
 - **Older prices are accepted one by one.** "Use these older prices for this plan" covered every later older price too,
   on the desktop until the program was closed. It covers the prices that were shown; another holding, date or price is
   asked about again. The desktop names them in its question, and no longer repeats it when only the budget is missing.
@@ -18,8 +19,8 @@
 - **Keys and settings:** a `keys.json` that cannot be read was replaced without a word by the next key you saved. It is
   reported at the start and kept beside the new file. A plan limit of 0.5, or a damaged one, no longer stops every
   request.
-- A price answer that is cut off, names another symbol or leaves a figure out is a failure of that source, and the next
-  one is asked. "Check again" clears a limit only after a good answer.
+- A price answer that is cut off, names another symbol, leaves a figure out or cannot be read for any other reason is a
+  failure of that source, and the next one is asked. "Check again" clears a limit only after a good answer.
 - Every other plan is unchanged (39,122 random plans on the page and 7,825 here: the same trades and amounts).
 
 ## Unreleased — 2026-12-25 (setup and launcher)

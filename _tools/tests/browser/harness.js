@@ -85,7 +85,9 @@ function publishedDays(startMs, endMs, now) {
   return businessDays(startMs, Math.min(endMs, today - DAY));
 }
 
+// fixed: { CODE: CAD per unit, or a function of the day (YYYY-MM-DD) that gives it, or null for no fixing }.
 function bocBody(url, fixed, now) {
+  const rate = (code, t) => (typeof fixed?.[code] === "function" ? fixed[code](iso(t)) : fixed?.[code] ?? cadPer(code, t));
   const series = decodeURIComponent(url.pathname.split("/observations/")[1].split("/")[0]).split(",");
   const recent = Number(url.searchParams.get("recent")) || 0;
   const end = url.searchParams.get("end_date") ? Date.parse(`${url.searchParams.get("end_date")}T00:00:00Z`) : now;
@@ -95,7 +97,7 @@ function bocBody(url, fixed, now) {
   return JSON.stringify({
     terms: { url: "https://www.bankofcanada.ca/terms/" },
     seriesDetail: Object.fromEntries(series.map(s => [s, { label: `${s.slice(2, 5)}/CAD`, description: "Daily average exchange rate (mock)" }])),
-    observations: days.map(t => ({ d: iso(t), ...Object.fromEntries(series.map(s => [s, fixed?.[s.slice(2, 5)] ?? cadPer(s.slice(2, 5), t)]).filter(([, v]) => v).map(([s, v]) => [s, { v: String(v) }])) })),
+    observations: days.map(t => ({ d: iso(t), ...Object.fromEntries(series.map(s => [s, rate(s.slice(2, 5), t)]).filter(([, v]) => v).map(([s, v]) => [s, { v: String(v) }])) })),
   });
 }
 

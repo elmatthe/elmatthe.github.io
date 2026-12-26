@@ -20,9 +20,9 @@
 - **Keys and settings:** a `keys.json` that cannot be read was replaced without a word by the next key you saved. It is
   reported at the start and kept beside the new file. A plan limit of 0.5, or a damaged one, no longer stops every
   request.
-- An answer that is cut off, names another symbol or holds an impossible date or number is a failure of that source, and
-  the next one is asked. Marketstack's rows without a price are left out. "Check again" clears a limit only after a good
-  answer.
+- An answer that is cut off, names another symbol, holds an impossible date or number or cannot be read for any other
+  reason is a failure of that source, and the next one is asked. Marketstack's rows without a price are left out. "Check
+  again" clears a limit only after a good answer.
 
 ## Unreleased — 2026-12-25 (setup and launcher)
 - **Setup repairs any damaged package.** Only the packages named in `requirements.txt` were checked, by importing

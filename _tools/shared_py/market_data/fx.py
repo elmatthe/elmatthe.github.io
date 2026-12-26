@@ -11,11 +11,12 @@ import csv
 import datetime as dt
 import io
 import json
+import re
 from typing import Callable
 from urllib.parse import urlencode
 
 from .contract import is_iso_day, positive
-from .errors import DataError
+from .errors import DataError, reading
 
 BOC_PROVIDER = "Bank of Canada"
 BOC_BASE = "https://www.bankofcanada.ca/valet"
@@ -76,9 +77,11 @@ def ecb_series(text: str, codes: list[str]) -> dict[str, list[tuple[str, float]]
         raise DataError("ECB response was not the expected CSV", kind="invalid", provider=ECB_PROVIDER)
     per_eur: dict[str, dict[str, float]] = {}
     for r in reader:
+        day, raw, code = r.get("TIME_PERIOD"), r.get("OBS_VALUE") or "", r.get("CURRENCY") or ""
+        if not re.fullmatch(r"[A-Z]{3}", code):  # every row names its currency: this is the rest of a damaged line
+            raise DataError("ECB response was not the expected CSV", kind="invalid", provider=ECB_PROVIDER)
         if r.get("CURRENCY_DENOM") not in (None, "", "EUR"):
             continue
-        day, raw, code = r.get("TIME_PERIOD"), r.get("OBS_VALUE") or "", r.get("CURRENCY") or ""
         if is_iso_day(day) and raw not in ("", "NaN"):
             per_eur.setdefault(code, {})[day] = fixing(raw, code, day, ECB_PROVIDER)
     cad = per_eur.get("CAD", {})
@@ -94,14 +97,14 @@ SOURCES = [
 ]
 
 
-def _latest_problem(point: tuple[str, float] | None, today: str) -> str | None:
-    """Why a bank's latest fixing is not used, or None."""
-    if point is None:
+def latest_problem(day: str | None, today: str) -> str | None:
+    """Why a bank's fixing of this day is not used as the latest one, or None."""
+    if day is None:
         return "has no recent rate"
-    if point[0] > today:
-        return f"gives a rate dated {point[0]}, after today"
-    if (dt.date.fromisoformat(today) - dt.date.fromisoformat(point[0])).days > LATEST_MAX_AGE_DAYS:
-        return f"has no rate since {point[0]}"
+    if day > today:
+        return f"gives a rate dated {day}, after today"
+    if (dt.date.fromisoformat(today) - dt.date.fromisoformat(day)).days > LATEST_MAX_AGE_DAYS:
+        return f"has no rate since {day}"
     return None
 
 
@@ -109,39 +112,44 @@ def latest_cad_rates(codes: list[str], get: Callable[[str, dict], tuple[int, str
     """The latest usable official rate of every currency: {"cadPer": {CODE: {"date", "cadPer",
     "provider"}}, "provider", "attribution", "mixed", "missing": {CODE: why}, "failures"}.
 
-    One bank gives all of them, because the two fix theirs at different times of the day and a rate
-    between two currencies divides one fixing by another. Two are used ("mixed") only when neither
-    has every currency. Same rules and wording as fx.js. get(url, headers) -> (status, text): the
-    caller's HTTP function. today: YYYY-MM-DD, UTC.
+    One bank gives all of them, of one day, because a rate between two currencies divides one fixing
+    by another: the last day on which it has them all. Two banks ("mixed"), or two days, are used only
+    when neither bank has such a day. Same rules and wording as fx.js. get(url, headers) -> (status,
+    text): the caller's HTTP function. today: YYYY-MM-DD, UTC.
     """
     today = today or dt.datetime.now(dt.timezone.utc).date().isoformat()
     wanted = sorted({c.upper() for c in codes if c} - {"CAD"})
     failures: list[str] = []
     missing: dict[str, list[str]] = {c: [] for c in wanted}
-    answers: dict[str, dict[str, dict]] = {}  # bank -> its usable rates
+    answers: dict[str, dict[str, dict]] = {}  # bank -> its usable rates, of one day if it has one with all of them
 
     def ask(source: dict, wanted_here: list[str]) -> bool:
         name, series, failed = source["name"], {}, None
         try:
-            status, text = get(source["url"](wanted_here), {"Accept": source["accept"]})
-            if status != 200:
-                raise DataError(f"HTTP {status}", provider=name)
-            series = source["series"](text, wanted_here)
+            with reading(name):
+                status, text = get(source["url"](wanted_here), {"Accept": source["accept"]})
+                if status != 200:
+                    raise DataError(f"HTTP {status}", provider=name)
+                series = source["series"](text, wanted_here)
         except DataError as error:
             failed = error.message
             failures.append(f"{name}: {failed}")
-        usable = {}
+        usable = {}  # code -> {day: CAD per unit}
         for code in wanted_here:
-            point = (series.get(code) or [None])[-1]
-            problem = failed or _latest_problem(point, today)
+            fixings = dict(series.get(code) or [])
+            problem = failed or latest_problem(max(fixings, default=None), today)
             if not problem:
-                usable[code] = {"date": point[0], "cadPer": point[1], "provider": name}
+                usable[code] = fixings
                 continue
             missing[code].append(f"{name}: {problem}")
             if not failed:
                 failures.append(f"{name}: {problem} for {code}")
-        answers[name] = usable
-        return len(usable) == len(wanted_here)
+        common = set.intersection(*map(set, usable.values())) if usable else set()
+        day = max((d for d in common if not latest_problem(d, today)), default=None)
+        if usable and not day:
+            failures.append(f"{name}: has no recent day with all of these rates")
+        answers[name] = {code: {"date": d, "cadPer": fixings[d], "provider": name} for code, fixings in usable.items() for d in [day or max(fixings)]}
+        return len(usable) == len(wanted_here) and day is not None
 
     published = [c for c in wanted if any(s["supports"](c) for s in SOURCES)]
     complete = next((s["name"] for s in SOURCES if published and all(map(s["supports"], published)) and ask(s, published)), None)
