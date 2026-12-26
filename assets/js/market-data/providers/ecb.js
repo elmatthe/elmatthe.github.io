@@ -74,8 +74,7 @@ export async function fetchEcbLatestCadRates(codes, { fetchImpl, signal } = {}) 
   const result = { CAD: { date: null, cadPer: 1 } };
   for (const code of wanted) {
     const last = series[code]?.[series[code].length - 1];
-    if (!last) throw new DataError(`ECB returned no recent ${code} rate.`, { kind: "invalid", provider: ECB_PROVIDER });
-    result[code] = last;
+    if (last) result[code] = last; // a currency without a recent observation is left out
   }
   return result;
 }

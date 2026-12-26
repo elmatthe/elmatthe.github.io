@@ -570,7 +570,7 @@ def test_the_ecb_fallback_gives_canadian_dollars_per_unit():
     days = {"2026-12-22": {"USD": 2, "CAD": 2, "JPY": 2}, "2026-12-23": {"USD": 1.25, "CAD": 1.75, "JPY": 175}}
     table = "\r\n".join(["KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE",
                          *(f"EXR.D.{c}.EUR.SP00.A,D,{c},EUR,SP00,A,{day},{v}" for day, row in days.items() for c, v in row.items())])
-    fx = latest_cad_rates(["USD", "EUR", "JPY"], lambda url, headers: (503, "") if "bankofcanada" in url else (200, table))
+    fx = latest_cad_rates(["USD", "EUR", "JPY"], lambda url, headers: (503, "") if "bankofcanada" in url else (200, table), "2026-12-24")
     assert fx["provider"] == "European Central Bank" and {v["date"] for c, v in fx["cadPer"].items() if c != "CAD"} == {"2026-12-23"}
     assert {c: v["cadPer"] for c, v in fx["cadPer"].items()} == pytest.approx({"CAD": 1, "USD": 1.40, "EUR": 1.75, "JPY": 0.01})
     official = {c: {"cadPer": v["cadPer"], "label": f"{fx['provider']}, {v['date']}"} for c, v in fx["cadPer"].items()}

@@ -237,16 +237,16 @@ def test_a_typed_rate_stays_with_its_reporting_currency():
     assert value() == pytest.approx(typed_usd)
 
     def reload_rates():
-        app.fx_note = "waiting"
+        app.official.note = "waiting"
         app._fx_dialog()
         pump(root, 0.1)
         fx_dialog_widgets(root)[2].invoke()
-        assert pump(root, 5, until=lambda: app.fx_note != "waiting")
+        assert pump(root, 5, until=lambda: app.official.note != "waiting")
         pump(root, 0.2)
 
     offline["on"] = True
     reload_rates()
-    assert "unavailable right now" in app.fx_note
+    assert "unavailable right now" in app.official.note
     assert value() == pytest.approx(typed_usd), "nothing official arrived: the rates in use stay"
     offline["on"] = False
     reload_rates()
@@ -298,7 +298,7 @@ def test_typed_rates_work_while_official_rates_are_unavailable():
     md = MarketData(None, http=lambda url, headers: (503, "unavailable") if "bankofcanada" in url or "ecb.europa" in url else providers(url, headers),
                     sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
     app = RebalancerApp(root, market=md)
-    assert pump(root, 5, until=lambda: "unavailable" in app.fx_note)
+    assert pump(root, 5, until=lambda: "unavailable" in app.official.note)
     aapl, cax = Row("AAPL", "10", "50"), Row("CAX", "100", "50")
     aapl.set_manual("229.87", "USD")
     cax.set_manual("100", "CAD")

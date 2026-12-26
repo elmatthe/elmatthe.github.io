@@ -1,5 +1,5 @@
 // Runs the browser engines under Node for the Python parity tests.
-// stdin: {"tool": "monte-carlo" | "rebalancer" | "rebalancer-fx" | "rebalancer-holdings" | "csv-cells" | "rebalancer-legacy" | "stock-analytics", "cases": [...]}
+// stdin: {"tool": "monte-carlo" | "rebalancer" | "rebalancer-fx" | "fx-latest" | "rebalancer-holdings" | "csv-cells" | "rebalancer-legacy" | "stock-analytics", "cases": [...]}
 // stdout: JSON array of results (or {"error": message} per case).
 import fs from "node:fs";
 import path from "node:path";
@@ -174,6 +174,14 @@ if (request.tool === "monte-carlo") {
     } catch (error) {
       out.push({ error: error.message });
     }
+  }
+} else if (request.tool === "fx-latest") {
+  // cases: { codes, today, boc: [status, body], ecb: [status, body] }
+  const { createFxService } = await import(pathToFileURL(path.join(site, "assets/js/market-data/fx.js")));
+  for (const c of request.cases) {
+    const fetchImpl = async url => { const [status, text] = String(url).includes("bankofcanada") ? c.boc : c.ecb; return new Response(text, { status }); };
+    try { out.push(await createFxService({ fetchImpl, now: () => Date.parse(`${c.today}T12:00:00Z`) }).latest(c.codes)); }
+    catch (error) { out.push({ error: error.message, kind: error.kind }); }
   }
 } else if (request.tool === "listing-cutoff") {
   // cases: [listedFrom, requested start, [dates offered]]

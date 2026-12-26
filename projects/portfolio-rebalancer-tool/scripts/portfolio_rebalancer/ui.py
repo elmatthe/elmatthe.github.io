@@ -37,8 +37,9 @@ from market_data.sources_tk import SourceListDialog, order_summary
 from portfolio_rebalancer import core
 from portfolio_rebalancer.export import write_csv_export, write_excel_export, write_holdings_csv
 from portfolio_rebalancer.holdings_file import read_holdings
-from portfolio_rebalancer.model import (ACCOUNT_TYPES, MAX_ROWS, REPORTING, Row, Settings, action_lines, build_plan, money, plan_source_order, qty, quote_label,
+from portfolio_rebalancer.model import (ACCOUNT_TYPES, MAX_ROWS, REPORTING, Row, Settings, action_lines, build_plan, money, plan_source_order, qty, quote_label,
                                          rows_from_sample)
+from portfolio_rebalancer.official_rates import OfficialRates
 from portfolio_rebalancer.sample import SAMPLE_PORTFOLIO, target_total_basis_points
 
 TOOL_ROOT = Path(__file__).resolve().parents[2]
@@ -66,9 +67,8 @@ class RebalancerApp:
         self.root = root
         self.md = market or MarketData(RUNTIME)
         self.rows: list[Row] = [Row()]
-        self.fx: dict[str, dict] = {"CAD": {"cadPer": 1.0, "label": ""}}  # official rates only, CAD per unit
+        self.official = OfficialRates(self.md.latest_fx)
         self.typed_fx: dict[str, dict] = {}  # rates the user entered, by pair (core.fx_pair)
-        self.fx_note = ""
         self.run: dict | None = None
         self.plan_requested = False
         self.events: queue.Queue = queue.Queue()
@@ -86,6 +86,11 @@ class RebalancerApp:
         self.pool.submit(self._load_fx, STARTUP_FX, "CAD")
         self.pool.submit(self._check_gateway)
         self._status("Ready. Enter your holdings, or load the sample portfolio.")
+
+    @property
+    def fx(self) -> dict[str, dict]:
+        """Official rates only, CAD per unit."""
+        return self.official.rates
 
     # ------------------------------------------------------------------ layout
     def _build(self) -> None:
@@ -549,24 +554,13 @@ class RebalancerApp:
 
     # ------------------------------------------------------------------ exchange rates
     def _load_fx(self, codes: list[str], reporting: str, replacing: dict[str, dict] | None = None) -> None:
-        """Loads official rates; the ones the user typed are kept apart. `replacing` (the rates typed
-        so far) asks for every rate again and gives those up for official ones, where there is one.
-        Runs on a worker thread: must not touch Tk widgets or variables."""
-        wanted = sorted({c for c in codes + [reporting] if c and c != "CAD" and (replacing is not None or c not in self.fx)})
-        if not wanted:
-            return
-        try:
-            fx = self.md.latest_fx(wanted)
-            for code in wanted:
-                point = fx["cadPer"].get(code)
-                if point:
-                    self.fx[code] = {"cadPer": point["cadPer"], "label": f"{fx['provider']}, {point['date']}"}
+        """Loads official rates (official_rates.py); the ones the user typed are kept apart. `replacing`
+        (the rates typed so far) asks for every rate again and gives those up for official ones, where
+        there is one. Runs on a worker thread: must not touch Tk widgets or variables."""
+        if self.official.ensure([*codes, reporting], force=replacing is not None):
             for pair, typed in (replacing or {}).items():
                 if self.typed_fx.get(pair) is typed and core.fx_quote(self.fx, {}, *pair.split(">")):
                     self.typed_fx.pop(pair, None)
-            self.fx_note = fx["attribution"]
-        except DataError as error:
-            self.fx_note = f"Official exchange rates are unavailable right now ({error.message})."
         self.events.put(("fx",))
 
     def _fx_dialog(self) -> None:
@@ -589,7 +583,7 @@ class RebalancerApp:
             entries[code] = (var, shown, fx)
         elsewhere = sorted({pair.split(">")[1] for pair in self.typed_fx} - {rep})
         kept = f"Rates you entered while reporting in {', '.join(elsewhere)} are kept for that currency and are not used here." if elsewhere else ""
-        ttk.Label(top, text=" ".join(filter(None, (self.fx_note, kept))), wraplength=460, foreground=COLORS[""]).pack(padx=10, pady=6, anchor="w")
+        ttk.Label(top, text=" ".join(filter(None, (self.official.note, kept))), wraplength=460, foreground=COLORS[""]).pack(padx=10, pady=6, anchor="w")
         error = ttk.Label(top, text="", wraplength=460, foreground=COLORS["error"])
         error.pack(padx=10, anchor="w")
 

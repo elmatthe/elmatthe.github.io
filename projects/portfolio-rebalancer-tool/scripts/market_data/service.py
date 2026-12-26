@@ -693,7 +693,7 @@ class MarketData:
     def latest_fx(self, codes: list[str]) -> dict:
         def get(url: str, headers: dict) -> tuple[int, str]:
             return self.http(url, headers)
-        return latest_cad_rates(codes, get)
+        return latest_cad_rates(codes, get, dt.datetime.fromtimestamp(self.now(), dt.timezone.utc).date().isoformat())
 
     def status(self, pid: str) -> dict:
         p = PROVIDERS[pid]

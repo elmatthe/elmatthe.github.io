@@ -29,6 +29,7 @@ import { createMarketData, KEY_STORAGE_TEXT, PROVIDERS, providerAvailable, KEYLE
 import { createSourceList } from "../market-data/sources-ui.js";
 import { csvRecords } from "../market-data/csv.js";
 import { readHoldings, shiftedRow } from "./holdings-file.js";
+import { createOfficialRates } from "./official-rates.js";
 import { buildXlsx, toCsv, downloadBlob, timestampSlug } from "../shared/export-files.js";
 
 const REPORTING = ["CAD", "USD", "EUR", "GBP", "JPY", "CNY", "HKD", "CHF", "AUD"];
@@ -49,11 +50,11 @@ if (root) init();
 function init() {
   const $ = id => document.getElementById(id);
   const md = createMarketData({ gatewayUrl: resolveMarketGateway(root.dataset.marketGateway, window.location) });
+  const official = createOfficialRates(md.fx);
   const state = {
     rows: [],
-    fx: { CAD: { cadPer: 1, label: "" } }, // official rates only, CAD per unit
+    fx: official.rates, // official rates only, CAD per unit
     typedFx: {}, // rates the user entered, by pair (E.fxPair)
-    fxNote: "",
     plan: null,
     planRequested: false,
     acceptStale: false,
@@ -577,23 +578,9 @@ function init() {
   const fxCodes = () => [...new Set(state.rows.map(r => R.effectivePrice(r)?.currency || r.identity?.currency).filter(Boolean))].filter(c => c !== rep()).sort();
   const fxText = code => { const fx = fxOf(code); return fx ? String(Number(fx.rate.toPrecision(6))) : ""; };
 
-  // Loads official rates; the ones the user typed are kept apart. True once they have arrived.
-  async function ensureFx(codes, { force = false } = {}) {
-    const wanted = [...new Set([...codes, rep()])].filter(c => c && c !== "CAD" && (force || !state.fx[c]));
-    if (!wanted.length) return true;
-    let loaded = false;
-    try {
-      const fx = await md.fx.latest(wanted, { useCache: !force });
-      for (const code of wanted) {
-        const point = fx.cadPer[code];
-        if (!point) continue;
-        state.fx[code] = { cadPer: point.cadPer, label: `${fx.provider}, ${point.date}${fx.stale ? " (saved copy; refresh failed)" : ""}` };
-      }
-      state.fxNote = fx.attribution;
-      loaded = true;
-    } catch (error) {
-      state.fxNote = `Official exchange rates are unavailable right now (${error.message}). Holdings in other currencies cannot be valued until rates load or you enter them.`;
-    }
+  // Loads official rates (official-rates.js); the ones the user typed are kept apart.
+  async function ensureFx(codes, options) {
+    const loaded = await official.ensure([...codes, rep()], options);
     renderFxList();
     return loaded;
   }
@@ -638,7 +625,7 @@ function init() {
       src.dataset.kind = fx?.kind ?? "missing";
     }
     const elsewhere = [...new Set(Object.keys(state.typedFx).map(pair => pair.split(">")[1]))].filter(c => c !== reporting).sort();
-    $("rbFxNote").textContent = [state.fxNote, elsewhere.length ? `Rates you entered while reporting in ${elsewhere.join(", ")} are kept for that currency and are not used here.` : ""].filter(Boolean).join(" ");
+    $("rbFxNote").textContent = [official.note(), elsewhere.length ? `Rates you entered while reporting in ${elsewhere.join(", ")} are kept for that currency and are not used here.` : ""].filter(Boolean).join(" ");
     const manual = codes.filter(c => fxOf(c)?.kind === "manual").length;
     $("rbFxTag").textContent = codes.length ? `(${codes.length} in use${manual ? `, ${manual} entered by you` : ""})` : "";
   }

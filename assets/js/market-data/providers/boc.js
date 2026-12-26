@@ -63,7 +63,8 @@ async function request(url, { fetchImpl, signal }) {
   }, { signal, retries: 2 });
 }
 
-// Latest published rate for each currency: { CODE: { date, cadPer } } plus CAD = 1.
+// Latest published rate for each currency: { CODE: { date, cadPer } } plus CAD = 1. A currency
+// without a recent observation is left out; whether a date is usable is decided in ../fx.js.
 export async function fetchLatestCadRates(codes, { fetchImpl, signal } = {}) {
   const wanted = [...new Set(codes)].filter(c => c !== "CAD");
   const result = { CAD: { date: null, cadPer: 1 } };
@@ -71,8 +72,7 @@ export async function fetchLatestCadRates(codes, { fetchImpl, signal } = {}) {
   const parsed = parseObservations(await request(observationsUrl(wanted, { recent: 5 }), { fetchImpl, signal }), wanted);
   for (const code of wanted) {
     const last = parsed[code][parsed[code].length - 1];
-    if (!last) throw new DataError(`Bank of Canada returned no recent ${code}/CAD rate.`, { kind: "invalid", provider: BOC_PROVIDER });
-    result[code] = last;
+    if (last) result[code] = last;
   }
   return result;
 }
