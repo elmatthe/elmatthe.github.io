@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-cd /d "%~dp0"
+:: cmd.exe cannot make a network folder (\\server\share) the current one, so every path below is absolute.
+cd /d "%~dp0" 2>nul
 title @@BAT_NAME@@ - Setup and Run
 
 :: ============================================================================
@@ -17,13 +18,16 @@ title @@BAT_NAME@@ - Setup and Run
 :: ============================================================================
 
 set "PROJECT_NAME=@@BAT_NAME@@"
-set "BOOTSTRAP=scripts\bootstrap.py"
-set "VENV_PY=.venv\Scripts\python.exe"
+set "BOOTSTRAP=%~dp0scripts\bootstrap.py"
+set "VENV_PY=%~dp0.venv\Scripts\python.exe"
 set "PYTHON_WINGET_ID=Python.Python.3.13"
 set "MIN_MINOR=11"
 set "MAX_MINOR=14"
 set "RUN_EXIT=1"
 
+:: From a folder whose path has more than 258 characters cmd.exe cannot start any program.
+set "HERE=%~dp0"
+if not "%HERE:~259,1%"=="" goto path_too_long
 if not exist "%BOOTSTRAP%" goto missing_bootstrap
 if not "%~1"=="" goto first_run
 
@@ -98,8 +102,7 @@ set "CANDIDATE_PYTHON="
 if exist "%~1" set "CANDIDATE_PYTHON=%~1"
 if not defined CANDIDATE_PYTHON for /f "delims=" %%P in ('where %~1 2^>nul') do if not defined CANDIDATE_PYTHON set "CANDIDATE_PYTHON=%%P"
 if not defined CANDIDATE_PYTHON goto :eof
-echo %CANDIDATE_PYTHON% | findstr /i "WindowsApps" >nul
-if not errorlevel 1 goto :eof
+if not "%CANDIDATE_PYTHON:WindowsApps=%"=="%CANDIDATE_PYTHON%" goto :eof
 "%CANDIDATE_PYTHON%" %~2 -c "import sys; raise SystemExit(0 if (3,%MIN_MINOR%) <= sys.version_info[:2] <= (3,%MAX_MINOR%) and sys.version_info.releaselevel == 'final' else 1)" >nul 2>&1
 if errorlevel 1 goto :eof
 set "BASE_PYTHON_EXE=%CANDIDATE_PYTHON%"
@@ -109,8 +112,13 @@ goto :eof
 :: ----------------------------------------------------------------------------
 :: Exits
 :: ----------------------------------------------------------------------------
+:path_too_long
+echo ERROR: The path of this folder is too long for Windows. Move the whole folder to a shorter path, for example C:\Tools, and start again.
+goto visible_failure
+
 :missing_bootstrap
-echo ERROR: %BOOTSTRAP% is missing. Extract the whole ZIP again and keep the folder together.
+echo ERROR: scripts\bootstrap.py is missing beside this file. Extract the whole ZIP again and keep the folder together.
+echo (Opening this file inside the ZIP does not work. If the path of this folder is very long, use a shorter one.)
 set "RUN_EXIT=1"
 goto visible_failure
 
@@ -143,10 +151,11 @@ exit /b 0
 
 :finished
 if "%RUN_EXIT%"=="0" exit /b 0
-if "%RUN_EXIT%"=="2" exit /b 0
+:: 130: stopped with Ctrl+C. Any other code, also 2, is a failure of setup or of the program;
+:: scripts\bootstrap.py has said which, and names the log if this start wrote one.
+if "%RUN_EXIT%"=="130" exit /b 130
 echo.
-echo %PROJECT_NAME% stopped with exit code %RUN_EXIT%.
-echo The message above names the step that failed. A full log is in files\test-logs\setup-and-run-latest.log
+echo %PROJECT_NAME% ended with exit code %RUN_EXIT%.
 
 :visible_failure
 if defined AI_BOOTSTRAP_TEST_MODE exit /b %RUN_EXIT%

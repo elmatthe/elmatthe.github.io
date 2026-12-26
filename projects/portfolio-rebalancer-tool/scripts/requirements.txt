@@ -2,6 +2,9 @@
 # The setup launcher installs these into a local .venv (never system-wide).
 # Prices come from the provider you choose with your own key, through the
 # standard-library market_data package in this folder; no third-party data library.
+# Every package is pinned, also those that only another package needs: each installation is the
+# tested one, and the launcher can check and repair all of them.
 
 openpyxl==3.1.5      # Excel export of the trade plan
 tzdata==2026.6       # time zones of the exchanges on Windows, which has no database of its own
+et_xmlfile==2.0.0    # needed by openpyxl

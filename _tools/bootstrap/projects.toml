@@ -4,6 +4,10 @@
 #
 # CPI Web Scraper is not listed: its canonical repository (elmatthe/CPI-Webscraper)
 # ships its own Windows-only bootstrap that already meets the same contract.
+#
+# longest_path: characters of the longest file setup creates below the tool's folder
+# (a compiled .pyc in .venv\Lib\site-packages), which decides how long the folder's own path
+# may be on Windows. test_bootstrap.py's end-to-end run measures it; update it with the pins.
 
 [monte-carlo]
 dir = "projects/monte-carlo-retirement-simulator"
@@ -12,6 +16,7 @@ slug = "monte-carlo-retirement-simulator"
 version = "1.2.0"
 entry_point = "scripts/main.py"
 imports = ["tkinter", "numpy", "openpyxl", "matplotlib"]
+longest_path = 110
 
 [rebalancer]
 dir = "projects/portfolio-rebalancer-tool"
@@ -20,6 +25,7 @@ slug = "portfolio-rebalancer"
 version = "1.4.0"
 entry_point = "scripts/main.py"
 imports = ["tkinter", "openpyxl"]
+longest_path = 107
 
 [stock]
 dir = "projects/Stock-Data-Dashboard-Tool"
@@ -29,3 +35,4 @@ slug = "stock-data-dashboard-tool"
 version = "0.6.0"
 entry_point = "scripts/main.py"
 imports = ["tkinter", "pandas", "numpy", "matplotlib", "openpyxl", "PIL", "scipy"]
+longest_path = 118

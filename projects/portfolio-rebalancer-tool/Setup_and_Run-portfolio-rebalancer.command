@@ -22,17 +22,23 @@ MIN_MINOR=11
 MAX_MINOR=14
 BREW_FORMULAE=("python@3.13" "python-tk@3.13")
 
+# 130: stopped with Ctrl+C. Any other code, also 2, is a failure of setup or of the program;
+# scripts/bootstrap.py has said which, and names the log if this start wrote one.
 finish() {
     local code="$1"
-    if [ -z "$AI_BOOTSTRAP_TEST_MODE" ] && [ "$code" -ne 0 ]; then
+    if [ "$code" -ne 0 ] && [ "$code" -ne 130 ]; then
         echo
-        read -r -p "Press Enter to close this window..." _
+        echo "$PROJECT_NAME ended with exit code $code."
+        if [ -z "$AI_BOOTSTRAP_TEST_MODE" ]; then
+            echo
+            read -r -p "Press Enter to close this window..." _
+        fi
     fi
     exit "$code"
 }
 
 if [ ! -f "$BOOTSTRAP" ]; then
-    echo "ERROR: $BOOTSTRAP is missing. Extract the whole ZIP again and keep the folder together."
+    echo "ERROR: $BOOTSTRAP is missing beside this file. Extract the whole ZIP again and keep the folder together."
     finish 1
 fi
 
@@ -124,11 +130,4 @@ fi
 
 echo "Using $("$HOST" --version 2>&1) at $HOST"
 "$HOST" "$BOOTSTRAP" "$@"
-code=$?
-if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
-    echo
-    echo "$PROJECT_NAME stopped with exit code $code."
-    echo "The message above names the step that failed. A full log is in files/test-logs/setup-and-run-latest.log"
-    finish "$code"
-fi
-finish 0
+finish $?

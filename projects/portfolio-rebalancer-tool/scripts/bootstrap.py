@@ -9,15 +9,17 @@ path is also the repair path:
 
 - A healthy repeat launch runs a read-only health check and starts the program
   without touching pip.
-- A missing, broken, incompatible or drifted environment is repaired: the
-  repository-local .venv is rebuilt from a validated external Python, and exact
-  pinned dependencies are reconciled and proven by actually importing them.
+- A missing, broken, incompatible or drifted environment is repaired: exact pinned
+  dependencies are reconciled, damaged ones reinstalled, and where that is not enough the
+  repository-local .venv is built again from a validated external Python. The result is
+  proven by the packages' versions and files and by actually importing them.
 - Nothing is installed machine-wide and administrator rights are never requested.
   If no compatible Python exists, a per-user install is offered (winget on
   Windows, Homebrew on macOS) and validated again afterwards.
 - Repair never runs from the .venv interpreter it is replacing.
 - Scratch files, pip cache and logs stay inside this folder (files/temp,
-  files/runtime, files/test-logs). No secrets are written to logs or state.
+  files/runtime, files/test-logs); on a network folder pip's temporary files use this PC's
+  own temp folder. No secrets are written to logs or state.
 
 Standard library only, so it runs before any dependency is installed.
 Generated from _tools/bootstrap/bootstrap.py.in in the website repository;
@@ -53,6 +55,38 @@ except ModuleNotFoundError:  # pragma: no cover - hosts older than 3.11 are reje
 PROJECT_NAME = "Portfolio Rebalancer"
 # Import names that prove the application can run (imported, not just located).
 REQUIRED_IMPORTS: tuple[str, ...] = ('tkinter', 'openpyxl')
+# The program's own files; one missing means the download was not extracted whole.
+PROGRAM_FILES: tuple[str, ...] = (
+    'scripts/main.py',
+    'scripts/market_data/__init__.py',
+    'scripts/market_data/adapters.py',
+    'scripts/market_data/alphavantage.py',
+    'scripts/market_data/catalog.py',
+    'scripts/market_data/errors.py',
+    'scripts/market_data/freshness.py',
+    'scripts/market_data/fx.py',
+    'scripts/market_data/gateway.py',
+    'scripts/market_data/history.py',
+    'scripts/market_data/instruments.py',
+    'scripts/market_data/instruments.v1.json',
+    'scripts/market_data/pacing.py',
+    'scripts/market_data/service.py',
+    'scripts/market_data/sessions.py',
+    'scripts/market_data/sources.py',
+    'scripts/market_data/sources_tk.py',
+    'scripts/market_data/spacing.py',
+    'scripts/market_data/spreadsheet_text.py',
+    'scripts/portfolio_rebalancer/__init__.py',
+    'scripts/portfolio_rebalancer/core.py',
+    'scripts/portfolio_rebalancer/export.py',
+    'scripts/portfolio_rebalancer/holdings_file.py',
+    'scripts/portfolio_rebalancer/model.py',
+    'scripts/portfolio_rebalancer/sample.py',
+    'scripts/portfolio_rebalancer/ui.py',
+    'scripts/requirements.txt',
+)
+# Characters of the longest file setup creates, counted from this folder (measured).
+LONGEST_INSTALLED_PATH = 107
 # Modules a candidate base Python must provide to build this GUI project's .venv.
 REQUIRED_BASE_MODULES: tuple[str, ...] = ("tkinter", "venv", "ensurepip")
 # Offered only when no compatible Python exists (per-user installs).
@@ -69,10 +103,11 @@ DEFAULT_MAX_PYTHON_EXCLUSIVE = (3, 15)
 # ============================================================================
 
 EXIT_OK = 0
-EXIT_CANCELLED = 2
 EXIT_VENV_UNHEALTHY = 3
 EXIT_SETUP_FAILED = 10
+EXIT_CANCELLED = 130  # Ctrl+C, as shells report it. 2 is a code that programs fail with.
 STATE_SCHEMA = 2
+MAX_WINDOWS_PATH = 259  # without long-path support; some libraries do not load beyond it even with it
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = REPO_ROOT / "config.toml"
@@ -121,8 +156,12 @@ def utc_now() -> str:
 
 def open_log() -> None:
     global _LOG
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    _LOG = LOG_PATH.open("w", encoding="utf-8", newline="\n")
+    try:
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        _LOG = LOG_PATH.open("w", encoding="utf-8", newline="\n")
+    except OSError as exc:
+        raise BootstrapError(f"This folder cannot be written to ({exc.strerror or type(exc).__name__}). "
+                             "Extract the ZIP to a folder of your own, such as Documents, and run the launcher there.") from exc
     _LOG.write(f"{PROJECT_NAME} bootstrap\nStarted: {utc_now()}\nPlatform: {sys.platform}\n")
     _LOG.flush()
 
@@ -157,15 +196,23 @@ def ask_yes_no(question: str) -> bool:
         return False
 
 
+def on_network_folder() -> bool:
+    """\\\\server\\share, also when it was opened through a mapped drive letter (REPO_ROOT is resolved)."""
+    return os.name == "nt" and str(REPO_ROOT).startswith("\\\\")
+
+
 def contained_env(*, scratch: bool = False) -> dict[str, str]:
     """Environment for child processes. With scratch=True (installs), temp files and
     the pip cache are redirected into this folder; read-only probes create nothing."""
     env = os.environ.copy()
     env.update(PIP_DISABLE_PIP_VERSION_CHECK="1", PYTHONNOUSERSITE="1")
     if scratch:
-        TEMP_DIR.mkdir(parents=True, exist_ok=True)
         PIP_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        env.update(TEMP=str(TEMP_DIR), TMP=str(TEMP_DIR), TMPDIR=str(TEMP_DIR), PIP_CACHE_DIR=str(PIP_CACHE_DIR))
+        env.update(PIP_CACHE_DIR=str(PIP_CACHE_DIR))
+        # pip reads a \\server path to its own temporary files as a web address and finds nothing there.
+        if not on_network_folder():
+            TEMP_DIR.mkdir(parents=True, exist_ok=True)
+            env.update(TEMP=str(TEMP_DIR), TMP=str(TEMP_DIR), TMPDIR=str(TEMP_DIR))
     return env
 
 
@@ -213,6 +260,34 @@ def runtime_bounds(config: dict) -> tuple[tuple[int, int], tuple[int, int]]:
     return minimum, maximum
 
 
+def check_program_files() -> None:
+    missing = [name for name in PROGRAM_FILES if not (REPO_ROOT / name).is_file()]
+    if missing:
+        more = f" (and {len(missing) - 1} more)" if len(missing) > 1 else ""
+        raise BootstrapError(f"This copy of the program is incomplete: {missing[0]}{more} is missing. Extract the whole ZIP again and keep the folder together.")
+
+
+def path_problem() -> str:
+    """Why this folder's path is too long for the files setup puts into it; empty when it is not."""
+    length, room = len(str(REPO_ROOT)), MAX_WINDOWS_PATH - 1 - LONGEST_INSTALLED_PATH
+    if os.name != "nt" or length <= room:
+        return ""
+    return (f"The path of this folder is too long: {length} characters. Windows opens every file this program needs only when it is at most {room}. "
+            f"Move the whole folder to a shorter path, for example C:\\Tools\\{REPO_ROOT.name}, and run the launcher there.")
+
+
+def long_paths_work() -> bool:
+    """Whether Windows lets Python create a file with a path as long as the longest one setup needs."""
+    probe = TEMP_DIR / ("x" * (LONGEST_INSTALLED_PATH - len(str(TEMP_DIR.relative_to(REPO_ROOT))) - 1))
+    try:
+        TEMP_DIR.mkdir(parents=True, exist_ok=True)
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
 def entry_point(config: dict) -> Path:
     section = config.get("execution", {}) if isinstance(config.get("execution"), dict) else {}
     raw = section.get("entry_point", "scripts/main.py")
@@ -224,13 +299,14 @@ def entry_point(config: dict) -> Path:
     except ValueError as exc:
         raise BootstrapError("The configured entry point is outside this folder.") from exc
     if not target.is_file():
-        raise BootstrapError(f"The program file {raw} is missing. Re-extract the download.")
+        raise BootstrapError(f"The program file {raw} is missing. Extract the whole ZIP again and keep the folder together.")
+    check_program_files()
     return target
 
 
 def requirement_pins() -> dict[str, str]:
     if not REQUIREMENTS_PATH.is_file():
-        raise BootstrapError("scripts/requirements.txt is missing. Re-extract the download.")
+        raise BootstrapError("scripts/requirements.txt is missing. Extract the whole ZIP again and keep the folder together.")
     pins: dict[str, str] = {}
     for line in REQUIREMENTS_PATH.read_text(encoding="utf-8").splitlines():
         text = line.split("#", 1)[0].strip()
@@ -446,18 +522,36 @@ def pip_works() -> bool:
 
 
 def dependencies_proven() -> tuple[bool, str]:
-    """Exact installed versions AND real imports (catches drift and damaged packages)."""
+    """Exact installed versions, the packages' own files AND real imports (catches drift and damaged packages).
+
+    requirements.txt pins every package, also those that only another package needs. Of each one the
+    top-level modules and compiled libraries must be there with the size pip recorded: importing the
+    main packages does not load all of them (matplotlib loads contourpy only when a chart is drawn).
+    """
     pins = requirement_pins()
     code = (
-        "import importlib,importlib.metadata as md,json,sys\n"
+        "import csv,importlib,importlib.metadata as md,json,os,sys\n"
         f"pins={pins!r}\nmods={REQUIRED_IMPORTS!r}\n"
         "bad=[]\n"
         "for name,want in pins.items():\n"
         "    try:\n"
-        "        got=md.version(name)\n"
-        "    except md.PackageNotFoundError:\n"
-        "        got=None\n"
-        "    if got!=want: bad.append(f'{name} {got or \"missing\"} (needs {want})')\n"
+        "        dist=md.distribution(name); got=dist.version\n"
+        "    except Exception:\n"
+        "        dist=got=None\n"
+        "    if got!=want:\n"
+        "        bad.append(f'{name} {got or \"missing\"} (needs {want})')\n"
+        "        continue\n"
+        # pip's own list; Distribution.files leaves out the files that are gone.
+        "    for row in csv.reader((dist.read_text('RECORD') or '').splitlines()):\n"
+        "        path,size=row[0],row[-1]\n"
+        "        if not size.isdigit() or not (path.lower().endswith(('.pyd','.dll','.so','.dylib')) or (path.count('/')<=1 and path.endswith('.py'))): continue\n"
+        "        try:\n"
+        "            whole=os.stat(dist.locate_file(path)).st_size==int(size)\n"
+        "        except OSError:\n"
+        "            whole=False\n"
+        "        if not whole:\n"
+        "            bad.append(f'{name} is damaged ({path})')\n"
+        "            break\n"
         "for mod in mods:\n"
         "    try:\n"
         "        m=importlib.import_module(mod)\n"
@@ -490,6 +584,14 @@ def pip_check() -> tuple[bool, str]:
     return result.returncode == 0, (result.stdout or result.stderr).strip()
 
 
+def environment_proven() -> tuple[bool, str]:
+    ok, detail = dependencies_proven()
+    if ok:
+        ok, conflicts = pip_check()
+        detail = detail if ok else f"pip reports conflicting packages: {conflicts[:300]}"
+    return ok, detail
+
+
 def fast_health_check() -> tuple[bool, str]:
     """Read-only gate used by the launchers before --launch-only. Never repairs."""
     try:
@@ -499,12 +601,9 @@ def fast_health_check() -> tuple[bool, str]:
             return False, "the project environment (.venv) is missing or uses an unsupported Python"
         if not state_current():
             return False, "dependency state is missing or requirements.txt changed"
-        ok, detail = dependencies_proven()
+        ok, detail = environment_proven()
         if not ok:
             return False, detail
-        ok, detail = pip_check()
-        if not ok:
-            return False, f"pip check failed: {detail[:200]}"
         entry_point(config)
         return True, "healthy"
     except BootstrapError as exc:
@@ -520,7 +619,8 @@ def running_from_venv() -> bool:
         return False
 
 
-def rebuild_venv(base: PythonCandidate) -> None:
+def rebuild_venv(base: PythonCandidate) -> Path | None:
+    """A new, empty .venv. Returns where the old one was put aside, or None if there was none."""
     if running_from_venv():
         raise BootstrapError("Setup cannot rebuild .venv while running from it. Use the Setup_and_Run launcher, which repairs from an external Python.")
     clear_state()
@@ -542,11 +642,20 @@ def rebuild_venv(base: PythonCandidate) -> None:
             raise BootstrapError("Python could not create the project environment (.venv). Check free disk space and folder permissions.")
     except BootstrapError:
         shutil.rmtree(VENV_DIR, ignore_errors=True)
-        if backup is not None and backup.exists():
-            backup.rename(VENV_DIR)  # restore the previous state rather than leaving nothing
+        restore_venv(backup)
         raise
-    if backup is not None:
-        shutil.rmtree(backup, ignore_errors=True)
+    return backup
+
+
+def restore_venv(backup: Path | None) -> None:
+    """Put the previous environment back rather than leaving less than there was."""
+    if backup is None or not backup.exists():
+        return
+    shutil.rmtree(VENV_DIR, ignore_errors=True)
+    try:
+        backup.rename(VENV_DIR)
+    except OSError:
+        say(f"The previous environment could not be put back; it is in {backup}.")
 
 
 def ensure_pip() -> None:
@@ -558,6 +667,7 @@ def ensure_pip() -> None:
 
 
 def reconcile_dependencies() -> None:
+    """Install what is missing or at another version, then reinstall every pinned package if any is damaged."""
     ok, detail = dependencies_proven()
     if ok and state_current():
         say("Dependencies already match requirements.txt; nothing to install.")
@@ -574,73 +684,127 @@ def reconcile_dependencies() -> None:
             raise BootstrapError("Reinstalling the damaged packages failed; details are shown above.")
 
 
+def build_environment(minimum, maximum) -> None:
+    """A new .venv with the pinned packages. The old one is deleted only when the new one is proven."""
+    base = ensure_base_python(minimum, maximum)
+    say(f"Using {base.label}.")
+    stage("REPAIR / PROVISION")
+    backup = rebuild_venv(base)
+    try:
+        ensure_pip()
+        reconcile_dependencies()
+        ok, detail = environment_proven()
+        if not ok:
+            raise BootstrapError(f"The new environment is not healthy: {detail}")
+    except BaseException:
+        restore_venv(backup)
+        raise
+    if backup is not None:
+        shutil.rmtree(backup, ignore_errors=True)
+
+
+def repair_environment(minimum, maximum) -> None:
+    """Repair .venv in place; build it again when that is not enough, so no damage inside it outlives a start."""
+    try:
+        ensure_pip()
+        reconcile_dependencies()
+        ok, detail = environment_proven()
+    except BootstrapError as exc:
+        ok, detail = False, str(exc)
+    if ok:
+        return
+    if running_from_venv() or path_problem():  # neither can be cured by building it again from here
+        raise BootstrapError(f"Dependencies are still unhealthy after repair: {detail}")
+    say(f"Repairing the packages was not enough ({detail}).")
+    build_environment(minimum, maximum)
+
+
 def prove(config: dict, minimum, maximum) -> str:
     version = venv_version(minimum, maximum)
     if version is None:
         raise BootstrapError("The project environment failed its runtime check after setup.")
     ensure_pip()
-    ok, detail = dependencies_proven()
+    ok, detail = environment_proven()
     if not ok:
-        raise BootstrapError(f"Dependencies are still unhealthy after repair: {detail}")
-    ok, detail = pip_check()
-    if not ok:
-        raise BootstrapError(f"pip reports conflicting packages: {detail[:300]}")
+        raise BootstrapError(f"Dependencies are still unhealthy after repair: {detail}. Delete the .venv folder and run the launcher again.")
     entry_point(config)
     text = ".".join(map(str, version))
     write_state(text)
     return text
 
 
+def exit_code(returncode: int) -> int:
+    """The program's own exit code in the form this process can pass on: Windows reports a crash as an
+    unsigned number that Python cannot exit with; elsewhere a signal is 128 + its number, as in a shell."""
+    if os.name == "nt":
+        return returncode - 2**32 if returncode >= 2**31 else returncode
+    return 128 - returncode if returncode < 0 else returncode
+
+
 def launch(config: dict) -> int:
+    """Run the program, say how it ended and return its exit code."""
     target = entry_point(config)
     say()
     say(f"Launching {PROJECT_NAME}...")
     env = os.environ.copy()
     env["PYTHONNOUSERSITE"] = "1"
-    return subprocess.run([os.fspath(VENV_PYTHON), os.fspath(target)], cwd=REPO_ROOT, check=False, env=env).returncode
+    code = exit_code(subprocess.run([os.fspath(VENV_PYTHON), os.fspath(target)], cwd=REPO_ROOT, check=False, env=env).returncode)
+    stage("REPORT")
+    if code == 0:
+        say("Program closed.")
+    else:
+        say(f"The program ended with an error (exit code {code}). Setup is healthy; what the program itself reported is above.")
+        if _LOG is not None:
+            say(f"Log of this start, without the program's own messages: {LOG_PATH}")
+    return code
 
 
 def setup(*, force_rebuild: bool, launch_after: bool) -> int:
     open_log()
-    try:
-        for path in (TEMP_DIR, RUNTIME_DIR):
-            path.mkdir(parents=True, exist_ok=True)
-        config = read_config()
-        minimum, maximum = runtime_bounds(config)
-        stage("ASSESS")
-        say(f"{PROJECT_NAME}: needs Python {minimum[0]}.{minimum[1]}-{maximum[0]}.{maximum[1] - 1} with tkinter.")
-        current = venv_version(minimum, maximum)
-        healthy, reason = fast_health_check() if current and not force_rebuild else (False, "repair requested" if force_rebuild else "no usable .venv")
-        say("Environment is healthy." if healthy else f"Needs attention: {reason}.")
-        if not healthy:
-            stage("RECONCILE")
+    for path in (TEMP_DIR, RUNTIME_DIR):
+        path.mkdir(parents=True, exist_ok=True)
+    config = read_config()
+    minimum, maximum = runtime_bounds(config)
+    stage("ASSESS")
+    say(f"{PROJECT_NAME}: needs Python {minimum[0]}.{minimum[1]}-{maximum[0]}.{maximum[1] - 1} with tkinter.")
+    entry_point(config)
+    current = venv_version(minimum, maximum)
+    healthy, reason = fast_health_check() if current and not force_rebuild else (False, "repair requested" if force_rebuild else "no usable .venv")
+    say("Environment is healthy." if healthy else f"Needs attention: {reason}.")
+    if not healthy:
+        if os.pathsep in str(REPO_ROOT):
+            raise BootstrapError(f'The path of this folder contains "{os.pathsep}", and Python cannot create a program environment there. Rename the folder without it and run the launcher again.')
+        too_long = path_problem()
+        if too_long and not long_paths_work():
+            raise BootstrapError(too_long)
+        stage("RECONCILE")
+        try:
             if current is None or force_rebuild or not pip_works():
-                base = ensure_base_python(minimum, maximum)
-                say(f"Using {base.label}.")
-                stage("REPAIR / PROVISION")
-                rebuild_venv(base)
-            ensure_pip()
-            reconcile_dependencies()
-        stage("PROVE")
-        version = prove(config, minimum, maximum)
-        say(f"Environment proven: Python {version}, pinned dependencies imported successfully.")
-        if not launch_after:
-            stage("REPORT")
-            say("Setup complete (launch skipped).")
-            return EXIT_OK
-        stage("LAUNCH")
-        code = launch(config)
+                build_environment(minimum, maximum)
+            else:
+                repair_environment(minimum, maximum)
+        except BootstrapError as exc:
+            raise (BootstrapError(f"{too_long} What failed: {exc}") if too_long else exc) from exc
+    stage("PROVE")
+    version = prove(config, minimum, maximum)
+    say(f"Environment proven: Python {version}, pinned dependencies imported successfully.")
+    if not launch_after:
         stage("REPORT")
-        say("Program closed." if code == 0 else f"Program exited with code {code}.")
-        return code
-    finally:
-        close_log()
+        say("Setup complete (launch skipped).")
+        return EXIT_OK
+    stage("LAUNCH")
+    return launch(config)
 
 
 def launch_only() -> int:
     healthy, reason = fast_health_check()
     if not healthy:
         raise BootstrapError(f"The environment is not healthy ({reason}). Run the Setup_and_Run launcher to repair it.")
+    try:
+        open_log()
+        say("Environment is healthy.")
+    except BootstrapError:
+        pass  # a healthy copy in a folder that cannot be written to still runs, without a log
     return launch(read_config())
 
 
@@ -653,10 +817,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode.add_argument("--setup-only", action="store_true", help="assess, repair if needed and prove, without launching")
     parser.add_argument("--debug", action="store_true", help="show tracebacks for unexpected errors")
     args = parser.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):  # a folder name the output's encoding lacks must not end the setup
+            stream.reconfigure(errors="replace")
     if args.venv_check:
         healthy, reason = fast_health_check()
-        if not healthy and os.environ.get("AI_BOOTSTRAP_VERBOSE") == "1":
-            print(reason)
+        say("The environment is healthy." if healthy else f"The environment needs repair: {reason}. Run the launcher without options to repair it.")
         return EXIT_OK if healthy else EXIT_VENV_UNHEALTHY
     try:
         if args.launch_only:
@@ -664,17 +830,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return setup(force_rebuild=args.repair_venv, launch_after=not args.setup_only)
     except KeyboardInterrupt:
         say()
-        say("Setup cancelled.")
+        say("Cancelled.")
         return EXIT_CANCELLED
     except BootstrapError as exc:
         say()
         say(f"ERROR: {exc}")
-        if LOG_PATH.exists():
+        if _LOG is not None:  # only a log of this run
             say(f"Setup log: {LOG_PATH}")
         return EXIT_SETUP_FAILED
     except Exception as exc:  # pragma: no cover - defensive
         say()
         say(f"ERROR: unexpected setup failure: {exc}")
+        if _LOG is not None:
+            traceback.print_exc(file=_LOG)
+            say(f"Setup log: {LOG_PATH}")
         if args.debug:
             traceback.print_exc()
         return EXIT_SETUP_FAILED

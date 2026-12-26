@@ -25,6 +25,13 @@ PYTHON_MIN = "3.11"
 PYTHON_MAX_EXCLUSIVE = "3.15"
 
 
+def program_files(base: Path) -> str:
+    """The tool's own files below scripts/, as a tuple: what the launcher looks for before it sets anything up."""
+    names = sorted(p.relative_to(base).as_posix() for p in (base / "scripts").rglob("*")
+                   if p.is_file() and p.suffix in (".py", ".json", ".txt") and "__pycache__" not in p.parts and p.name != "bootstrap.py")
+    return "(\n" + "".join(f"    {name!r},\n" for name in names) + ")"
+
+
 def rendered_files(key: str, spec: dict) -> dict[Path, tuple[bytes, bool]]:
     """Map output path -> (content bytes, executable)."""
     base = ROOT / spec["dir"]
@@ -33,6 +40,7 @@ def rendered_files(key: str, spec: dict) -> dict[Path, tuple[bytes, bool]]:
     imports = "(" + ", ".join(repr(m) for m in spec["imports"]) + ("," if len(spec["imports"]) == 1 else "") + ")"
     bootstrap = (HERE / "bootstrap.py.in").read_text(encoding="utf-8")
     bootstrap = bootstrap.replace("@@PROJECT_NAME@@", name).replace("@@REQUIRED_IMPORTS@@", imports)
+    bootstrap = bootstrap.replace("@@PROGRAM_FILES@@", program_files(base)).replace("@@LONGEST_PATH@@", str(spec["longest_path"]))
     bat = (HERE / "Setup_and_Run.bat.in").read_text(encoding="utf-8").replace("@@BAT_NAME@@", bat_name)
     command = (HERE / "Setup_and_Run.command.in").read_text(encoding="utf-8").replace("@@PROJECT_NAME@@", name)
     config = (

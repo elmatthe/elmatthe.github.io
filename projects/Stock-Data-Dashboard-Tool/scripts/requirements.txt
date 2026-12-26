@@ -1,7 +1,22 @@
-pandas==3.0.3
-numpy==2.4.6
-matplotlib==3.10.9
-openpyxl==3.1.5
-Pillow==12.2.0
-scipy==1.17.1
-tzdata==2026.6
+# Pinned dependencies for the Stock Comparison & Analytics Tool.
+# The setup launcher installs these into a local .venv (never system-wide).
+# Every package is pinned, also those that only another package needs: each installation is the
+# tested one, and the launcher can check and repair all of them.
+
+pandas==3.0.3        # price and return tables
+numpy==2.4.6         # return and risk mathematics
+matplotlib==3.10.9   # charts in the window and in the exports
+openpyxl==3.1.5      # the Excel export
+Pillow==12.2.0       # chart images
+scipy==1.17.1        # regression statistics
+tzdata==2026.6       # time zones of the exchanges on Windows, which has no database of its own
+
+# Needed by the packages above
+contourpy==1.3.3         # matplotlib; the newest version with a build for Python 3.11
+cycler==0.12.1           # matplotlib
+et_xmlfile==2.0.0        # openpyxl
+fonttools==4.69.1        # matplotlib
+kiwisolver==1.5.1        # matplotlib
+packaging==26.4          # matplotlib
+pyparsing==3.3.4         # matplotlib
+python-dateutil==4.0.0   # matplotlib, pandas
