@@ -1,12 +1,31 @@
 # Release notes: web tools on /projects/
 
-## 2026-12-25 (candidate, not released): correct figures from incomplete data
+## 2026-12-25 (candidate, not released): correct figures, and a setup that repairs itself
 
-Nothing below is investment advice. Figures of complete data are unchanged; each change below
-replaces a figure or a message that was wrong. The desktop tools have the same corrections where
-they had the same defect (their changelogs; candidate ZIPs rebuilt, no version, tag or release).
+Nothing below is investment advice. Each change below replaces a figure or a message that was wrong.
+One changes figures of complete data too: a Stock horizon starts one session earlier than it did (see
+there). All other figures of complete data are unchanged. The desktop tools have the same
+corrections where they had the same defect (their changelogs; candidate ZIPs rebuilt under the same
+version numbers, no tag or release).
+
+### All desktop programs: setup
+- **Setup repairs any damaged package**, also one that only another package needs, and builds its
+  environment again when reinstalling is not enough. Before, such damage stopped every start.
+- **Starts from a network folder** (`\\server\share`). A folder path that is too long, a program started
+  inside the ZIP, and a folder that cannot be written to are named with what to do.
+- Saved API keys that cannot be read are reported and kept, not replaced.
+- The CPI program installs no test tools and shows its own version.
 
 ### Stock Comparison
+- **A horizon starts with the last close on or before its first day**, as published one-year and
+  year-to-date returns do; YTD with the last close of the year before. It started with the first close
+  after that day, so one session's return was missing from every total (usually less than 2%), and
+  the year's first session from YTD. The dates used are shown beside each result.
+- Six months of complete prices are no longer marked as "less than six months".
+- **Desktop: a week or month that the end date cuts short is left out**, with a note. Its last price
+  was counted as that of the whole month: +1.73% instead of -1.11% in one case. Rolling volatility
+  uses each ticker's own returns.
+- A price that grows at a constant rate has no Sharpe ratio; it had one of 40 trillion.
 - **No annualized figures from a series with holes.** Annualized return, volatility and Sharpe
   ratio assume a price for every trading day, week or month. A series with more holes than
   holidays explain now shows none, with the reason; a single gap marks them with ≈.
@@ -34,8 +53,31 @@ they had the same defect (their changelogs; candidate ZIPs rebuilt, no version, 
   a part and saying "Imported 50 holdings"; anything left out is named. The page reads its own
   holdings file back.
 - A holding in the reporting currency, and a typed rate, work while official rates are unavailable.
+- **All official rates of a plan come from one central bank.** Two were mixed when a currency was added
+  later. Rates more than 7 days old or dated in the future are not used.
+- **"Use these older prices" covers the prices that were shown.** It covered every later one too.
+- **The notes on funding describe the whole shares that are shown.** An account could buy more than it
+  sells without a word.
+- Targets or prices beyond the range of a number are refused; they sold every holding or bought "inf"
+  shares.
+
+### Monte Carlo Retirement Simulator (engine 2.0.1)
+- **100.0% means that no path failed.** 9,996 of 10,000 was shown as 100.0%; it is 99.96% now.
+- **A plan that ends at exactly $0 has failed**, as the page says. Rounding let some of them succeed.
+  Every other seeded result is bit-identical.
+- The initial withdrawal rate is "n/a" when the median portfolio at retirement is $0; it was 0.00%.
+- Extreme inflation or a very large number of years no longer ends the desktop report with an error or
+  freezes the page.
+
+### Prices from your own keys (Rebalancer and Stock)
+- An Alpha Vantage answer for another symbol is not used, and figures it leaves out are "Unavailable"
+  instead of 0.
+- While your only source is paused, the message says for how long, and *Retry* is offered. It said that
+  no source was configured.
+- "Check again" clears a reported limit only after a good answer. A plan limit below 1 counts as 1.
 
 ### CPI Web Scraper
+- Desktop: a single month before 1913 is moved to January 1913 without calling that the current month.
 - **Month-end values wait for the month's end.** The last value available on the first days of a
   month was shown as the month-end value of the month before; the cell now says "Not final yet"
   until FRED has published the month's last day, and "Last day missing" when FRED has later values

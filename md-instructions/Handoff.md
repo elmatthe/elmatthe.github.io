@@ -1,3 +1,39 @@
+# Handoff - P03: remaining functional corrections, launchers and release reliability (2026-12-25)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P02-R1
+`6a7df53`. Resolve this commit's SHA with Git. Not merged, not released, not deployed; the ZIPs here
+are candidates.
+
+- P00, P01, P01-R1, P02 and P02-R1 are accepted (qualified pass; Decisions, 2026-12-25). Accepted
+  progress is 70%: 38 of the 91 audit findings. P03 is implemented and awaits independent planning
+  review; do not count it as accepted before that.
+- P03 has 45 findings. All have a correction or, for the test gaps, a test: DSK-01 to 09, CPI-05;
+  MDD-02 to 07, 09, 10; MDW-03 to 07; MC-01 to 05; RB-03, 06, 08, 10; SD-06, 07, 09, 11; SW-05, 07;
+  SEC-03; TST-06; TSTB-03, 04, 07, 08, 09. Why each was decided this way: Decisions, 2026-12-25 (P03).
+- Eight stay open on purpose, with the criteria that close them, in `Open-Acceptance-Criteria.md`:
+  WEB-02, WRB-02, WRB-04, WRB-07, WRB-08 (and the Stock page's "Price files" field) for the redesign;
+  GW-01, GW-02, GWC-02 for gateway maintenance.
+- Figures users will see change: Stock horizons start one session earlier (the close before their first
+  day; YTD from the last close of the year before); 99.96% instead of 100.0% when paths failed; a plan
+  that ends at exactly $0 fails; a desktop week or month cut by the end date is left out.
+- CPI: the source of truth is `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`,
+  revision `15c7727`; the copy here is identical except for the root `config.toml` and the public
+  workbook. Its `main` is still v0.3.0. Its `scripts/verify.py` reports one point for the owner: the
+  root `config.toml` is tracked (blank template, never held a key).
+- New modules: `official-rates.js` / `official_rates.py` (Rebalancer), `contract.py` (shared).
+  New tests: `test_launcher_repair.py`, `test_packaging.py`, `test_fx_latest.py`,
+  `test_market_data_robustness.py`, `official-rates`, `source-robustness`, `horizon-base` and
+  `chart-library` unit tests, `test_completed_periods.py` (Stock), `test_official_rates.py` (Rebalancer).
+- No gateway, provider, provider order, hosting or design changed. macOS not exercised.
+- Last verification: see the pull request or the completion report of P03 for counts and platforms.
+  CI runs on this branch by hand (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`).
+
+Next action: independent planning review of P03. Do not merge, release, deploy or start P04 or UI
+work before it.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - P02-R1: three corrections from the review of P02 (2026-12-25)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P02

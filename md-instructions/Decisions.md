@@ -318,3 +318,60 @@ finding to the 91.
   needs a value. A US market holiday is the only explanation accepted, with the day before it present
   and a later value. Corrected first in `elmatthe/CPI-Webscraper` (Decisions #012 there). Tests that
   expected an earlier day's value for a missing last day were wrong and were changed.
+
+## 2026-12-25 — Planning acceptance of P02; remaining functional corrections (P03)
+
+**Verdicts of the independent planning review (ChatGPT, through GitHub, running the committed
+functions):** P02 and P02-R1 accepted, qualified pass. P03 approved for implementation. 38 of the 91
+audit findings are addressed and accepted, 53 were open at the start of P03 (5 MEDIUM, 48 LOW);
+accepted progress is 70%. P03 has 45 of them. The other eight stay open on purpose: five go to the
+redesign and three to gateway maintenance (`Open-Acceptance-Criteria.md`). P03 is implemented and
+waits for acceptance.
+
+- **A setup is healthy when its files are (DSK-01).** Importing the pinned packages missed damage in
+  their dependencies and in parts that load later. Every file of every installed package is compared
+  with the package's own list, and the requirements pin the whole closure. Reinstalling comes first,
+  building `.venv` again second, and the old one returns if that fails. Rejected: building it again at
+  every start (needs a network), and a list of hashes of our own (stale with every release).
+- **Paths (DSK-02, 03).** Launchers use absolute paths, so `\\server\share` works. Limits are named
+  before anything starts: cmd.exe starts no program from a folder of more than 258 characters.
+  Programs started by setup write UTF-8, because pip fails on names outside the PC's code page.
+- **One central bank per plan (MDD-04, MDW-03).** A rate between two currencies divides two fixings,
+  and the banks fix at different hours. All currencies in use are asked for together: the Bank of
+  Canada, or the ECB if the Bank lacks one. Two are used only when neither has all, and it is said.
+  Leaving out every currency the Bank lacks was rejected: those holdings could not be valued.
+- **Fixings (MDD-05, MDW-04).** Not after today and at most 7 days old, in a saved copy too: the limit
+  the historical rates already had.
+- **Saved keys (MDD-03).** A file that cannot be read is reported, never replaced: it may only be
+  locked. Its content is never shown. *Forget all keys* also removes the copies kept.
+- **Plan limits (MDD-02)** are whole numbers from 1 to 1,000,000,000; anything else is the plan's own.
+- **Failures that pass (MDW-06).** When the only source pauses, the failure says for how long and
+  "Retry" is offered. "Not covered" stays final.
+- **Alpha Vantage's symbol (MDW-05)** must be the one asked for when the answer names one. An answer
+  that names none is used, as documented answers without it exist.
+- **Ruin (MC-04, TST-06).** Binary rounding left up to 4e-13 of a withdrawal where exact arithmetic gives
+  $0. A balance of a billionth of the year's withdrawal or less is $0: over 2,000 times the largest
+  error found in 4,336 exact plans, and far below a cent. The engine is 2.0.1; seeded results are
+  otherwise bit-identical. Rejected: computing in cents (it would change every path).
+- **Undefined is not zero (MC-01, 02, 05).** "n/a" where nothing can be computed, "<0.01%" below the
+  precision shown, 100.0% only when no path failed.
+- **Consent belongs to the prices shown (RB-06):** holding, source, date, age and price. A single "yes"
+  for the session was the defect; asking for each holding separately was rejected as noise.
+- **Notes describe the plan shown (RB-03).** With whole shares they are worked out from the whole shares.
+- **Where a horizon starts (SW-05).** The last close on or before its first day; 31 December for YTD.
+  That is how published one-year and year-to-date returns are measured. Making YTD start like the others
+  used to, with the first close after the start, was rejected: the year's first session would be missing.
+  Totals change by one session's return. The desktop keeps the dates the user enters.
+- **Short samples (SW-05)** are less than six calendar months, not 182 days: half a year has 181 to 184.
+- **Completed weeks and months (SD-06)** are complete in the data as well as on the calendar. The rule
+  looks at when the next price is due, so files of monthly prices dated on the first of the month
+  keep their last one. The desktop has no holiday list: a month that ends on a closure is kept when the
+  file goes on or the closure is short, and left out with a note otherwise.
+- **No variance (SW-07)** is one limit, 1e-9, for Sharpe ratio, correlation and beta, on both platforms.
+- **The sample file (SD-11)** stays three days long; its instructions name the Daily frequency. A longer
+  sample would need invented or licensed prices.
+- **CPI repository, root `config.toml`.** `scripts/verify.py` there fails one gate on purpose: the file is
+  tracked, although it is meant to hold a private key. It equals the blank template and no revision ever
+  held a key. Untracking it changes a file of the owner's working copy, so that is the owner's decision.
+- Not changed, and recorded: half cents print differently on web and desktop (display only); a folder
+  literally named `%VAR%` cannot be started by cmd.exe.
