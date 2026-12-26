@@ -14,6 +14,25 @@ def git(*args):
     return subprocess.run(['git',*args],cwd=ROOT,capture_output=True,text=True)
 
 
+def versions(name):
+    """A file as it is and as the next commit would have it, None where there is none. After 'git add' the two can differ."""
+    path=ROOT/name
+    staged=subprocess.run(['git','show',':./'+name],cwd=ROOT,capture_output=True)
+    return (path.read_bytes() if path.is_file() else None), (staged.stdout if staged.returncode==0 else None)
+
+
+def without_keys(names,keys):
+    return not any(data and key in data for name in names for data in versions(name) for key in keys)
+
+
+def example_is_blank_default():
+    """config.example.toml has the default's settings and a blank key, in the folder and in the next commit."""
+    for example,default in zip(versions('config.example.toml'),versions('scripts/config-default.toml')):
+        example,default=(tomllib.loads(data.decode('utf-8')) for data in (example,default))
+        if example!=default or example['fred']['api_key']: return False
+    return True
+
+
 def main():
     checks=[]
     def record(label,ok):
@@ -31,7 +50,7 @@ def main():
     except Exception:
         record('default TOML',False)
     try:
-        record('config.example.toml, the same settings and a blank key',load_config(ROOT/'config.example.toml')==load_config(ROOT/'scripts/config-default.toml'))
+        record('config.example.toml, the same settings and a blank key',load_config(ROOT/'config.example.toml')==load_config(ROOT/'scripts/config-default.toml') and example_is_blank_default())
     except Exception:
         record('config.example.toml',False)
     candidates=git('ls-files','--cached','--others','--exclude-standard')
@@ -51,11 +70,7 @@ def main():
         key=obj.get('fred_api_key')
         if isinstance(key,str) and key.strip(): keys.append(key.strip().encode())
     except (OSError,ValueError,AttributeError): pass
-    safe=True
-    for name in files:
-        path=ROOT/name
-        if path.is_file() and any(key in path.read_bytes() for key in keys): safe=False
-    record('credential values absent from publishable files',safe)
+    record('credential values absent from publishable files',without_keys(files,keys))
     allowed={'scripts','files','md-instructions','README.md','.gitignore','config.example.toml','Setup_and_Run-cpi-webscraper.bat'}
     # A tracked secret file is reported above, once.
     unexpected=sorted({Path(f).parts[0] for f in files if f not in secret_paths}-allowed)

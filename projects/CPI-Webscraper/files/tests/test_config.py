@@ -112,3 +112,25 @@ def test_git_does_not_take_the_example_for_the_old_config(tmp_path):
         (tmp_path / folder / name).write_text(text, encoding='utf-8', newline='\n')
     changes = subprocess.run(['git', 'diff', '--no-index', '--name-status', '-M', 'old', 'new'], cwd=tmp_path, capture_output=True, text=True).stdout
     assert sorted(line.split()[0] for line in changes.splitlines()) == ['A', 'D'], changes
+
+@pytest.mark.skipif(shutil.which('git') is None, reason='needs Git')
+def test_verify_sees_a_key_that_is_only_staged(tmp_path, monkeypatch):
+    # Typed into the example, added, and then blanked only in the file: the next commit would still hold the key.
+    import verify
+    monkeypatch.setattr(verify, 'ROOT', tmp_path)
+    git = lambda *args: subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True)
+    git('init', '-q')
+    (tmp_path / 'scripts').mkdir()
+    example = tmp_path / EXAMPLE.name
+    blank = EXAMPLE.read_text(encoding='utf-8')
+    example.write_text(blank, encoding='utf-8')
+    (tmp_path / 'scripts/config-default.toml').write_text(TEMPLATE, encoding='utf-8')
+    git('add', '.')
+    assert verify.example_is_blank_default() and verify.without_keys([EXAMPLE.name], [b'test-only-placeholder'])
+    example.write_text(blank.replace('api_key = ""', 'api_key = "test-only-placeholder"'), encoding='utf-8')
+    git('add', '.')
+    example.write_text(blank, encoding='utf-8')
+    assert not verify.example_is_blank_default()
+    assert not verify.without_keys([EXAMPLE.name], [b'test-only-placeholder'])
+    git('add', '.')
+    assert verify.example_is_blank_default() and verify.without_keys([EXAMPLE.name], [b'test-only-placeholder'])
