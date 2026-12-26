@@ -246,12 +246,18 @@ test("storage that throws on every call, and corrupted entries, are tolerated", 
   assert.equal((await md2.quote("AAPL")).provenance.cached, false, "a corrupted entry is a miss");
 });
 
-test("pre-release (unnamespaced) Alpha Vantage cache entries are discarded on load", () => {
+test("cache entries of earlier versions are discarded on load, and nothing else is (P03-R1-02)", () => {
   const local = F.memory();
-  for (const k of ["md.av.listing.v1:AAPL", "md.av.quote.v1:AAPL", "md.av.history.v1:weekly:AAPL", "md.av.usage.v1"]) local.setItem(k, JSON.stringify({ savedAt: NOW, value: {} }));
-  local.setItem("md.fx.v1:other", "kept");
+  const discarded = ["md.av.listing.v1:AAPL", "md.av.quote.v1:AAPL", "md.av.history.v1:weekly:AAPL", "md.av.usage.v1", // Alpha Vantage before keys had their own names
+    "md.fx.v1:latest:USD", "md.fx.v1:latest:GBP,USD"]; // latest exchange rates before all of a plan had to be of one day
+  for (const k of discarded) local.setItem(k, JSON.stringify({ savedAt: NOW, value: {} }));
+  const kept = { "md.fx.v1:other": "kept", "md.fx.v1:history:USD:2026-10-01:2026-11-02": JSON.stringify({ savedAt: NOW, value: { series: {} } }), "md.key.v2.alphavantage": KEY_A,
+    "md.prefs.v2": JSON.stringify({ plans: { marketstack: { id: "free" } } }),
+    "md.sources.v1": JSON.stringify({ v: 1, order: ["alphavantage", "yahoo", "marketstack", "finnhub"], enabled: { alphavantage: true, yahoo: true, marketstack: false, finnhub: false } }),
+    "md.keyless.v1.quote:AAPL": "kept", "another-tool": "kept" };
+  for (const [k, v] of Object.entries(kept)) local.setItem(k, v);
   make({ local });
-  assert.deepEqual(keysIn(local), ["md.fx.v1:other"]);
+  assert.deepEqual(Object.fromEntries(keysIn(local).map(k => [k, local.getItem(k)])), kept);
 });
 
 /* ---------------- R05: where the key is stored, and that it never leaks ---------------- */

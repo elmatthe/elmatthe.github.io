@@ -1,6 +1,7 @@
 // Official exchange rates: what is saved in the browser, and that one plan uses one bank
-// (MDW-03, MDW-04, TSTB-04). Which rate each bank's answer gives is in ../test_fx_latest.py,
-// for the browser and the desktop together. Expected values worked out by hand.
+// (MDW-03, MDW-04, TSTB-04), also right after the page was updated (P03-R1-02). Which rate each bank's
+// answer gives is in ../test_fx_latest.py, for the browser and the desktop together. Expected
+// values worked out by hand.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createFxService } from "../../../assets/js/market-data/fx.js";
@@ -34,7 +35,8 @@ function market() {
     return bank.ecb === 200 ? F.response(200, F.ecbCsv(codes.map(c => [c, bank.day, ECB[c]]))) : F.response(bank.ecb, "no");
   });
   const storage = F.memory();
-  return { bank, calls: fetchImpl.calls, storage, fx: createFxService({ fetchImpl, storage, now: () => bank.now }) };
+  const open = () => createFxService({ fetchImpl, storage, now: () => bank.now }); // the page opened (again)
+  return { bank, calls: fetchImpl.calls, storage, open, fx: open() };
 }
 const banks = rates => [...new Set(Object.entries(rates).filter(([c]) => c !== "CAD").map(([, r]) => r.label.split(",")[0]))];
 
@@ -81,6 +83,95 @@ test("a saved copy is used while the banks do not answer, but not once its fixin
   assert.deepEqual([saved.stale, saved.cadPer.USD.date], [true, DAY]);
   bank.now += 1.9 * 24 * HOUR; // 24 November: the copy is 6.9 days old, its fixing eight
   await assert.rejects(fx.latest(["USD"]), e => e.kind === "unavailable");
+});
+
+/* ---------------- what an earlier version of the page saved (P03-R1-02) ---------------- */
+// An answer in the format of the published version (41cc0eb): of every currency its own last day.
+// Nothing in it says whether the bank had a day with all of them, because nobody looked.
+const savedBefore = (points, savedAt, provider = "Bank of Canada") => JSON.stringify({ savedAt, value: {
+  cadPer: { CAD: { date: null, cadPer: 1 }, ...points }, provider, attribution: `Source: ${provider} daily average exchange rates (indicative, published once per business day).`,
+  retrievedAt: new Date(savedAt).toISOString(), failures: [] } });
+const TWO_DAYS = { GBP: { date: EARLIER, cadPer: 1.84 }, USD: { date: DAY, cadPer: 1.405 } };
+
+test("after an update the first load asks the bank instead of using rates of two days saved before (P03-R1-02)", async () => {
+  const { open, bank, calls, storage } = market();
+  bank.late = ["GBP"];
+  storage.setItem("md.fx.v1:latest:GBP,USD", savedBefore(TWO_DAYS, bank.now - 1000));
+  const official = createOfficialRates(open());
+  assert.equal(await official.ensure(["GBP", "USD"]), true);
+  assert.equal(calls.length, 1, "the bank was asked");
+  near(fxQuote(official.rates, {}, "GBP", "USD").rate, 1.84 / 1.399, "USD per GBP of the day that has both");
+  assert.equal(fxQuote(official.rates, {}, "GBP", "USD").label, `Bank of Canada, ${EARLIER}`);
+  assert.doesNotMatch(official.note(), /different days/);
+  const first = official.rates;
+  await official.ensure([], { force: true });
+  assert.deepEqual(official.rates, first, "a reload has nothing to correct");
+  const sent = calls.length;
+  const again = createOfficialRates(open());
+  assert.equal(await again.ensure(["USD", "GBP"]), true);
+  assert.deepEqual([again.rates, again.note(), calls.length], [first, official.note(), sent], "opened again: the answer just saved, without a request");
+});
+
+test("no answer an earlier version saved is used, whatever is in it (P03-R1-02)", async () => {
+  const on = (date, rate = 1.3) => ({ date, cadPer: rate });
+  for (const [what, codes, points, provider] of [
+    ["one day for all", ["GBP", "USD"], { GBP: on(DAY), USD: on(DAY) }],
+    ["one currency", ["USD"], { USD: on(DAY) }],
+    ["of the other bank", ["GBP", "USD"], { GBP: on(DAY), USD: on(DAY) }, "European Central Bank"],
+    ["dated after today", ["GBP", "USD"], { GBP: on("2026-11-18"), USD: on("2026-11-18") }],
+    ["fixings of eight days ago", ["GBP", "USD"], { GBP: on("2026-11-09"), USD: on("2026-11-09") }],
+    ["without one of the currencies", ["GBP", "USD"], { USD: on(DAY) }],
+  ]) {
+    const { open, bank, calls, storage } = market();
+    storage.setItem(`md.fx.v1:latest:${codes.join(",")}`, savedBefore(points, bank.now - 1000, provider));
+    bank.boc = bank.ecb = 404;
+    await assert.rejects(open().latest(codes), e => e.kind === "unavailable", `${what}: not while the banks do not answer`);
+    bank.boc = 200;
+    const sent = calls.length;
+    const got = await open().latest(codes);
+    assert.deepEqual([got.cached, calls.length - sent, got.provider, got.missing], [false, 1, "Bank of Canada", {}], what);
+    assert.deepEqual(codes.map(c => got.cadPer[c]), codes.map(c => ({ date: DAY, cadPer: BOC[c], provider: "Bank of Canada" })), what);
+  }
+});
+
+test("while no bank answers, only a copy made by the present rule is offered, and no search is claimed (P03-R1-02)", async () => {
+  const { open, bank, storage } = market();
+  bank.late = ["GBP"];
+  bank.boc = bank.ecb = 404;
+  storage.setItem("md.fx.v1:latest:GBP,USD", savedBefore(TWO_DAYS, bank.now - 2 * HOUR));
+  const official = createOfficialRates(open());
+  assert.equal(await official.ensure(["GBP", "USD"]), false);
+  assert.deepEqual(Object.keys(official.rates), ["CAD"]);
+  assert.match(official.note(), /unavailable right now/);
+  assert.doesNotMatch(official.note(), /no recent day|different days/);
+  bank.boc = 200;
+  await open().latest(["GBP", "USD"]);
+  bank.boc = 404;
+  bank.now += 2 * HOUR;
+  const later = createOfficialRates(open());
+  assert.equal(await later.ensure(["GBP", "USD"]), true);
+  assert.deepEqual([later.rates.GBP.label, later.rates.USD.label], Array(2).fill(`Bank of Canada, ${EARLIER} (saved copy; refresh failed)`));
+});
+
+test("rates of two days that the present rule had to use are saved and shown with their note again", async () => {
+  const { open, bank, calls } = market();
+  Object.assign(bank, { late: ["GBP"], common: false, ecb: 404 });
+  const official = createOfficialRates(open());
+  await official.ensure(["GBP", "USD"]);
+  assert.match(official.note(), /of different days, because no recent day has them all/);
+  const sent = calls.length;
+  const again = createOfficialRates(open());
+  await again.ensure(["GBP", "USD"]);
+  assert.deepEqual([again.rates, again.note(), calls.length], [official.rates, official.note(), sent]);
+});
+
+test("a history an earlier version saved stays in use: its rule is the same (P03-R1-02)", async () => {
+  const { open, bank, calls, storage } = market();
+  const series = { USD: [{ date: EARLIER, cadPer: 1.399 }, { date: DAY, cadPer: 1.405 }] };
+  const value = { series, provider: "Bank of Canada", attribution: "Source: Bank of Canada", retrievedAt: new Date(bank.now - HOUR).toISOString() };
+  storage.setItem("md.fx.v1:history:USD:2026-11-01:2026-11-17", JSON.stringify({ savedAt: bank.now - HOUR, value }));
+  const got = await open().history(["USD"], "2026-11-01", "2026-11-17");
+  assert.deepEqual([got.cached, got.series, calls.length], [true, series, 0]);
 });
 
 /* ---------------- the rates of one plan ---------------- */

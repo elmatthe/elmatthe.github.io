@@ -20,6 +20,12 @@ const HOUR = 3600000;
 // A latest fixing older than this is not used, as in fx-align.js. The banks' longest closures
 // (Easter, Christmas) last five days.
 const LATEST_MAX_AGE_DAYS = 7;
+// The name of a saved latest answer carries the version of the rule that chose its rates; raise it when
+// `latestRates` chooses differently. A page can be updated while an answer is saved, and one chosen by
+// another rule looks like any other: up to "latest:" every currency had its own last day, so two of
+// them could be of different days without anybody having looked for a common one. Histories have no
+// such version: their rule has not changed. Superseded answers are removed in ./index.js.
+const LATEST = "latest.v2:";
 const SOURCES = [
   { name: BOC_PROVIDER, attribution: BOC_ATTRIBUTION, supports: bocSupports, recent: fetchRecentCadRates, history: fetchCadHistory },
   { name: ECB_PROVIDER, attribution: ECB_ATTRIBUTION, supports: ecbSupports, recent: fetchEcbRecentCadRates, history: fetchEcbCadHistory },
@@ -111,7 +117,7 @@ export function createFxService({ fetchImpl = (...a) => globalThis.fetch(...a), 
     //   retrievedAt, cached, stale, ageMs }
     async latest(codes, { signal, useCache = true } = {}) {
       const wanted = [...new Set(codes.filter(Boolean).map(c => String(c).toUpperCase()))].filter(c => c !== "CAD").sort();
-      const key = `latest:${wanted.join(",")}`;
+      const key = `${LATEST}${wanted.join(",")}`;
       const saved = cache.get(key, { freshMs: HOUR, staleMs: 7 * 24 * HOUR });
       const hit = saved && Object.values(saved.value.cadPer).every(p => !p.date || !latestProblem(p.date)) ? saved : null;
       if (useCache && hit?.fresh) return { ...hit.value, cached: true, stale: false, ageMs: hit.ageMs };

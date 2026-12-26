@@ -192,6 +192,15 @@ is the same module or function on both platforms, compared by `test_market_data_
   used: not from a bank (the other one is asked), not from the saved copy, and no longer in a page or
   window that has been open for days, where the note asks to reload the rates. An answer that lacks a
   currency which could have been had is not saved.
+- **A saved copy of the latest rates belongs to the rule that chose them.** The browser keeps them
+  under `md.fx.v1:latest.v2:<currencies>`. Versions before this rule saved each currency's own
+  newest fixing as `md.fx.v1:latest:<currencies>`, so a copy could hold two days (GBP of the 23rd, USD
+  of the 24th). It passed for fresh for an hour, and for a week while the banks did not answer.
+  Those copies are never read and are removed when a page loads. Nothing else is: rate histories, whose
+  rule is the same, keys, prices and settings stay. The first load after an update therefore asks
+  the bank once; if no bank answers then, the rates are unavailable and can be typed. Raise the
+  number whenever the rule comes to choose other rates. The desktop programs save no exchange rate,
+  so an older version leaves them none.
 - **What a provider may answer** (`contract.js` / `contract.py` and the adapters): days that exist
   (`2026-02-30` is not one) and finite numbers above 0. A figure that is left out is missing, never
   0. An answer that names another symbol than the one asked for, is cut off, or has another shape is
@@ -472,7 +481,7 @@ bring-your-own-key provider.
 | Alpha Vantage "no data" answer | localStorage, per key | 1 h | – |
 | Alpha Vantage history | localStorage, per key, 6 years kept | 12 h | up to 7 days, labelled |
 | Alpha Vantage request count (and "limit reached") | localStorage, per key | until the UTC day ends | – |
-| Official FX latest | localStorage | 1 h | while its fixings are at most 7 days old, labelled |
+| Official FX latest (`latest.v2`, section 0.3) | localStorage | 1 h | while its fixings are at most 7 days old, labelled |
 | Official FX history | localStorage | 12 h | up to 7 days, labelled |
 
 - **Per-key isolation.** Everything fetched with a key lives under

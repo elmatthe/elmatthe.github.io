@@ -48,7 +48,9 @@ const SOURCES_KEY = "md.sources.v1"; // the visitor's ordered source list (no se
 // data, misses and request counts are never shared between keys. Alpha Vantage keeps
 // its historical prefix "md.av.v2." so earlier caches of the same key remain valid.
 const NAMESPACE = id => (id === "alphavantage" ? "md.av.v2." : `md.${id}.v2.`);
-const LEGACY_PREFIXES = ["md.av.listing.v1:", "md.av.quote.v1:", "md.av.history.v1:", "md.av.usage.v1"];
+// Saved by earlier versions and never read any more: Alpha Vantage answers from before each key had
+// its own names, and latest exchange rates chosen by an earlier rule (./fx.js, LATEST).
+const LEGACY_PREFIXES = ["md.av.listing.v1:", "md.av.quote.v1:", "md.av.history.v1:", "md.av.usage.v1", "md.fx.v1:latest:"];
 const KEY_CHANGED_MESSAGE = "Your API key changed while this request was running. Nothing fetched with the previous key was used; run it again.";
 
 // Short, non-reversible label for a key, used only to name its storage namespace.

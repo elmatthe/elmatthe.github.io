@@ -1,7 +1,8 @@
 // Browser test: what the user supplies in the Portfolio Rebalancer web app (exchange rates,
-// holdings and price files, extreme prices) and the days of the official rates, with every
-// amount checked against a value worked out here (RB-01, RB-02, RB-04, RB-07, WRB-09, MDW-03,
-// MDW-04). Prices are the user's own; the banks are mocked with fixed rates (harness.js).
+// holdings and price files, extreme prices) and the days of the official rates, also with rates
+// that an earlier version of the page saved, with every amount checked against a value worked out
+// here (RB-01, RB-02, RB-04, RB-07, WRB-09, MDW-03, MDW-04, P03-R1-02). Prices are the user's own; the
+// banks are mocked with fixed rates (harness.js).
 "use strict";
 const path = require("path");
 const fs = require("fs");
@@ -19,17 +20,19 @@ const RATES = { USD: 1.4, EUR: 1.62 }; // CAD per unit
   const problems = [];
   const outside = [];
 
-  async function open(mode, { wait = true, viewport = { width: 1440, height: 900 }, at = null } = {}) {
+  // saved: what is in the browser's storage when the page is opened the first time, { name: text }.
+  async function open(mode, { wait = true, viewport = { width: 1440, height: 900 }, at = null, saved = {} } = {}) {
     const context = await browser.newContext({ acceptDownloads: true, viewport });
     if (at) await context.clock.install({ time: at });
-    await mockMarketData(context, mode);
+    await context.addInitScript(entries => { if (!localStorage.length) for (const [k, v] of Object.entries(entries)) localStorage.setItem(k, v); }, saved);
+    const asked = await mockMarketData(context, mode);
     const page = await context.newPage();
     const net = watchNetwork(page);
     problems.push(net.errors);
     outside.push(net.external);
     await page.goto(PAGE);
     await page.waitForSelector(`#rb-app[data-ready="true"]${wait ? '[data-fx-ready="true"]' : ""}`);
-    return { context, page };
+    return { context, page, asked };
   }
   const file = (name, text) => ({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
   // Waits a few seconds at most: the check that follows says what is on the page then.
@@ -220,6 +223,40 @@ const RATES = { USD: 1.4, EUR: 1.62 }; // CAD per unit
     await page.click("#rbFxRefresh");
     await shows(page, "US$");
     check(await tile(page, "Current value") === "US$21,571.43" && (await rates(page)).EUR[1] === "Bank of Canada, 2026-11-27" && !/week old/.test(await page.locator("#rbFxNote").innerText()), `reloaded: Friday the 27th (${await tile(page, "Current value")}, ${JSON.stringify(await rates(page))})`);
+    await context.close();
+  }
+
+  /* ---------- the page was updated: rates saved by the version before (P03-R1-02) ---------- */
+  {
+    const now = Date.parse("2026-12-25T12:00:00Z");
+    // On Thursday the 24th the bank has the dollar and not the pound; on Wednesday both.
+    const [wednesday, thursday] = ["2026-12-23", "2026-12-24"];
+    const mode = { now: () => now, fxRates: { USD: day => (day === thursday ? 1.4 : 1.3), GBP: day => (day === thursday ? null : 1.8) } };
+    // What the published version saved a second ago, in its format and under its name: the last day of each currency.
+    const last = { AUD: 0.98, CHF: 1.6, CNY: 0.21, EUR: 1.62, HKD: 0.18, JPY: 0.0089, USD: 1.4 };
+    const points = { CAD: { date: null, cadPer: 1 }, ...Object.fromEntries(Object.entries(last).map(([code, cadPer]) => [code, { date: thursday, cadPer }])), GBP: { date: wednesday, cadPer: 1.8 } };
+    const value = { cadPer: points, provider: "Bank of Canada", attribution: "Source: Bank of Canada daily average exchange rates (indicative, published once per business day).", retrievedAt: new Date(now - 1000).toISOString(), failures: [] };
+    const old = "md.fx.v1:latest:AUD,CHF,CNY,EUR,GBP,HKD,JPY,USD";
+    const history = { "md.fx.v1:history:USD:2026-12-01:2026-12-24": JSON.stringify({ savedAt: now - 1000, value: { series: { USD: [{ date: thursday, cadPer: 1.4 }] }, provider: "Bank of Canada", attribution: "", retrievedAt: value.retrievedAt } }) };
+    const { context, page, asked } = await open(mode, { at: now, saved: { [old]: JSON.stringify({ savedAt: now - 1000, value }), ...history, "another-tool": "kept" } });
+    await page.selectOption("#rbReporting", "USD");
+    await hold(page, [["USX", 100, 50, 100, "USD"], ["GBX", 100, 50, 100, "GBP"]]);
+    await page.fill("#rbBudget", "1000");
+    await page.click("#rbRun");
+    await page.click("#rbFxPanel > summary");
+    // Wednesday's rates: 10,000 + 18,000 / 1.30. Wednesday's pound over Thursday's dollar would give 22,857.14.
+    const shown = async () => [await tile(page, "Current value"), ...(await rates(page)).GBP, await page.locator("#rbFxNote").innerText()];
+    const first = await shown();
+    check(first[0] === "US$23,846.15" && first[1] === "1.38462" && first[2] === `Bank of Canada, ${wednesday}`, `rates of two days saved by the version before are not used: the first load has one day for both (${first.slice(0, 3).join(", ")})`);
+    check(asked.boc === 1 && !/different days|no recent day/.test(first[3]), `the bank was asked once and nothing else is claimed (${asked.boc} requests; ${first[3].slice(-90)})`);
+    await Promise.all([page.waitForResponse(/bankofcanada/), page.click("#rbFxRefresh")]);
+    await page.waitForTimeout(300);
+    check(JSON.stringify(await shown()) === JSON.stringify(first) && asked.boc === 2, `Reload official rates changes nothing (${(await shown()).slice(0, 3).join(", ")}, ${asked.boc} requests)`);
+    const names = await page.evaluate(() => Object.keys(localStorage));
+    check(!names.includes(old) && [...Object.keys(history), "another-tool"].every(k => names.includes(k)), `only the replaced answer is gone from the browser (${names.join(" ")})`);
+    await page.reload();
+    await page.waitForSelector('#rb-app[data-ready="true"][data-fx-ready="true"]');
+    check(asked.boc === 2, `opened again within the hour: the rates just saved, no request (${asked.boc})`);
     await context.close();
   }
 
