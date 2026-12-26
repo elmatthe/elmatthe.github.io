@@ -1,11 +1,10 @@
 # The three programs for the Mac, from their ZIPs, on GitHub's own Macs (Apple silicon).
-# By hand only. It is not one of the seven checks of ci.yml, and no pull request and no push to
-# another branch starts it:
+# By hand only: no push and no pull request starts it, and it is not one of the seven checks of ci.yml.
 #
 #   gh workflow run macos-check.yml --ref <branch>
 #
-# GitHub takes that command only for a workflow that it knows from the default branch or from an
-# earlier run. For the first run, a push to the candidate's branch that changes THIS FILE starts it.
+# GitHub takes that command once it knows the workflow, from the default branch or from an earlier run.
+# Its Macs can be in short supply: a job that finds none within 15 minutes ends as "cancelled".
 #
 # What it shows: setup, windows, figures and files on a real Mac desktop, worked from inside the
 # program. What it cannot show: what a person sees and can reach, Finder, Gatekeeper and the warning
@@ -17,9 +16,6 @@ name: macOS check (by hand)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [fix/pre-ui-functional-remediation]
-    paths: [.github/workflows/macos-check.yml]
 
 permissions:
   contents: read
@@ -60,7 +56,7 @@ jobs:
           {
             sw_vers
             echo "Processor: $(uname -m), $(sysctl -n machdep.cpu.brand_string)"
-            echo "Image: $ImageOS $ImageVersion; commit $(git rev-parse HEAD)"
+            echo "Image: $ImageOS $ImageVersion; Gatekeeper: $(spctl --status 2>&1 | head -1); commit $(git rev-parse HEAD)"
             echo "Pythons: $(cd "$FRAMEWORK/Versions" && echo 3.*); Homebrew: $(brew list --formula | grep -E '^python' | xargs)"
           } | tee "$WORK/mac.txt" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$(uname -m)" = arm64
