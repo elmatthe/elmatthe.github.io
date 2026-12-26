@@ -4,6 +4,9 @@
     python _tools/build_project_zips.py          # (re)build the ZIPs in projects/
     python _tools/build_project_zips.py --check  # exit 1 if a ZIP differs from a fresh build
 
+The size each project page shows (zip_size in _data/tool_projects.yml) is written with the ZIP
+and checked with it.
+
 Each ZIP holds one top-level folder with only what a user needs: the launcher(s),
 scripts/ (including bootstrap.py and pinned requirements.txt), config defaults, the
 README and required data files. Tests, developer notes, caches, virtual environments,
@@ -23,6 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECTS = ROOT / "projects"
+SITE_DATA = ROOT / "_data" / "tool_projects.yml"
 FIXED_TIME = (2026, 9, 28, 0, 0, 0)
 
 # Never packaged, whatever a spec includes.
@@ -161,6 +165,21 @@ def human_size(size: int) -> str:
     return f"{size / 1024:.0f} KB" if size < 1024 * 1024 else f"{size / (1024 * 1024):.1f} MB"
 
 
+def _size_line(zip_name: str) -> re.Pattern[str]:
+    return re.compile(rf"(^ *zip_name: {re.escape(zip_name)}\r?\n *zip_size: )([^\r\n]*)", re.M)
+
+
+def shown_size(zip_name: str) -> str | None:
+    """The size the project page shows for this download."""
+    match = _size_line(zip_name).search(SITE_DATA.read_bytes().decode("utf-8"))
+    return match[2] if match else None
+
+
+def write_size(zip_name: str, size: str) -> None:
+    text = SITE_DATA.read_bytes().decode("utf-8")
+    SITE_DATA.write_bytes(_size_line(zip_name).sub(lambda m: m[1] + size, text).encode("utf-8"))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="verify only; do not write")
@@ -179,17 +198,22 @@ def main() -> int:
             failed = True
             continue
         target = PROJECTS / spec.zip_name
+        size, shown = human_size(len(data)), shown_size(spec.zip_name)
         if args.check:
             if not target.is_file() or target.read_bytes() != data:
                 print(f"{spec.zip_name}: stale (run _tools/build_project_zips.py)")
                 failed = True
+            elif shown != size:
+                print(f"{spec.zip_name}: the site shows {shown}, the file has {size} (run _tools/build_project_zips.py)")
+                failed = True
             else:
-                print(f"{spec.zip_name}: current ({human_size(len(data))})")
+                print(f"{spec.zip_name}: current ({size})")
             continue
         target.write_bytes(data)
+        write_size(spec.zip_name, size)
         with zipfile.ZipFile(target) as archive:
             count = len(archive.namelist())
-        print(f"{spec.zip_name}: {count} files, {human_size(len(data))}")
+        print(f"{spec.zip_name}: {count} files, {size}")
     return 1 if failed else 0
 
 
