@@ -7,7 +7,7 @@ pandas==3.0.3        # price and return tables
 numpy==2.4.6         # return and risk mathematics
 matplotlib==3.10.9   # charts in the window and in the exports
 openpyxl==3.1.5      # the Excel export
-Pillow==12.2.0       # chart images
+Pillow==13.0.0       # chart images
 scipy==1.17.1        # regression statistics
 tzdata==2026.6       # time zones of the exchanges on Windows, which has no database of its own
 

@@ -1,5 +1,10 @@
 # Stock Comparison & Analytics Tool - Changelog
 
+## Unreleased — 2026-12-26 (image library)
+- **Desktop: Pillow 13.0.0 instead of 12.2.0.** It writes and converts the chart pictures; the newer version closes known
+  security holes. A program that is already set up gets it at its next start, once, over the Internet. Figures, charts
+  and exports are the same.
+
 ## Unreleased — 2026-12-25 (where periods start and end; web and desktop)
 - **Website: a horizon is measured from the last close on or before its first day**, as published one-year and
   year-to-date returns are, and YTD from the last close of the year before. It began with the first close *after* that

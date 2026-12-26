@@ -38,6 +38,8 @@ version numbers, no tag or release).
   results, and it is listed with its reason.
 - **A split needs evidence.** Ordinary weekly and monthly moves, and prices already adjusted for
   splits, are no longer taken for a split.
+- **Desktop: a newer image library** (Pillow 13.0.0) closes known security holes of the one before.
+  Figures, charts and exports are the same.
 - **An unfinished day is not a close**, also when a saved copy is read after midnight.
 - **Price files:** `"12,50"` was read as 1250. A number that could be read two ways, or a row with
   more cells than the header, is refused with its line, as in the desktop tool.

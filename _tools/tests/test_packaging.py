@@ -88,6 +88,20 @@ def test_a_download_installs_no_test_tools(key):
     assert "pytest" not in read(key, "scripts/bootstrap.py"), "the health check must not need it either"
 
 
+def test_the_programs_pin_one_version_of_a_package():
+    """A package that is raised in one program and forgotten in another stays in a download with the
+    faults that were the reason to raise it (Pillow 12.2.0 in Stock, 13.0.0 in Monte Carlo). CPI is
+    left out: its requirements belong to its own repository."""
+    pins: dict[str, dict[str, str]] = {}
+    for key in (key for key in TOOLS if key != "cpi"):
+        for line in read(key, "scripts/requirements.txt").splitlines():
+            if "==" in line:
+                name, version = line.split("#")[0].split("==")
+                pins.setdefault(re.sub(r"[-_.]+", "-", name.strip()).lower(), {})[key] = version.strip()
+    assert pins["openpyxl"].keys() == {"monte-carlo", "rebalancer", "stock"}, "the lists were read"
+    assert {name: by for name, by in pins.items() if len(set(by.values())) > 1} == {}
+
+
 CREATED_LATER = re.compile(r"^(\.venv|files/(runtime|temp|test-logs|exports|plots|website-assets)|config\.toml|files/config\.json)(/|$)")
 
 
