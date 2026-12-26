@@ -122,7 +122,7 @@ function init() {
   }
   const hideNotice = node => { node.hidden = true; node.replaceChildren(); };
   const describeError = error => (error instanceof DataError || error instanceof SymbolError || error?.kind)
-    ? error.message : "Unexpected error. Please try again.";
+    ? [error.message, error.retryAfterMs > 0 && error.hint].filter(Boolean).join(" ") : "Unexpected error. Please try again.";
 
   /* ================= theme ================= */
   const THEME_KEY = "sdd.theme";
@@ -595,7 +595,7 @@ function init() {
           title: allNetwork ? "Prices could not be retrieved." : "The comparison could not be completed.",
           items: failures.map(f => f.message),
           actions: [
-            { label: "Retry", onClick: () => runComparison(), secondary: false },
+            { label: "Retry", onClick: async () => { await recheckGateway(); runComparison(); }, secondary: false },
             { label: "Use offline demo", onClick: useOfflineDemo },
           ],
         });
@@ -959,7 +959,7 @@ function init() {
       showNotice(notice, {
         title: error.definitive ? "No data for this ticker." : configure ? "No market-data source is available." : "Prices could not be retrieved.",
         items: [describeError(error)],
-        actions: configure ? [{ label: "Open Settings", onClick: openSettings, secondary: false }] : error.definitive ? [] : [{ label: "Retry", onClick: () => loadSnapshot(symbol), secondary: false }],
+        actions: configure ? [{ label: "Open Settings", onClick: openSettings, secondary: false }] : error.definitive ? [] : [{ label: "Retry", onClick: async () => { await recheckGateway(); loadSnapshot(symbol); }, secondary: false }],
       });
       return null;
     } finally {
@@ -1087,6 +1087,8 @@ function init() {
     renderDataStatus();
     syncSource();
   };
+  // While the last check found the gateway unreachable, trying again starts with a new check.
+  const recheckGateway = async () => { if (md.keyless.status().state === "unreachable") { await md.keyless.check({ force: true }); onFreeChecked(); } };
   $("sddFreeRecheck").addEventListener("click", () => md.keyless.check({ force: true }).then(onFreeChecked));
   md.keyless.check().then(onFreeChecked);
   if (!CHART_AVAILABLE) setStatus($("sddCompareStatus"), "The chart library did not load; reload the page. Tables and metrics still work.", "warn");

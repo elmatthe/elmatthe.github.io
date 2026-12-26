@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 
+from .contract import is_iso_day, positive
 from .errors import DataError
 
 AV_PROVIDER = "Alpha Vantage"
@@ -106,50 +107,56 @@ def currency_from_search(raw: object) -> tuple[str | None, float, str | None]:
 
 def pick_listing(body: dict, av_symbol: str) -> dict | None:
     """The SYMBOL_SEARCH match for exactly av_symbol, or None."""
-    for m in body.get("bestMatches") or []:
-        if str(m.get("1. symbol", "")).upper() == av_symbol.upper():
+    matches = body.get("bestMatches")
+    for m in matches if isinstance(matches, list) else []:
+        if isinstance(m, dict) and str(m.get("1. symbol", "")).upper() == av_symbol.upper():
             currency, scale, raw = currency_from_search(m.get("8. currency"))
             return {"avSymbol": av_symbol, "name": str(m.get("2. name") or "")[:120] or None, "region": m.get("4. region"),
                     "currency": currency, "unitScale": scale, "rawCurrency": raw}
     return None
 
 
-def parse_global_quote(body: dict, symbol: str) -> tuple[float, str | None]:
-    """(raw price, trading date) from a GLOBAL_QUOTE body."""
+def _check_symbol(said: object, asked: str, symbol: str) -> None:
+    """An answer that names another symbol than the one asked for is not used. Class shares may come
+    back with the other separator (BRK-B for BRK.B)."""
+    def plain(text: object) -> str:
+        return str(text or "").strip().upper().replace("-", ".").replace("/", ".")
+    if plain(said) and plain(said) != plain(asked):
+        raise DataError(f"{symbol}: Alpha Vantage answered for {str(said)[:20]} instead of {asked}. It was not used.", kind="ambiguous", definitive=True, provider=AV_PROVIDER)
+
+
+def parse_global_quote(body: dict, symbol: str, av_symbol: str) -> tuple[float, str | None]:
+    """(raw price, trading date) from a GLOBAL_QUOTE body for `av_symbol`, shown to the user as `symbol`."""
     q = body.get("Global Quote")
     if not isinstance(q, dict) or not q:
         raise DataError(f"{symbol}: Alpha Vantage returned no quote for this symbol.", kind="not_found", definitive=True, provider=AV_PROVIDER)
-    try:
-        price = float(str(q.get("05. price", "")).replace("%", ""))
-    except ValueError:
-        price = float("nan")
-    day = str(q.get("07. latest trading day") or "")
-    if not (price > 0) or price != price or price == float("inf"):
+    _check_symbol(q.get("01. symbol"), av_symbol, symbol)
+    price, day = positive(q.get("05. price")), q.get("07. latest trading day")
+    if price is None:
         raise DataError(f"{symbol}: Alpha Vantage returned no valid price.", kind="invalid", provider=AV_PROVIDER)
-    return price, day if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) else None
+    return price, day if is_iso_day(day) else None
 
 
-def parse_series(body: dict, symbol: str, kind: str, unit_scale: float = 1.0) -> list[tuple[str, float | None, float | None]]:
+def parse_series(body: dict, symbol: str, av_symbol: str, kind: str, unit_scale: float = 1.0) -> list[tuple[str, float | None, float | None]]:
     """[(YYYY-MM-DD, close, adjusted close)] ascending, from TIME_SERIES_DAILY or WEEKLY_ADJUSTED."""
     key = "Weekly Adjusted Time Series" if kind == "weekly" else "Time Series (Daily)"
     series = body.get(key)
     if not isinstance(series, dict):
         raise DataError(f"{symbol}: Alpha Vantage returned no price history.", kind="not_found", definitive=True, provider=AV_PROVIDER)
+    meta = body.get("Meta Data")
+    _check_symbol(meta.get("2. Symbol") if isinstance(meta, dict) else None, av_symbol, symbol)
 
-    def positive(v: object) -> float | None:
-        try:
-            n = float(v)  # type: ignore[arg-type]
-        except (TypeError, ValueError):
-            return None
-        return n * unit_scale if n > 0 and n != float("inf") else None
+    def scaled(v: object) -> float | None:
+        n = positive(v)
+        return n * unit_scale if n is not None else None
 
     out = []
     for day in sorted(series):
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
-            continue
         row = series[day]
-        close = positive(row.get("4. close"))
-        adj = positive(row.get("5. adjusted close")) if kind == "weekly" else None
+        if not is_iso_day(day) or not isinstance(row, dict):
+            continue
+        close = scaled(row.get("4. close"))
+        adj = scaled(row.get("5. adjusted close")) if kind == "weekly" else None
         if close is not None or adj is not None:
             out.append((day, close, adj))
     return out

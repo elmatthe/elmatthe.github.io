@@ -162,11 +162,19 @@ export const PROVIDER_IDS = Object.keys(PROVIDERS);
 export const providerAvailable = (id, platform = "browser") => PROVIDERS[id]?.status[platform] === "enabled";
 export const providersFor = (platform = "browser") => PROVIDER_IDS.filter(id => providerAvailable(id, platform));
 
+// A plan limit the visitor or a saved setting gives, as a whole number of at least 1 (0 would make
+// the spacing between requests endless); null when it is no usable number.
+export function planLimit(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 && n <= 1e9 ? Math.max(1, Math.floor(n)) : null;
+}
+
 export function planOf(id, planId, overrides = {}) {
   const provider = PROVIDERS[id];
   const plan = provider.plans.find(p => p.id === planId) || provider.plans[0];
   const limits = { ...plan.limits };
-  if (plan.editable && Number.isFinite(Number(overrides.limit)) && Number(overrides.limit) > 0) limits[plan.editable] = Math.floor(Number(overrides.limit));
+  const limit = planLimit(overrides.limit);
+  if (plan.editable && limit !== null) limits[plan.editable] = limit;
   const pacing = { ...plan.pacing };
   if (plan.editable === "perMinute") { pacing.perMinute = Math.max(1, Math.floor(limits.perMinute * 0.95)); pacing.minSpacingMs = Math.max(pacing.minSpacingMs || 0, Math.ceil(60000 / limits.perMinute)); }
   return { ...plan, limits, pacing, international: plan.international === "optional" ? Boolean(overrides.international) : Boolean(plan.international) };

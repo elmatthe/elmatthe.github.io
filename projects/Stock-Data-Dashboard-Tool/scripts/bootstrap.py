@@ -66,6 +66,7 @@ PROGRAM_FILES: tuple[str, ...] = (
     'scripts/market_data/adapters.py',
     'scripts/market_data/alphavantage.py',
     'scripts/market_data/catalog.py',
+    'scripts/market_data/contract.py',
     'scripts/market_data/errors.py',
     'scripts/market_data/freshness.py',
     'scripts/market_data/fx.py',

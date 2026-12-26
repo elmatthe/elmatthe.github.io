@@ -32,7 +32,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from . import alphavantage as av
 from .adapters import ADAPTERS, normalize_currency
 from . import sources as src
-from .catalog import PROVIDER_IDS, PROVIDERS, is_us_venue, key_valid, plan_of, provider_available
+from .catalog import PROVIDER_IDS, PROVIDERS, is_us_venue, key_valid, plan_limit, plan_of, provider_available
 from .errors import DataError
 from .fx import latest_cad_rates
 from .gateway import GATEWAY_ID, GATEWAY_NAME, GATEWAY_VIA, GatewayClient, configured_gateway_url
@@ -100,14 +100,16 @@ def default_http(url: str, headers: dict, timeout: float = 15.0) -> tuple[int, s
     """GET url -> (status, text). Network failures become DataError(kind="network")."""
     req = urlrequest.Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT, **headers})
     try:
-        with _opener().open(req, timeout=timeout) as res:
-            data = res.read(MAX_BYTES + 1)
-            if len(data) > MAX_BYTES:
-                raise DataError("response too large", kind="too_large")
-            return res.status, data.decode("utf-8", "replace")
-    except urlerror.HTTPError as e:
-        return e.code, e.read(MAX_BYTES).decode("utf-8", "replace")
-    except (OSError, ValueError, HTTPException) as e:  # ValueError: a redirect to an unreadable address
+        try:
+            with _opener().open(req, timeout=timeout) as res:
+                data = res.read(MAX_BYTES + 1)
+                if len(data) > MAX_BYTES:
+                    raise DataError("response too large", kind="too_large")
+                return res.status, data.decode("utf-8", "replace")
+        except urlerror.HTTPError as e:
+            return e.code, e.read(MAX_BYTES).decode("utf-8", "replace")
+    # HTTPException: an answer cut off or no HTTP at all; ValueError: a redirect to an unreadable address.
+    except (OSError, ValueError, HTTPException) as e:
         raise DataError(f"network error ({type(e).__name__})", kind="network") from None
 
 
@@ -176,7 +178,8 @@ class MarketData:
         self.sessions: dict[str, _Session] = {}
         self.prefs: dict = {"plans": {}}
         self.priority: dict = {"order": [], "enabled": {}}
-        self.notes: list[str] = []  # explanations of list changes the UI has not shown yet
+        self.notes: list[str] = []  # explanations of list changes and saved files the UI has not shown yet
+        self._unread: set[str] = set()  # saved files that could not be read (whole): put aside before they are written
         self.gateway = GatewayClient(configured_gateway_url() if gateway_url is None else gateway_url, self.http, now=now, sleep=sleep,
                                      runtime_dir=self.runtime, spacing_s=0 if pacing_override_ms == 0 else 0.35, clock=clock)
         self._load()
@@ -185,26 +188,42 @@ class MarketData:
     def _path(self, name: str) -> Path | None:
         return self.runtime / name if self.runtime else None
 
+    def _read_saved(self, name: str, consequence: str) -> dict:
+        """The object in a saved file, {} when there is none. A file that cannot be read is reported and
+        left as it is: it may only be locked. _write_saved puts it aside before writing a new one."""
+        path = self._path(name)
+        if not path or not path.exists():
+            return {}
+        try:
+            data = json.loads(path.read_bytes())  # UTF-8, also with the mark editors add, or UTF-16
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError, RecursionError):
+            pass
+        self._unread.add(name)
+        self.notes.append(f"{name} could not be read (it is damaged, or another program has it open). {consequence} The file is kept.")
+        return {}
+
     def _load(self) -> None:
-        for name, target in (("market-data-settings.json", "prefs"), ("keys.json", "keys")):
-            path = self._path(name)
-            if not path or not path.exists():
-                continue
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if target == "prefs" and isinstance(data, dict):
-                if isinstance(data.get("plans"), dict):
-                    self.prefs["plans"] = data["plans"]
-                if isinstance(data.get("sources"), dict):
-                    self.prefs["sources"] = data["sources"]
-                elif "routing" in data or "fallback" in data:
-                    self.prefs["legacy"] = {"routing": data.get("routing"), "fallback": data.get("fallback")}
-            if target == "keys" and isinstance(data, dict):
-                for pid, entry in data.items():
-                    if pid in PROVIDERS and provider_available(pid, self.platform) and isinstance(entry, dict) and key_valid(pid, entry.get("key")):
-                        self.keys[pid] = {"key": entry["key"].strip(), "secret": entry.get("secret"), "persistence": "local"}
+        data = self._read_saved("market-data-settings.json", "Your saved source order and plans are not used.")
+        if isinstance(data.get("plans"), dict):
+            self.prefs["plans"] = {pid: plan for pid, plan in data["plans"].items() if isinstance(plan, dict)}
+        if isinstance(data.get("sources"), dict):
+            self.prefs["sources"] = data["sources"]
+        elif "routing" in data or "fallback" in data:
+            self.prefs["legacy"] = {"routing": data.get("routing"), "fallback": data.get("fallback")}
+        unused = []  # what is wrong, never the entry itself: it can hold a key
+        for pid, entry in self._read_saved("keys.json", "Your saved API keys are not used; enter them again.").items():
+            name = PROVIDERS.get(pid, {}).get("name", "an unknown provider")
+            if not provider_available(pid, self.platform):
+                unused.append(f"{name} (not offered here)")
+            elif not isinstance(entry, dict) or not key_valid(pid, entry.get("key")) or (pid == "alpaca" and not str(entry.get("secret") or "").strip()):
+                unused.append(f"{name} (not a complete key)")
+            else:
+                self.keys[pid] = {"key": entry["key"].strip(), "secret": entry.get("secret"), "persistence": "local"}
+        if unused:
+            self._unread.add("keys.json")
+            self.notes.append(f"Not used from keys.json: {', '.join(unused)}. The file is kept.")
         # The source list: as saved, or built once from the previous routing choice.
         legacy = self.prefs.pop("legacy", None)
         saved = self.prefs.get("sources")
@@ -216,33 +235,54 @@ class MarketData:
             built = src.normalize_priority(None, self.platform, self.configured())
         self.priority = {"order": built["order"], "enabled": built["enabled"]}
         self.notes.extend(built["notes"])
-        if legacy or built["notes"] or (isinstance(saved, dict) and (saved.get("order") != self.priority["order"] or saved.get("enabled") != self.priority["enabled"])):
+        # Not while a file could not be read: a source without its key is not the user's choice.
+        if not self._unread and (legacy or built["notes"] or (isinstance(saved, dict) and (saved.get("order") != self.priority["order"] or saved.get("enabled") != self.priority["enabled"]))):
             self._save_prefs()
 
-    def _save_prefs(self) -> None:
-        path = self._path("market-data-settings.json")
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            data = {"plans": self.prefs.get("plans", {}), "sources": {"v": 1, **self.priority}}
-            path.write_text(json.dumps(data, indent=1), encoding="utf-8")
-
-    def _save_keys(self) -> None:
-        path = self._path("keys.json")
+    def _write_saved(self, name: str, text: str | None, private: bool = False) -> bool:
+        """Replaces a saved file as a whole (None removes it), so an interrupted save leaves the previous
+        one. False, with a note, when that is not possible. `private`: readable by its owner only,
+        where the system supports it."""
+        path = self._path(name)
         if not path:
-            return
-        remembered = {pid: {"key": e["key"], **({"secret": e["secret"]} if e.get("secret") else {})} for pid, e in self.keys.items() if e["persistence"] == "local"}
-        if not remembered:
+            return True
+        new = path.with_name(f"{name}.new")
+        try:
+            if name in self._unread and path.exists():
+                number = 1
+                while (kept := path.with_name(f"{path.stem}.damaged-{number}{path.suffix}")).exists():
+                    number += 1
+                os.replace(path, kept)
+                self.notes.append(f"The {name} that could not be read is now {kept.name}.")
+            self._unread.discard(name)
+            if text is None:
+                path.unlink(missing_ok=True)
+                return True
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o666), "w", encoding="utf-8") as f:
+                f.write(text)
+            for wait in (0.05, 0.2, None):
+                try:
+                    os.replace(new, path)
+                    return True
+                except PermissionError:  # Windows: a virus scanner or the other tool has it open for a moment
+                    if wait is None:
+                        raise
+                    time.sleep(wait)
+        except OSError as error:
             try:
-                path.unlink()
+                new.unlink(missing_ok=True)
             except OSError:
                 pass
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(remembered), encoding="utf-8")
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+            self.notes.append(f"{name} could not be {'removed' if text is None else 'saved'} ({error.strerror or type(error).__name__}).")
+        return False
+
+    def _save_prefs(self) -> None:
+        self._write_saved("market-data-settings.json", json.dumps({"plans": self.prefs.get("plans", {}), "sources": {"v": 1, **self.priority}}, indent=1))
+
+    def _save_keys(self) -> bool:
+        remembered = {pid: {"key": e["key"], **({"secret": e["secret"]} if e.get("secret") else {})} for pid, e in self.keys.items() if e["persistence"] == "local"}
+        return self._write_saved("keys.json", json.dumps(remembered) if remembered else None, private=True)
 
     # ------------------------------------------------------------ keys, plans, routing
     def plan_for(self, pid: str) -> dict:
@@ -268,7 +308,8 @@ class MarketData:
                     if path and path.exists():
                         path.unlink()
             self._retire(pid)
-            self._save_keys()
+            if not self._save_keys() and remember and pid in self.keys:
+                self.keys[pid]["persistence"] = "session"
             # A new key switches the provider on where it stands in the list (never at the
             # top); a removed key switches it off and keeps its place.
             if bool(key) != had_key:
@@ -286,8 +327,14 @@ class MarketData:
         self.priority = {"order": fixed["order"], "enabled": fixed["enabled"]}
         self.notes.extend(fixed["notes"])
         self._save_prefs()
+        for kept in self.runtime.glob("keys.damaged-*.json") if self.runtime else ():
+            try:
+                kept.unlink()
+            except OSError as error:
+                self.notes.append(f"{kept.name} could not be removed ({error.strerror or type(error).__name__}).")
 
     def set_plan(self, pid: str, plan_id: str, limit: float | None = None, international: bool = False) -> dict:
+        limit = plan_limit(limit)
         with self.lock:
             self.prefs["plans"][pid] = {"id": plan_id, **({"limit": limit} if limit else {}), **({"international": True} if international else {})}
             self._save_prefs()
@@ -315,7 +362,7 @@ class MarketData:
         if lim:
             when = dt.datetime.fromtimestamp(lim["at"] / 1000, dt.timezone.utc).strftime("%H:%M")
             period = "month" if lim["scope"] == "monthly" else "day"
-            return {"available": False, "code": "rate_limited", "short": f"{lim['scope']} limit reached",
+            return {"available": False, "code": "rate_limited", "short": f"{lim['scope']} limit reached", "temporary": {"kind": "rate_limited", "quotaScope": lim["scope"], "retryAfterMs": None},
                     "reason": f"reported its {lim['scope']} limit at {when} UTC; nothing more is sent until the {period} ends (UTC) unless you choose \"Check again\""}
         return {"available": True, "code": None, "reason": None}
 
@@ -545,7 +592,8 @@ class MarketData:
             "currencyVerified": cur["verified"], "currencyEvidence": cur["evidence"], "notes": [n for n in (cur["note"], raw.get("delayNote")) if n],
         }
 
-    def price_with(self, pid: str, identity: dict, use_cache: bool = True, cancelled: Callable[[], bool] = lambda: False) -> dict:
+    def price_with(self, pid: str, identity: dict, use_cache: bool = True, cancelled: Callable[[], bool] = lambda: False, probe: bool = False) -> dict:
+        """One source's latest price. `probe` ("Check again") asks although a limit or a rejected key is on record."""
         if pid == GATEWAY_ID:
             return self._price_gateway(identity, use_cache, cancelled)
         name = PROVIDERS[pid]["name"]
@@ -562,7 +610,7 @@ class MarketData:
         hit = s.quotes.get(cache_key)
         if use_cache and hit and self.now() - hit[0] <= QUOTE_FRESH_S.get(hit[1]["priceType"], 600):
             return {**hit[1], "cacheStatus": "cached"}
-        if pid != "alphavantage" and s.usage.limit:
+        if pid != "alphavantage" and s.usage.limit and not probe:
             raise self._limit_error(s)
         try:
             listing = None
@@ -573,13 +621,13 @@ class MarketData:
                     listing = self._av_listing(s, symbol, cancelled)
                     if not listing:
                         raise DataError(f"Alpha Vantage's symbol search does not list {symbol}.", kind="not_found", definitive=True, provider=name)
-                price, day = av.parse_global_quote(self._av_call(s, {"function": "GLOBAL_QUOTE", "symbol": symbol}, identity["displayTicker"], cancelled), identity["displayTicker"])
+                price, day = av.parse_global_quote(self._av_call(s, {"function": "GLOBAL_QUOTE", "symbol": symbol}, identity["displayTicker"], cancelled), identity["displayTicker"], symbol)
                 raw = {"rawPrice": price, "rawCurrency": None, "currency": None, "unitScale": 1.0, "tradingDate": day, "asOf": None, "priceType": "latest_trading_day"}
             else:
                 adapter = ADAPTERS[pid]
                 url, headers = adapter.request(symbol, s.key, secret=s.secret or "", feed=s.plan.get("feed") or "iex")
                 for attempt in range(4):
-                    status, text = self._send(s, url, headers, cancelled)
+                    status, text = self._send(s, url, headers, cancelled, probe=probe)
                     try:
                         if status != 200:
                             raise adapter.classify(status, text)
@@ -615,6 +663,7 @@ class MarketData:
             if not quote["nativePriceMajorUnits"] > 0:
                 raise DataError(f"{name} returned an invalid price for {symbol}.", kind="invalid", provider=name)
             s.quotes[cache_key] = (self.now(), quote)
+            s.misses.pop(cache_key, None)  # an earlier "no data" for this listing no longer holds
             return quote
         except DataError as error:
             if error.definitive and error.kind in ("not_found", "ambiguous", "currency_mismatch"):
@@ -640,7 +689,10 @@ class MarketData:
         reasons = [f"{a['provider']}: {src.short_failure(a)}" for a in attempts] + src.describe_skipped(plan["skipped"], short=True)
         any_available = self.has_price_source(op)
         kinds = [a["kind"] for a in attempts]
-        if not plan["candidates"]:
+        waiting = None if plan["candidates"] else src.temporary_gap(plan["skipped"])  # nothing to ask now, but later
+        if waiting:
+            kind = waiting["kind"]
+        elif not plan["candidates"]:
             kind = "not_covered" if any_available or any(x["code"] == "not_covered" for x in plan["skipped"]) else "not_configured"
         elif "auth" in kinds:
             kind = "auth"
@@ -652,10 +704,11 @@ class MarketData:
             kind = kinds[-1] if kinds else "unavailable"
         head = "No source in your list could give" if plan["candidates"] else "No source in your list can give"
         error = DataError(f"{head} {label}{' (' + '; '.join(reasons) + ')' if reasons else ''}.", kind=kind,
-                          definitive=not plan["candidates"] or all(k in ("not_found", "not_covered", "ambiguous", "currency_mismatch") for k in kinds),
-                          instrument=identity.get("canonicalId"), quota_scope=next((a["quotaScope"] for a in attempts if a["kind"] == "rate_limited"), None),
+                          definitive=not waiting and (not plan["candidates"] or all(k in ("not_found", "not_covered", "ambiguous", "currency_mismatch") for k in kinds)),
+                          instrument=identity.get("canonicalId"), quota_scope=waiting["quotaScope"] if waiting else next((a["quotaScope"] for a in attempts if a["kind"] == "rate_limited"), None),
+                          retry_after_ms=waiting["retryAfterMs"] if waiting else None,
                           provider=attempts[0]["provider"] if len(attempts) == 1 else None,
-                          hint="Use your own price, or add or reorder sources." if plan["candidates"] else
+                          hint=waiting["hint"] if waiting else "Use your own price, or add or reorder sources." if plan["candidates"] else
                           "Add a source that covers this market, or use your own price." if any_available else "Switch on Yahoo Finance or add your own key, or use your own price.")
         error.attempts, error.skipped = attempts, plan["skipped"]
         raise error
@@ -683,9 +736,9 @@ class MarketData:
             if pid == "alphavantage":
                 self._av_call(s, {"function": "GLOBAL_QUOTE", "symbol": "IBM"}, "IBM", lambda: False, probe=True)
             else:
-                s.usage.clear_limit()
+                self.price_with(pid, self.resolve("AAPL"), use_cache=False, probe=True)
+                s.usage.clear_limit()  # only now: after a failed check the provider's own word still stands
                 s.rejected = False
-                self.price_with(pid, self.resolve("AAPL"), use_cache=False)
             return {"ok": True, "message": f"{PROVIDERS[pid]['name']} answered normally."}
         except DataError as error:
             return {"ok": False, "message": error.message, "notice": error.notice, "kind": error.kind, "quotaScope": error.quota_scope}

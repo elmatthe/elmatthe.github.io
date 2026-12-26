@@ -32,7 +32,7 @@ from market_data.catalog import PROVIDERS, providers_for
 from market_data.errors import DataError
 from market_data.freshness import freshness_of
 from market_data.service import MarketData
-from market_data.sources import describe_skipped, short_failure, source_name
+from market_data.sources import describe_skipped, short_failure, source_name, temporary_gap
 from market_data.sources_tk import SourceListDialog, order_summary
 from portfolio_rebalancer import core
 from portfolio_rebalancer.export import write_csv_export, write_excel_export, write_holdings_csv
@@ -85,7 +85,8 @@ class RebalancerApp:
         self._poll()
         self.pool.submit(self._load_fx, STARTUP_FX, "CAD")
         self.pool.submit(self._check_gateway)
-        self._status("Ready. Enter your holdings, or load the sample portfolio.")
+        notes = " ".join(self.md.take_notes())  # saved keys or choices that could not be read
+        self._status(notes or "Ready. Enter your holdings, or load the sample portfolio.", "warn" if notes else "")
 
     @property
     def fx(self) -> dict[str, dict]:
@@ -353,7 +354,9 @@ class RebalancerApp:
         if not route["candidates"]:
             reasons = "; ".join(describe_skipped(route["skipped"]))
             available = self.md.has_price_source()
-            row.apply_error(token, {"kind": "not_covered" if available else "not_configured",
+            waiting = temporary_gap(route["skipped"])
+            row.apply_error(token, {"kind": waiting["kind"], "quotaScope": waiting["quotaScope"], "message": f"No source in your list can be asked right now ({reasons}). {waiting['hint']}"} if waiting else
+                            {"kind": "not_covered" if available else "not_configured",
                                     "message": f"Not covered by the sources switched on in your list ({reasons})." if available else f"No source in your list is available ({reasons or 'none switched on'}). Open Sources… or API keys…, or use My price."})
             self._paint_row(row)
             self._after_change()
@@ -688,10 +691,10 @@ class RebalancerApp:
 
         def save() -> None:
             try:
-                self.md.set_key(pid, key.get(), secret.get() or None, remember.get())
+                kept = self.md.set_key(pid, key.get(), secret.get() or None, remember.get())
                 key.set("")
                 secret.set("")
-                message.configure(text=f"{p['name']} key saved{' on this computer' if remember.get() else ' for this session'}.")
+                message.configure(text=f"{p['name']} key saved{' on this computer' if kept == 'local' else ' for this session'}.")
                 self._sources_changed(f"{p['name']} key saved.", pid)
             except ValueError as e:
                 message.configure(text=str(e))

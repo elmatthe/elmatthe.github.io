@@ -200,6 +200,7 @@ class StockAnalyticsApp(tk.Tk):
         self.minsize(1000, 660)
 
         self.market = MarketData(RUNTIME_DIR)
+        self.saved_files_note = " ".join(self.market.take_notes())  # saved keys or choices that could not be read
         # One health check of the site's data gateway, off the UI thread.
         import threading
         threading.Thread(target=self._check_gateway, daemon=True).start()
@@ -277,7 +278,7 @@ class StockAnalyticsApp(tk.Tk):
         ttk.Button(parent, text="Sources…", command=self._sources_dialog).grid(row=row, column=1, sticky="ew", pady=2)
         ttk.Button(parent, text="API keys…", command=self._keys_dialog).grid(row=row, column=2, sticky="ew", pady=2)
         row += 1
-        self.sources_line = ttk.Label(parent, text=order_summary(self.market, "history"), wraplength=330, justify="left", foreground="#3f5066")
+        self.sources_line = ttk.Label(parent, text=self._sources_text(), wraplength=330, justify="left", foreground="#3f5066")
         self.sources_line.grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 4))
         row += 1
         for label, variable in (("Start date", self.start_var), ("End date", self.end_var), ("Risk-free rate (% per year)", self.risk_free_var), ("Benchmark", self.benchmark_var)):
@@ -939,8 +940,11 @@ class StockAnalyticsApp(tk.Tk):
         except (RuntimeError, tk.TclError):  # the window is already closed
             pass
 
+    def _sources_text(self) -> str:
+        return "\n".join(filter(None, (order_summary(self.market, "history"), self.saved_files_note)))
+
     def _refresh_sources_line(self) -> None:
-        self.sources_line.configure(text=order_summary(self.market, "history"))
+        self.sources_line.configure(text=self._sources_text())
 
     def _sources_dialog(self) -> None:
         self.sources_window = SourceListDialog(self, self.market, op="history", on_change=lambda message: (self._refresh_sources_line(), self._write_logs([message])))

@@ -22,14 +22,13 @@ comes from the Bank of Canada, with the ECB as the fallback (official_fx_history
 from __future__ import annotations
 
 import datetime as dt
-import json
-import re
 from urllib.parse import quote as urlquote, urlencode
 
 from . import alphavantage as av
-from .adapters import _MINOR, date_in, normalize_currency
+from .adapters import _MINOR, ADAPTERS, date_in, json_object, json_rows, normalize_currency
 from .catalog import PROVIDERS, venue_matches
 from . import sources as src
+from .contract import is_iso_day, number, positive
 from .errors import DataError
 from .fx import BOC_CURRENCIES, BOC_PROVIDER, ECB_CURRENCIES, ECB_PROVIDER, boc_series, boc_url, ecb_series, ecb_url
 from .gateway import GATEWAY_ID, HISTORY_BUCKETS
@@ -39,7 +38,6 @@ from .spacing import EDGE, HOLIDAY_SHARE, closed_weekdays, weekdays
 DAILY_WINDOW_DAYS = 135
 HISTORY_PROVIDERS = ["yahoo", "alphavantage", "marketstack", "alpaca"]
 _FINENESS = {"daily": 0, "weekly": 1, "monthly": 2}
-_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def history_kind(start: str, end: str) -> str:
@@ -166,12 +164,8 @@ def cut_to_listing(h: dict, identity: dict | None, start: str) -> dict:
         return h
     ticker = identity.get("displayTicker")
     provider = h.get("provider")
-    try:
-        if not _DAY.match(str(listed)):
-            raise ValueError
-        dt.date.fromisoformat(listed)
-    except ValueError:
-        raise DataError(f"The instrument reference has an unreadable listing date for {ticker}; its price history was not used.", kind="invalid", definitive=True, provider=provider) from None
+    if not is_iso_day(listed):
+        raise DataError(f"The instrument reference has an unreadable listing date for {ticker}; its price history was not used.", kind="invalid", definitive=True, provider=provider)
     rows = [r for r in h["observations"] if r[0] >= listed]
     removed = len(h["observations"]) - len(rows)
     if removed and not rows:
@@ -225,7 +219,7 @@ def _alpha_vantage(md, s, identity, symbol, start, end, cancelled) -> dict:
     scale = (listing or {}).get("unitScale") or identity.get("unitScale", 1.0)
     kind = history_kind(start, _today(md, identity))
     params = {"function": "TIME_SERIES_DAILY", "symbol": symbol, "outputsize": "compact"} if kind == "daily" else {"function": "TIME_SERIES_WEEKLY_ADJUSTED", "symbol": symbol}
-    rows = av.parse_series(md._av_call(s, params, identity["displayTicker"], cancelled), identity["displayTicker"], kind, scale)
+    rows = av.parse_series(md._av_call(s, params, identity["displayTicker"], cancelled), identity["displayTicker"], symbol, kind, scale)
     note = ("Alpha Vantage daily closes as traded (not adjusted for splits or dividends; daily adjusted closes are premium)."
             if kind == "daily" else "Alpha Vantage weekly closes and adjusted closes (splits and dividends, provider definition).")
     return {"observations": rows, "currency": currency, "basisNote": note, "frequency": kind, "provider": av.AV_PROVIDER,
@@ -239,30 +233,25 @@ def _marketstack(md, s, identity, symbol, start, end, cancelled) -> dict:
     for _page in range(10):  # at most 10,000 rows
         url = "https://api.marketstack.com/v2/eod?" + urlencode({"access_key": s.key, "symbols": symbol, "date_from": start, "date_to": end, "limit": 1000, "offset": offset, "sort": "ASC"})
         status, text = md._send(s, url, {}, cancelled)
-        if status != 200:
-            from .adapters import Marketstack
-            error = md._redact(s, Marketstack().classify(status, text))
+        body = json_object(text, adapter_name) if status == 200 else {}
+        if status != 200 or body.get("error"):  # as for a quote: an error can come with HTTP 200
+            error = md._redact(s, ADAPTERS["marketstack"].classify(status, text))
             if error.kind == "rate_limited" and error.quota_scope == "monthly":
                 s.usage.mark_limit("monthly", error.notice)
             raise error
-        try:
-            body = json.loads(text)
-        except ValueError:
-            raise DataError("Marketstack response was not JSON.", kind="invalid", provider=adapter_name) from None
-        data = body.get("data") or []
+        data = json_rows(body.get("data"))
         for row in data:
             if str(row.get("symbol", "")).upper() != symbol.upper():
                 continue
             if not venue_matches(identity["mic"], row.get("exchange")):
                 raise DataError(f"Marketstack's {symbol} is listed on {row.get('exchange')}, not {identity.get('venueName')}; not used.", kind="ambiguous", definitive=True, provider=adapter_name)
             day = str(row.get("date") or "")[:10]
-            close, adj = row.get("close"), row.get("adj_close")
-            if _DAY.match(day):
-                rows.append((day, float(close) if isinstance(close, (int, float)) and close > 0 else None,
-                             float(adj) if isinstance(adj, (int, float)) and adj > 0 else None, normalize_currency(row.get("price_currency"))))
-        total = (body.get("pagination") or {}).get("total", len(data))
+            close, adj = positive(row.get("close")), positive(row.get("adj_close"))
+            if is_iso_day(day) and (close is not None or adj is not None):
+                rows.append((day, close, adj, normalize_currency(row.get("price_currency"))))
+        pages = body.get("pagination")
         offset += len(data)
-        if not data or offset >= total:
+        if not data or offset >= (number(pages.get("total")) or 0 if isinstance(pages, dict) else 0):
             break
     if not rows:
         raise DataError(f"Marketstack returned no end-of-day prices for {symbol} in this window.", kind="not_found", definitive=True, provider=adapter_name)
@@ -306,21 +295,20 @@ def _alpaca(md, s, identity, symbol, start, end, cancelled) -> dict:
             url = f"https://data.alpaca.markets/v2/stocks/{urlquote(symbol)}/bars?{urlencode(params)}"
             status, text = md._send(s, url, {"APCA-API-KEY-ID": s.key, "APCA-API-SECRET-KEY": s.secret or ""}, cancelled)
             if status != 200:
-                from .adapters import Alpaca
-                raise md._redact(s, Alpaca().classify(status, text))
-            body = json.loads(text)
-            for bar in body.get("bars") or []:
+                raise md._redact(s, ADAPTERS["alpaca"].classify(status, text))
+            body = json_object(text, "Alpaca")
+            for bar in json_rows(body.get("bars")):
                 stamp = str(bar.get("t") or "")
                 try:
                     when = dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
                 except ValueError:
                     continue
                 day = date_in(when.timestamp() * 1000, identity.get("timeZone"))
-                close = bar.get("c")
-                if isinstance(close, (int, float)) and close > 0:
-                    out.setdefault(day, [None, None])[0 if adjustment == "raw" else 1] = float(close)
+                close = positive(bar.get("c"))
+                if close is not None:
+                    out.setdefault(day, [None, None])[0 if adjustment == "raw" else 1] = close
             token = body.get("next_page_token")
-            if not token:
+            if not token or not isinstance(token, str):
                 break
     if not out:
         raise DataError(f"Alpaca returned no daily bars for {symbol} in this window.", kind="not_found", definitive=True, provider="Alpaca")

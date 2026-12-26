@@ -331,7 +331,7 @@ def test_alpha_vantage_service_burst_retry_and_daily_record():
     answers = iter([json.dumps({"Information": notices["burst-2026"]}), json.dumps({"Global Quote": {"05. price": "60.84", "07. latest trading day": "2026-11-02"}}),
                     json.dumps({"Information": notices["daily"]})])
     waits = []
-    md = MarketData(None, http=lambda url, headers: (200, next(answers)), reference=REFERENCE, sleep=waits.append, pacing_override_ms=0)
+    md = MarketData(None, http=lambda url, headers: (200, next(answers)), reference=REFERENCE, sleep=waits.append, pacing_override_ms=0, gateway_url="")
     md.set_key("alphavantage", "AVKEY1234567")
     q = md.price_with("alphavantage", md.resolve("VEQT.TO"))
     assert q["nativePriceMajorUnits"] == 60.84 and q["providerSymbol"] == "VEQT.TRT" and q["currencyEvidence"] == "curated_reference"

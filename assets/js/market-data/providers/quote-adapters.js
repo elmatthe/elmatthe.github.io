@@ -19,8 +19,12 @@ export function normalizeCurrency(raw) {
   return /^[A-Z]{3}$/.test(code) ? { currency: code === "CNH" ? "CNH" : code, unitScale: 1, raw: text } : { currency: null, unitScale: 1, raw: text || null };
 }
 
+// The answer's JSON object; anything else is not what the provider documents.
 const parseJson = (text, provider) => {
-  try { return JSON.parse(text); } catch (_) { throw new DataError(`${provider} response was not JSON.`, { kind: "invalid", provider }); }
+  let body = null;
+  try { body = JSON.parse(text); } catch (_) { /* not JSON */ }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new DataError(`${provider} response was not the documented JSON.`, { kind: "invalid", provider });
+  return body;
 };
 const positive = v => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
 const shortNotice = text => String(text ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
@@ -29,6 +33,15 @@ const shortNotice = text => String(text ?? "").replace(/\s+/g, " ").trim().slice
 export function dateIn(ms, timeZone = "America/New_York") {
   try { return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms)); }
   catch (_) { return new Date(ms).toISOString().slice(0, 10); }
+}
+
+// The trading date and UTC time of a price; a time outside the calendar (milliseconds taken for
+// seconds, say) makes the answer invalid.
+function tradingTime(ms, timeZone, provider, symbol) {
+  const at = new Date(ms);
+  const tradingDate = Number.isFinite(at.getTime()) ? dateIn(ms, timeZone || "America/New_York") : "";
+  if (!isIsoDay(tradingDate)) throw new DataError(`${provider} returned an invalid time for ${symbol}.`, { kind: "invalid", provider });
+  return { tradingDate, asOf: at.toISOString() };
 }
 
 /* ---------------------------------------------------------------- Marketstack */
@@ -103,10 +116,9 @@ export const FINNHUB = {
     const t = Number(body?.t);
     // Finnhub answers an unknown symbol with zeros rather than an error.
     if (price === null || !(t > 0)) throw new DataError(`Finnhub has no quote for ${symbol}.`, { kind: "not_found", definitive: true, provider: this.name });
-    const ms = t * 1000;
     return {
       rawPrice: price, rawCurrency: null, currency: null, unitScale: 1, currencySource: null,
-      tradingDate: dateIn(ms, identity.timeZone || "America/New_York"), asOf: new Date(ms).toISOString(), priceType: "last_trade", adjusted: false,
+      ...tradingTime(t * 1000, identity.timeZone, this.name, symbol), priceType: "last_trade", adjusted: false,
     };
   },
 };
@@ -140,7 +152,7 @@ export const MASSIVE = {
     if (close === null || !(t > 0)) throw new DataError(`Massive returned an invalid bar for ${symbol}.`, { kind: "invalid", provider: this.name });
     return {
       rawPrice: close, rawCurrency: null, currency: null, unitScale: 1, currencySource: null,
-      tradingDate: dateIn(t, identity.timeZone || "America/New_York"), asOf: null, priceType: "previous_close", adjusted: false,
+      ...tradingTime(t, identity.timeZone, this.name, symbol), asOf: null, priceType: "previous_close", adjusted: false,
     };
   },
 };

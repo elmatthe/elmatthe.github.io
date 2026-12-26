@@ -6,14 +6,15 @@ missed session. 0 missed = the latest or previous session.
 from __future__ import annotations
 
 import datetime as dt
-import re
+
+from .contract import is_iso_day
 
 STALE_SESSIONS = 1
 TOO_OLD_SESSIONS = 4
 
 
 def missed_sessions(trading_date: str | None, now_epoch_s: float, time_zone: str | None = "America/New_York") -> int | None:
-    if not trading_date or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", trading_date):
+    if not is_iso_day(trading_date):
         return None
     try:
         from zoneinfo import ZoneInfo

@@ -210,10 +210,14 @@ export function createKeylessSource({ baseUrl = "", fetchImpl = (...a) => global
   function availability() {
     if (!enabled()) {
       const reason = { checking: "still being checked", not_configured: "not available on this site yet", disabled: "switched off on this site at the moment", unreachable: "unavailable because this site's data gateway could not be reached" }[status.state] || "not available right now";
-      return { available: false, code: status.state, reason, short: reason };
+      const passing = ["checking", "unreachable"].includes(status.state) ? { temporary: { kind: "unavailable", quotaScope: null, retryAfterMs: null } } : {};
+      return { available: false, code: status.state, reason, short: reason, ...passing };
     }
     const p = pauseState();
-    if (p.paused) return { available: false, code: "paused", reason: p.reason, short: p.short };
+    if (p.paused) {
+      const rate = p.kind === "rate_limited";
+      return { available: false, code: "paused", reason: p.reason, short: p.short, temporary: { kind: rate ? "rate_limited" : "unavailable", quotaScope: rate ? "minute" : null, retryAfterMs: p.untilMs - now() } };
+    }
     return { available: true, code: null, reason: null };
   }
 

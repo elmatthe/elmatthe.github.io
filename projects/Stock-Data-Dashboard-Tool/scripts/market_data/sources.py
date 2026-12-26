@@ -234,7 +234,7 @@ def plan_sources(identity: dict | None, op: str, priority: dict, platform: str =
         st = state.get(pid)
         if st and st.get("available") is False:
             reason = st.get("reason") or "not available right now"
-            skipped.append({"id": pid, "code": st.get("code") or "unavailable", "reason": reason, "short": st.get("short") or reason})
+            skipped.append({"id": pid, "code": st.get("code") or "unavailable", "reason": reason, "short": st.get("short") or reason, **({"temporary": st["temporary"]} if st.get("temporary") else {})})
             continue
         extra = require(pid) if require else None
         if extra:
@@ -242,6 +242,23 @@ def plan_sources(identity: dict | None, op: str, priority: dict, platform: str =
             continue
         candidates.append({"id": pid, "symbol": symbol_for(pid, identity, plans)})
     return {"candidates": candidates, "skipped": skipped}
+
+
+def temporary_gap(skipped: list[dict]) -> dict | None:
+    """When no source can be asked: the skipped one that can be asked again soonest, as {"kind",
+    "quotaScope", "retryAfterMs", "hint"}, or None when every reason is a lasting one."""
+    waiting = [s["temporary"] for s in skipped if s.get("temporary")]
+    if not waiting:
+        return None
+    first = min(waiting, key=lambda w: (w.get("quotaScope") in ("daily", "monthly"), w.get("retryAfterMs") or 0))
+    minutes = max(1, -(-(first.get("retryAfterMs") or 0) // 60000))
+    if first.get("quotaScope") in ("daily", "monthly"):
+        hint = f"Wait until the {'month' if first['quotaScope'] == 'monthly' else 'day'} ends (UTC), choose \"Check again\", or use your own price."
+    elif first.get("retryAfterMs"):
+        hint = f"Wait and try again in about {minutes} minute{'' if minutes == 1 else 's'}, or use your own price."
+    else:
+        hint = "Wait a moment and try again, or use your own price."
+    return {**first, "hint": hint}
 
 
 def describe_skipped(skipped: list[dict], include_off: bool = False, short: bool = False) -> list[str]:

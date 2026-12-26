@@ -272,10 +272,13 @@ class GatewayClient:
     def availability(self) -> dict:
         if not self.enabled():
             reason = AVAILABILITY_REASON.get(self.status["state"], "not available right now")
-            return {"available": False, "code": self.status["state"], "reason": reason, "short": reason}
+            passing = {"temporary": {"kind": "unavailable", "quotaScope": None, "retryAfterMs": None}} if self.status["state"] in ("checking", "unreachable") else {}
+            return {"available": False, "code": self.status["state"], "reason": reason, "short": reason, **passing}
         p = self.pause_state()
         if p["paused"]:
-            return {"available": False, "code": "paused", "reason": p["reason"], "short": p["short"]}
+            rate = p["kind"] == "rate_limited"
+            return {"available": False, "code": "paused", "reason": p["reason"], "short": p["short"],
+                    "temporary": {"kind": "rate_limited" if rate else "unavailable", "quotaScope": "minute" if rate else None, "retryAfterMs": int((p["until"] - self.now()) * 1000)}}
         return {"available": True, "code": None, "reason": None}
 
     def _unavailable(self) -> DataError:

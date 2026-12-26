@@ -97,6 +97,20 @@ def test_window_workflow():
     app._close()
 
 
+def test_saved_keys_that_cannot_be_read_are_mentioned_at_the_start(tmp_path):
+    try:
+        root = tk.Tk()
+    except tk.TclError as error:
+        pytest.skip(f"no display: {error}")
+    (tmp_path / "keys.json").write_text('{"finnhub": {"key": "FHKEY12', encoding="utf-8")
+    md = MarketData(tmp_path, http=FakeProviders(), sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
+    app = RebalancerApp(root, market=md)
+    pump(root, 0.5)
+    assert "keys.json could not be read" in app.status.cget("text")
+    assert (tmp_path / "keys.json").read_text(encoding="utf-8").endswith("FHKEY12"), "the file is kept"
+    app._close()
+
+
 def test_exchange_rate_dialog_keeps_untouched_official_rates():
     """Regression: "Use these rates" turned every rate it showed (rounded to 6 digits) into a
     rate "Entered by you", even rates the user never edited. In USD, 1 EUR = 1.6 / 1.3978 =

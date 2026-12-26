@@ -26,6 +26,19 @@ def _window(main):
     pytest.skip(f"no display: {reason}")
 
 
+def test_saved_keys_that_cannot_be_read_are_mentioned_at_the_start(tmp_path, monkeypatch):
+    import main
+    monkeypatch.setattr(main, "RUNTIME_DIR", tmp_path)
+    monkeypatch.setenv("MD_GATEWAY_URL", "")
+    (tmp_path / "keys.json").write_text('{"alphavantage": {"key": "AVKEY12', encoding="utf-8")
+    app = _window(main)
+    for _ in range(2):  # also after the gateway check has redrawn the line
+        assert "Sources, in the order tried" in app.sources_line.cget("text") and "keys.json could not be read" in app.sources_line.cget("text")
+        app._refresh_sources_line()
+    assert (tmp_path / "keys.json").read_text(encoding="utf-8").endswith("AVKEY12"), "the file is kept"
+    app.destroy()
+
+
 def test_offline_csv_analysis_and_export(tmp_path, monkeypatch):
     import matplotlib
     matplotlib.use("Agg")

@@ -12,6 +12,7 @@ import re
 from urllib.parse import quote as urlquote, urlencode
 
 from .catalog import venue_matches
+from .contract import is_iso_day, positive
 from .errors import DataError
 
 _MINOR = {"GBX": ("GBP", 0.01), "GBp": ("GBP", 0.01), "ZAC": ("ZAR", 0.01), "ZAc": ("ZAR", 0.01), "ILA": ("ILS", 0.01)}
@@ -29,19 +30,19 @@ def normalize_currency(raw: object) -> tuple[str | None, float, str | None]:
     return (code, 1.0, text) if re.fullmatch(r"[A-Z]{3}", code) else (None, 1.0, text or None)
 
 
-def _json(text: str, provider: str):
+def json_object(text: str, provider: str) -> dict:
+    """The answer's JSON object. Anything else is not what the provider documents."""
     try:
-        return json.loads(text)
-    except (ValueError, TypeError):
-        raise DataError(f"{provider} response was not JSON.", kind="invalid", provider=provider) from None
+        body = json.loads(text)
+    except (ValueError, TypeError, RecursionError):
+        body = None
+    if not isinstance(body, dict):
+        raise DataError(f"{provider} response was not the documented JSON.", kind="invalid", provider=provider)
+    return body
 
 
-def _positive(value: object) -> float | None:
-    try:
-        n = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return None
-    return n if n > 0 and n != float("inf") else None
+def json_rows(value: object) -> list[dict]:
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
 
 def _short(text: object) -> str:
@@ -56,6 +57,14 @@ def date_in(epoch_ms: float, time_zone: str | None) -> str:
     except Exception:  # noqa: BLE001 - no tz database: fall back to UTC
         tz = dt.timezone.utc
     return dt.datetime.fromtimestamp(epoch_ms / 1000, tz).date().isoformat()
+
+
+def trading_time(epoch_s: float, time_zone: str | None, provider: str, symbol: str) -> tuple[str, str]:
+    """(trading date, UTC time) of a price; a time outside the calendar (milliseconds, say) is an invalid answer."""
+    try:
+        return date_in(epoch_s * 1000, time_zone), dt.datetime.fromtimestamp(epoch_s, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+    except (OverflowError, OSError, ValueError):
+        raise DataError(f"{provider} returned an invalid time for {symbol}.", kind="invalid", provider=provider) from None
 
 
 class Marketstack:
@@ -90,22 +99,21 @@ class Marketstack:
         return DataError(f"Marketstack refused the request (HTTP {status}{', ' + code if code else ''}).", kind="http", **p)
 
     def parse(self, text: str, symbol: str, identity: dict) -> dict:
-        body = _json(text, self.name)
-        if isinstance(body, dict) and body.get("error"):
+        body = json_object(text, self.name)
+        if body.get("error"):
             raise self.classify(200, text)
-        rows = body.get("data") if isinstance(body, dict) else None
-        row = next((r for r in rows or [] if str(r.get("symbol", "")).upper() == symbol.upper()), None)
+        row = next((r for r in json_rows(body.get("data")) if str(r.get("symbol", "")).upper() == symbol.upper()), None)
         if not row:
             raise DataError(f"Marketstack returned no end-of-day price for {symbol}.", kind="not_found", definitive=True, provider=self.name)
         if not venue_matches(identity["mic"], row.get("exchange")):
             raise DataError(f"Marketstack's {symbol} is listed on {row.get('exchange') or 'an unknown exchange'}, not {identity.get('venueName')}. It was not used.",
                             kind="ambiguous", definitive=True, provider=self.name)
         currency, scale, raw = normalize_currency(row.get("price_currency"))
-        close = _positive(row.get("close"))
+        close = positive(row.get("close"))
         day = str(row.get("date") or "")[:10]
         if close is None:
             raise DataError(f"Marketstack returned no valid close for {symbol}.", kind="invalid", provider=self.name)
-        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        if not is_iso_day(day):
             raise DataError(f"Marketstack returned an invalid date for {symbol}.", kind="invalid", provider=self.name)
         return {"rawPrice": close, "rawCurrency": raw, "currency": currency, "unitScale": scale, "tradingDate": day,
                 "asOf": None, "priceType": "eod_close"}
@@ -137,21 +145,16 @@ class Finnhub:
         return DataError(f"Finnhub refused the request (HTTP {status}).", kind="http", **p)
 
     def parse(self, text: str, symbol: str, identity: dict) -> dict:
-        body = _json(text, self.name)
-        if isinstance(body, dict) and body.get("error"):
+        body = json_object(text, self.name)
+        if body.get("error"):
             err = _short(body["error"])
             raise DataError(f"Finnhub: {err}", kind="entitlement" if re.search(r"access|premium|subscri", err, re.I) else "provider_notice",
                             provider=self.name, notice=err)
-        price = _positive((body or {}).get("c"))
-        try:
-            t = float((body or {}).get("t") or 0)
-        except (TypeError, ValueError):
-            t = 0
-        if price is None or t <= 0:
+        price, t = positive(body.get("c")), positive(body.get("t"))
+        if price is None or t is None:
             raise DataError(f"Finnhub has no quote for {symbol}.", kind="not_found", definitive=True, provider=self.name)
-        return {"rawPrice": price, "rawCurrency": None, "currency": None, "unitScale": 1.0,
-                "tradingDate": date_in(t * 1000, identity.get("timeZone")),
-                "asOf": dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat().replace("+00:00", "Z"), "priceType": "last_trade"}
+        day, as_of = trading_time(t, identity.get("timeZone"), self.name, symbol)
+        return {"rawPrice": price, "rawCurrency": None, "currency": None, "unitScale": 1.0, "tradingDate": day, "asOf": as_of, "priceType": "last_trade"}
 
 
 class Alpaca:
@@ -182,11 +185,11 @@ class Alpaca:
         return DataError(f"Alpaca refused the request (HTTP {status}).", kind="http", **p)
 
     def parse(self, text: str, symbol: str, identity: dict) -> dict:
-        body = _json(text, self.name)
-        trade = (body or {}).get("trade") if isinstance(body, dict) else None
+        body = json_object(text, self.name)
+        trade = body.get("trade")
         if not isinstance(trade, dict) or str(body.get("symbol", symbol)).upper() != symbol.upper():
             raise DataError(f"Alpaca has no latest trade for {symbol}.", kind="not_found", definitive=True, provider=self.name)
-        price = _positive(trade.get("p"))
+        price = positive(trade.get("p"))
         stamp = str(trade.get("t") or "")
         try:
             when = dt.datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", stamp).replace("Z", "+00:00"))
@@ -227,17 +230,15 @@ class Massive:
         return DataError(f"Massive refused the request (HTTP {status}).", kind="http", **p)
 
     def parse(self, text: str, symbol: str, identity: dict) -> dict:
-        body = _json(text, self.name)
-        results = body.get("results") if isinstance(body, dict) else None
-        bar = results[0] if isinstance(results, list) and results else None
+        body = json_object(text, self.name)
+        bar = next(iter(json_rows(body.get("results"))), None)
         if not bar or str(bar.get("T") or body.get("ticker") or "").upper() != symbol.upper():
             raise DataError(f"Massive has no previous close for {symbol}.", kind="not_found", definitive=True, provider=self.name)
-        close = _positive(bar.get("c"))
-        t = _positive(bar.get("t"))
+        close, t = positive(bar.get("c")), positive(bar.get("t"))
         if close is None or t is None:
             raise DataError(f"Massive returned an invalid bar for {symbol}.", kind="invalid", provider=self.name)
         return {"rawPrice": close, "rawCurrency": None, "currency": None, "unitScale": 1.0,
-                "tradingDate": date_in(t, identity.get("timeZone")), "asOf": None, "priceType": "previous_close"}
+                "tradingDate": trading_time(t / 1000, identity.get("timeZone"), self.name, symbol)[0], "asOf": None, "priceType": "previous_close"}
 
 
 ADAPTERS = {"marketstack": Marketstack(), "finnhub": Finnhub(), "alpaca": Alpaca(), "massive": Massive()}

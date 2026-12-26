@@ -55,10 +55,21 @@ export function toAvSymbol(symbol) {
   return s;
 }
 
+// A field that is blank or left out is missing (null), never 0.
 const num = value => {
-  const n = Number(String(value ?? "").replace("%", ""));
-  return Number.isFinite(n) ? n : null;
+  const text = String(value ?? "").replace("%", "").trim();
+  const n = Number(text);
+  return text && Number.isFinite(n) ? n : null;
 };
+
+// An answer that names another symbol than the one asked for is not used. Class shares may come
+// back with the other separator (BRK-B for BRK.B).
+function checkSymbol(said, asked, symbol) {
+  const plain = text => String(text ?? "").trim().toUpperCase().replace(/[-/]/g, ".");
+  if (asked && plain(said) && plain(said) !== plain(asked)) {
+    throw new DataError(`${symbol}: Alpha Vantage answered for ${String(said).trim().slice(0, 20)} instead of ${asked}. It was not used.`, { kind: "ambiguous", definitive: true, provider: AV_PROVIDER });
+  }
+}
 
 // Alpha Vantage notices can quote the caller's key ("detected your API key as ...").
 // Messages shown to the user (and possibly exported) never contain it.
@@ -148,8 +159,11 @@ export function parseGlobalQuote(body, symbol, listing) {
   if (!q || typeof q !== "object" || !Object.keys(q).length) {
     throw new DataError(`${symbol}: Alpha Vantage returned no quote for this symbol.`, { kind: "not_found", definitive: true, provider: AV_PROVIDER });
   }
+  checkSymbol(q["01. symbol"], listing?.avSymbol, symbol);
   const scale = listing?.unitScale ?? 1;
   const price = num(q["05. price"]);
+  const optionalPrice = value => { const n = num(value); return n !== null && n > 0 ? n * scale : null; };
+  const volume = num(q["06. volume"]);
   const day = String(q["07. latest trading day"] || "");
   const quote = {
     requestedSymbol: symbol,
@@ -161,11 +175,11 @@ export function parseGlobalQuote(body, symbol, listing) {
     rawCurrency: listing?.rawCurrency ?? null,
     unitScale: scale,
     price: price === null ? null : price * scale,
-    previousClose: num(q["08. previous close"]) === null ? null : num(q["08. previous close"]) * scale,
+    previousClose: optionalPrice(q["08. previous close"]),
     changePercent: num(q["10. change percent"]),
-    dayHigh: num(q["03. high"]) === null ? null : num(q["03. high"]) * scale,
-    dayLow: num(q["04. low"]) === null ? null : num(q["04. low"]) * scale,
-    volume: num(q["06. volume"]),
+    dayHigh: optionalPrice(q["03. high"]),
+    dayLow: optionalPrice(q["04. low"]),
+    volume: volume !== null && volume >= 0 ? volume : null,
     priceKind: "latest_trading_day",
     priceTime: null,
     sessionDate: isIsoDay(day) ? day : null,
@@ -179,10 +193,11 @@ export function parseSeries(body, symbol, listing, kind) {
   const key = kind === "weekly" ? "Weekly Adjusted Time Series" : "Time Series (Daily)";
   const series = body?.[key];
   if (!series || typeof series !== "object") throw new DataError(`${symbol}: Alpha Vantage returned no price history.`, { kind: "not_found", definitive: true, provider: AV_PROVIDER });
+  checkSymbol(body["Meta Data"]?.["2. Symbol"], listing?.avSymbol, symbol);
   const scale = listing?.unitScale ?? 1;
   const positive = v => { const n = num(v); return n !== null && n > 0 ? n * scale : null; };
   const observations = Object.keys(series)
-    .filter(isIsoDay)
+    .filter(day => isIsoDay(day) && series[day] && typeof series[day] === "object")
     .sort()
     .map(day => ({ date: parseIsoDay(day), close: positive(series[day]["4. close"]), adjClose: kind === "weekly" ? positive(series[day]["5. adjusted close"]) : null }))
     .filter(o => o.close !== null || o.adjClose !== null);

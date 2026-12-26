@@ -213,12 +213,25 @@ export function planSources(identity, op, { priority, platform = "browser", stat
     const gap = coverageGap(id, identity, { plans });
     if (gap) { skipped.push({ id, code: "not_covered", reason: gap }); continue; }
     const st = state[id];
-    if (st && st.available === false) { skipped.push({ id, code: st.code || "unavailable", reason: st.reason || "not available right now", short: st.short || st.reason || "not available right now" }); continue; }
+    if (st && st.available === false) { skipped.push({ id, code: st.code || "unavailable", reason: st.reason || "not available right now", short: st.short || st.reason || "not available right now", ...(st.temporary ? { temporary: st.temporary } : {}) }); continue; }
     const extra = require ? require(id) : null;
     if (extra) { skipped.push({ id, code: "incompatible", reason: extra }); continue; }
     candidates.push({ id, symbol: symbolFor(id, identity, { plans }) });
   }
   return { candidates, skipped };
+}
+
+// When no source can be asked: the skipped one that can be asked again soonest, as { kind,
+// quotaScope, retryAfterMs, hint }, or null when every reason is a lasting one.
+export function temporaryGap(skipped) {
+  const waiting = skipped.filter(s => s.temporary).map(s => s.temporary);
+  if (!waiting.length) return null;
+  const long = w => ["daily", "monthly"].includes(w.quotaScope);
+  const [first] = waiting.sort((a, b) => long(a) - long(b) || (a.retryAfterMs || 0) - (b.retryAfterMs || 0));
+  const minutes = Math.max(1, Math.ceil((first.retryAfterMs || 0) / 60000));
+  const hint = long(first) ? `Wait until the ${first.quotaScope === "monthly" ? "month" : "day"} ends (UTC), choose "Check again", or use your own price.`
+    : first.retryAfterMs ? `Wait and try again in about ${minutes} minute${minutes === 1 ? "" : "s"}, or use your own price.` : "Wait a moment and try again, or use your own price.";
+  return { ...first, hint };
 }
 
 // One line per skipped source, for messages and exports (`short` for one-line summaries).

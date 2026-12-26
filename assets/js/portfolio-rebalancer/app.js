@@ -25,7 +25,7 @@
 import * as E from "./engine.js";
 import * as R from "./rows.js";
 import { SAMPLE_PORTFOLIO, targetTotalBasisPoints } from "./sample.js";
-import { createMarketData, KEY_STORAGE_TEXT, PROVIDERS, providerAvailable, KEYLESS_ID, KEYLESS_PROVIDER, sourceName, resolveMarketGateway, describeSkipped, shortFailure } from "../market-data/index.js";
+import { createMarketData, KEY_STORAGE_TEXT, PROVIDERS, providerAvailable, KEYLESS_ID, KEYLESS_PROVIDER, sourceName, resolveMarketGateway, describeSkipped, shortFailure, temporaryGap } from "../market-data/index.js";
 import { createSourceList } from "../market-data/sources-ui.js";
 import { csvRecords } from "../market-data/csv.js";
 import { readHoldings, shiftedRow } from "./holdings-file.js";
@@ -142,7 +142,8 @@ function init() {
     const route = md.route(row.identity, "quote");
     if (!route.candidates.length) {
       const why = describeSkipped(route.skipped).join("; ");
-      ({ row } = R.applyError(row, token, { kind: md.hasPriceSource() ? "not_covered" : "not_configured", message: md.hasPriceSource() ? `Not covered by the sources switched on in your list${why ? ` (${why})` : ""}.` : noSourceText(), retryable: false }));
+      const waiting = temporaryGap(route.skipped);
+      ({ row } = R.applyError(row, token, waiting ? { kind: waiting.kind, quotaScope: waiting.quotaScope, message: `No source in your list can be asked right now (${why}). ${waiting.hint}`, retryable: true } : { kind: md.hasPriceSource() ? "not_covered" : "not_configured", message: md.hasPriceSource() ? `Not covered by the sources switched on in your list${why ? ` (${why})` : ""}.` : noSourceText(), retryable: false }));
       putRow(row);
       renderRow(row);
       afterChange();
@@ -349,6 +350,8 @@ function init() {
     if (!R.isActive(row)) return { tone: "", text: "Not priced: 0 shares and a 0% target (not part of the plan)." };
     if (!md.hasPriceSource()) return { tone: "", text: noSourceText() };
     const route = id?.status === "resolved" ? md.route(id, "quote") : null;
+    const waiting = route && !route.candidates.length ? temporaryGap(route.skipped) : null;
+    if (waiting) return { tone: "warn", state: "Waiting", text: `${describeSkipped(route.skipped).join("; ")}. ${waiting.hint}` };
     if (route && !route.candidates.length) {
       return { tone: "warn", state: "Not covered", text: `${describeSkipped(route.skipped).join("; ") || "No source is switched on"}. Use your own price, or add a source that covers ${id.venueName}.` };
     }

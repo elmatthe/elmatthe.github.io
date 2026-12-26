@@ -239,7 +239,7 @@ test("order: Yahoo Finance first by default; a new key joins below it; reorderin
   assert.deepEqual(md.route(resolver.resolve("YNVD.NE")).candidates.map(c => c.id), [KEYLESS_ID]);
   // Yahoo Finance switched off: nothing is left that can answer; the reason is given.
   assert.equal(md.sources.setEnabled(KEYLESS_ID, false).changed, true);
-  await assert.rejects(md.priceInstrument(veqt, { useCache: false }), e => e.kind === "not_configured" && /Alpha Vantage: daily limit reached/.test(e.message));
+  await assert.rejects(md.priceInstrument(veqt, { useCache: false }), e => e.kind === "rate_limited" && e.quotaScope === "daily" && !e.definitive && !e.retryable && /Alpha Vantage: daily limit reached/.test(e.message));
   // Removing the only key switches Yahoo Finance back on, with an explanation.
   const removed = md.setKey("alphavantage", "");
   assert.match(removed.note, /Yahoo Finance was switched back on because no other source in your list can be used/);
@@ -263,7 +263,7 @@ test("pauses: after a rate limit nothing more is sent until Retry-After has pass
   await reload.md.keyless.check();
   assert.equal(reload.md.keyless.pauseState().paused, true);
   assert.equal(reload.md.hasPriceSource(), false);
-  await assert.rejects(reload.md.priceInstrument(resolver.resolve("AAPL")), e => e.kind === "not_configured" && /Yahoo Finance: paused after a rate limit/.test(e.message));
+  await assert.rejects(reload.md.priceInstrument(resolver.resolve("AAPL")), e => e.kind === "rate_limited" && !e.definitive && e.retryable && /Yahoo Finance: paused after a rate limit/.test(e.message));
   assert.equal(reload.calls.gateway.filter(u => u.includes("/v1/quote")).length, 0);
   // After the pause, requests resume.
   reload.advance(16 * 60000);

@@ -21,12 +21,12 @@ import { createCache, safeStorage, memoryStorage, storageKeys } from "./cache.js
 import { classifyFreshness } from "./contract.js";
 import { createFxService } from "./fx.js";
 import { createScheduler } from "./scheduler.js";
-import { PROVIDERS, PROVIDER_IDS, CATALOG_VERSION, planOf, providerAvailable, isUsVenue } from "./catalog.js";
+import { PROVIDERS, PROVIDER_IDS, CATALOG_VERSION, planLimit, planOf, providerAvailable, isUsVenue } from "./catalog.js";
 import { ADAPTERS, normalizeCurrency } from "./providers/quote-adapters.js";
 import { createInstrumentResolver, cutToListing, loadInstrumentReference } from "./instruments.js";
 import { AV_PROVIDER, AV_DAILY_LIMIT, createAlphaVantageClient, createUsageCounter, toAvSymbol, pickListing, parseGlobalQuote, parseSeries, validKey, redactKey } from "./providers/alphavantage.js";
 import { KEYLESS_ID, KEYLESS_NAME, KEYLESS_PROVIDER, KEYLESS_VIA, createKeylessSource } from "./keyless.js";
-import { SOURCE_INFO, offeredSources, capabilities, normalizePriority, migrateLegacy, moveSource, setSourceEnabled, keyChanged as priorityKeyChanged, planSources, describeSkipped, shortFailure, sourceName as sourceDisplayName } from "./sources.js";
+import { SOURCE_INFO, offeredSources, capabilities, normalizePriority, migrateLegacy, moveSource, setSourceEnabled, keyChanged as priorityKeyChanged, planSources, describeSkipped, shortFailure, temporaryGap, sourceName as sourceDisplayName } from "./sources.js";
 
 export { DataError } from "./http.js";
 export { classifyFreshness, describeAge, FRESHNESS_LABEL, selectBasis, isoDay } from "./contract.js";
@@ -34,7 +34,7 @@ export { AV_DAILY_LIMIT, validKey } from "./providers/alphavantage.js";
 export { fxSupported } from "./fx.js";
 export { PROVIDERS, PROVIDER_IDS, planOf, providerAvailable } from "./catalog.js";
 export { KEYLESS_ID, KEYLESS_NAME, KEYLESS_PROVIDER, KEYLESS_VIA, resolveMarketGateway, keylessSymbol } from "./keyless.js";
-export { SOURCE_INFO, YAHOO_ID, capabilities, offeredSources, describeSkipped, shortFailure } from "./sources.js";
+export { SOURCE_INFO, YAHOO_ID, capabilities, offeredSources, describeSkipped, shortFailure, temporaryGap } from "./sources.js";
 
 // Display name of any price source id.
 export const sourceName = sourceDisplayName;
@@ -485,8 +485,8 @@ export function createMarketData({
   // One provider's latest price for a resolved instrument. Burst and per-minute
   // throttles are retried after 2, 5 and 10 seconds; a daily or monthly limit stops
   // that provider (recorded with the provider's own wording until the UTC day or month
-  // ends, or until "Check again").
-  async function priceWith(id, identity, { signal, useCache = true } = {}) {
+  // ends, or until "Check again", which asks with `probe` although one is on record).
+  async function priceWith(id, identity, { signal, useCache = true, probe = false } = {}) {
     if (id === KEYLESS_ID) return priceKeyless(identity, { signal, useCache });
     const name = PROVIDERS[id].name;
     const s = session(id);
@@ -498,10 +498,10 @@ export function createMarketData({
     if (miss) throw new DataError(miss.value.message, { kind: miss.value.kind || "not_found", definitive: true, provider: name });
     const hit = useCache ? s.quotes.get(cacheKey, { freshMs: 4 * HOUR }) : null;
     if (hit && hit.ageMs <= (QUOTE_FRESH_MS[hit.value.priceType] || 10 * MINUTE)) return { ...hit.value, cacheStatus: "cached", cachedAgeMs: hit.ageMs };
-    if (s.rejected) throw rejected();
+    if (s.rejected && !probe) throw rejected();
     const limitError = limit => new DataError(`${name} reported its ${limit.scope} limit at ${new Date(limit.at).toISOString().slice(11, 16)} UTC. No more ${name} requests are sent from this browser until the ${limit.scope === "monthly" ? "month" : "day"} ends (UTC) unless you choose "Check again".`, { kind: "rate_limited", quotaScope: limit.scope, definitive: true, provider: name, notice: limit.notice, retryable: false });
     const rejected = () => new DataError(`${name} rejected the key earlier on this page. Check it in Settings.`, { kind: "auth", definitive: true, provider: name });
-    if (id !== "alphavantage" && s.usage.limit) throw limitError(s.usage.limit);
+    if (id !== "alphavantage" && s.usage.limit && !probe) throw limitError(s.usage.limit);
 
     const run = async () => {
       let raw;
@@ -521,8 +521,8 @@ export function createMarketData({
           // The limit and key checks run again when the request's turn comes: requests
           // queued behind the one that hit a limit are not sent.
           const res = await s.scheduler.run(() => {
-            if (s.usage.limit) throw limitError(s.usage.limit);
-            if (s.rejected) throw rejected();
+            if (s.usage.limit && !probe) throw limitError(s.usage.limit);
+            if (s.rejected && !probe) throw rejected();
             s.usage.increment();
             return fetchText(req.url, { fetchImpl, signal: s.controller.signal, provider: name, timeoutMs: 15000, headers: req.headers });
           }, { signal: s.controller.signal });
@@ -549,10 +549,11 @@ export function createMarketData({
       const q = buildQuote(id, identity, symbol, raw, cur, s);
       if (!q.rawCurrency && listing?.rawCurrency) q.rawCurrency = listing.rawCurrency;
       s.quotes.set(cacheKey, q);
+      s.quotes.remove(`miss:${cacheKey}`); // an earlier "no data" for this listing no longer holds
       return q;
     };
     try {
-      return await forCaller(s.dedupe.run(`q:${cacheKey}`, run), signal);
+      return await forCaller(s.dedupe.run(`${probe ? "probe" : "q"}:${cacheKey}`, run), signal);
     } catch (error) {
       if (s.retired) throw keyChanged(id);
       if (error?.definitive && ["not_found", "ambiguous", "currency_mismatch"].includes(error.kind)) s.quotes.set(`miss:${cacheKey}`, { message: error.message, kind: error.kind });
@@ -671,7 +672,7 @@ export function createMarketData({
     const s = session(id);
     if (s.rejected || (id === "alphavantage" && s.client?.exhausted && !s.usage.limit)) return { available: false, code: "auth", reason: "rejected your key earlier on this page (check the key)", short: "rejected the key" };
     const lim = s.usage.limit;
-    if (lim) return { available: false, code: "rate_limited", reason: `reported its ${lim.scope} limit at ${utcTime(lim.at)} UTC; nothing more is sent until the ${lim.scope === "monthly" ? "month" : "day"} ends (UTC) unless you choose "Check again"`, short: `${lim.scope} limit reached` };
+    if (lim) return { available: false, code: "rate_limited", temporary: { kind: "rate_limited", quotaScope: lim.scope, retryAfterMs: null }, reason: `reported its ${lim.scope} limit at ${utcTime(lim.at)} UTC; nothing more is sent until the ${lim.scope === "monthly" ? "month" : "day"} ends (UTC) unless you choose "Check again"`, short: `${lim.scope} limit reached` };
     return { available: true, code: null, reason: null };
   }
   const states = () => Object.fromEntries(priority.order.map(id => [id, sourceState(id)]));
@@ -736,13 +737,14 @@ export function createMarketData({
     const reasons = [...attempts.map(a => `${a.provider}: ${shortFailure(a)}`), ...describeSkipped(plan.skipped, { short: true })];
     const anyAvailable = hasPriceSource(op);
     const kinds = attempts.map(a => a.kind);
-    const kind = !plan.candidates.length ? (anyAvailable || plan.skipped.some(x => x.code === "not_covered") ? "not_covered" : "not_configured")
+    const waiting = plan.candidates.length ? null : temporaryGap(plan.skipped); // nothing to ask now, but later
+    const kind = waiting ? waiting.kind : !plan.candidates.length ? (anyAvailable || plan.skipped.some(x => x.code === "not_covered") ? "not_covered" : "not_configured")
       : kinds.includes("auth") ? "auth" : kinds.includes("rate_limited") ? "rate_limited" : kinds.every(k => ["not_found", "not_covered"].includes(k)) ? "not_found" : kinds[kinds.length - 1] || "unavailable";
     const error = new DataError(`${plan.candidates.length ? "No source in your list could give" : "No source in your list can give"} ${label}${reasons.length ? ` (${reasons.join("; ")})` : ""}.`, {
-      kind, definitive: !plan.candidates.length || kinds.every(k => ["not_found", "not_covered", "ambiguous", "currency_mismatch"].includes(k)),
-      instrument: identity.canonicalId, quotaScope: attempts.find(a => a.kind === "rate_limited")?.quotaScope || null,
+      kind, definitive: !waiting && (!plan.candidates.length || kinds.every(k => ["not_found", "not_covered", "ambiguous", "currency_mismatch"].includes(k))),
+      instrument: identity.canonicalId, quotaScope: (waiting || attempts.find(a => a.kind === "rate_limited"))?.quotaScope || null, retryAfterMs: waiting?.retryAfterMs ?? null,
       provider: attempts.length === 1 ? attempts[0].provider : null,
-      hint: plan.candidates.length ? "Use your own price, or add or reorder sources." : anyAvailable ? "Add a source that covers this market, or use your own price." : "Switch on Yahoo Finance or add your own key, or use your own price.",
+      hint: waiting ? waiting.hint : plan.candidates.length ? "Use your own price, or add or reorder sources." : anyAvailable ? "Add a source that covers this market, or use your own price." : "Switch on Yahoo Finance or add your own key, or use your own price.",
     });
     error.attempts = attempts;
     error.skipped = plan.skipped;
@@ -888,9 +890,9 @@ export function createMarketData({
     try {
       if (id === "alphavantage") await s.client.probe({ signal: s.controller.signal });
       else {
-        s.usage.clearLimit();
+        await priceWith(id, resolve("AAPL"), { useCache: false, probe: true });
+        s.usage.clearLimit(); // only now: after a failed check the provider's own word still stands
         s.rejected = false;
-        await priceWith(id, resolve("AAPL"), { useCache: false });
       }
       return { ok: true, message: `${PROVIDERS[id].name} answered normally.` };
     } catch (error) {
@@ -957,7 +959,8 @@ export function createMarketData({
     return { notes };
   }
 
-  function setPlan(id, planId, { limit = null, international = false } = {}) {
+  function setPlan(id, planId, { limit: given = null, international = false } = {}) {
+    const limit = planLimit(given);
     prefs.plans[id] = { id: planId, ...(limit ? { limit } : {}), ...(international ? { international: true } : {}) };
     savePrefs();
     retire(id); // new pacing applies to the next request; caches stay

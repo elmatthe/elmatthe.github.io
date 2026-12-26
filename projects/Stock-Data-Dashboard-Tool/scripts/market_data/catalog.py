@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 import re
 
+from .contract import positive
+
 CATALOG_VERSION = "2026-11-04.1"
 
 US_FAMILY = ["US", "XNYS", "XNAS", "ARCX", "BATS", "XASE"]
@@ -156,15 +158,22 @@ def key_valid(pid: str, key: object) -> bool:
     return isinstance(key, str) and bool(re.fullmatch(PROVIDERS[pid]["keyPattern"], key.strip()))
 
 
+def plan_limit(value: object) -> int | None:
+    """A plan limit the user or a settings file gives, as a whole number of at least 1 (0 would stop
+    every request or divide by zero); None when it is no usable number."""
+    n = positive(value)
+    return max(1, int(n)) if n is not None and n <= 1e9 else None
+
+
 def plan_of(pid: str, plan_id: str | None = None, overrides: dict | None = None) -> dict:
     overrides = overrides or {}
     provider = PROVIDERS[pid]
     plan = next((p for p in provider["plans"] if p["id"] == plan_id), provider["plans"][0])
     limits = dict(plan["limits"])
     editable = plan.get("editable")
-    limit = overrides.get("limit")
-    if editable and isinstance(limit, (int, float)) and math.isfinite(limit) and limit > 0:
-        limits[editable] = int(limit)
+    limit = plan_limit(overrides.get("limit"))
+    if editable and limit is not None:
+        limits[editable] = limit
     pacing = dict(plan["pacing"])
     if editable == "perMinute":
         pacing["perMinute"] = max(1, int(limits["perMinute"] * 0.95))
