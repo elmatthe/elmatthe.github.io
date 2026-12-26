@@ -32,14 +32,15 @@ setting has changed. What has: the CPI repository tracks a sanitized `config.exa
 (its Decisions #014), its check before a commit is stricter, and its tests run in a new clone; the copy of those files
 here; and these documents.
 
-**Downloads.** All four are byte for byte the accepted P03-R1 files. None was rebuilt. (P, A)
+**Downloads.** Three are byte for byte the accepted P03-R1 files. The Stock program was rebuilt in P04-B: one line of its
+`scripts/requirements.txt` changed, Pillow 13.0.0 instead of 12.2.0. (A)
 
 | File | Bytes | SHA-256 | Git blob |
 |---|---|---|---|
 | `cpi-web-scraper.zip` | 230,633 | `29d11c5c9be7d120bc8ead629242e95d36f98f129a51cec888d6cc1a8401211a` | `bee5458918f22cd5c7a809aabe279ebda5130b7a` |
 | `monte-carlo-retirement-simulator.zip` | 48,146 | `b4fdbc9ea07f0844b32b7e382e7a263abfb2eb68151aac80eaf509956b10cbd9` | `6f14328c8b590b2da87c42e9a074ef78920905ea` |
 | `portfolio-rebalancer.zip` | 131,748 | `2009baf3402eb70be18b32584f47486ce0dc51fae2a06c4693e2471b3f632bf3` | `a1e037af552bc5a18c2fe8a662b12a0f79fce4c4` |
-| `stock-data-dashboard-tool.zip` | 136,001 | `6d167e9595bd1383d7f6444b7055272fbf7da2164c64c9ef9c56e5d8fed35401` | `74ad63691ebf43ab8092f518eebcf439882122fe` |
+| `stock-data-dashboard-tool.zip` | 135,999 | `d1be8bd8569bbe03e6fdd2a7ec776c36c916e2a66e994d4b6822e1c67905544b` | `55918a3861fd4aa8487f3bc3e703216780fcbf43` |
 
 To get exactly these files before publication, put the file name at the end of this address. It names a fixed commit, so
 its content cannot change:

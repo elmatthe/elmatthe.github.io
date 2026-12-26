@@ -352,11 +352,12 @@ def test_bootstrap_end_to_end(key, tmp_path):
     assert json.loads((root / "files" / "runtime" / "bootstrap-state.json").read_text())["result"] == "pass"
     assert (root / "files" / "test-logs" / "setup-and-run-latest.log").is_file()
     assert run([venv_py(root), boot, "--venv-check"], root).returncode == 0
-    # requirements.txt names every package that was installed, and projects.toml the longest file.
+    # requirements.txt names every package that was installed, and projects.toml the longest file on Windows,
+    # where paths have a limit (elsewhere the folders inside .venv have longer names).
     frozen = {line.split("==")[0].lower().replace("_", "-") for line in run([venv_py(root), "-m", "pip", "freeze"], root).stdout.split()}
     assert frozen == {name.lower().replace("_", "-") for name in load(boot).requirement_pins()}
     longest = max(len(str(p.relative_to(root))) for p in (root / ".venv").rglob("*"))
-    assert longest <= SPECS[key]["longest_path"], f"projects.toml: longest_path is {longest}"
+    assert os.name != "nt" or longest <= SPECS[key]["longest_path"], f"projects.toml: longest_path is {longest}"
     # 2. Healthy repeat: nothing is reinstalled.
     again = run([HOST, boot, "--setup-only"], root)
     assert again.returncode == 0 and "Environment is healthy" in again.stdout and "Reconciling" not in again.stdout

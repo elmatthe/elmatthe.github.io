@@ -18,6 +18,7 @@ Portfolio Rebalancer, and Stock Comparison & Analytics Tool.
 | `tests/test_analytics_reference.py` | Browser Stock analytics vs an independent numpy/scipy reference (returns, annualization, Sharpe, drawdown, correlation, OLS). |
 | `tests/test_bootstrap.py` | Bootstrap contract tests (mocked) and opt-in end-to-end runs with the real packages (`-m e2e`). |
 | `tests/test_launcher_repair.py` | The launchers and the bootstrap run for real on a small synthetic tool with local packages (no network): first and repeat start, every kind of package damage, exit codes and the log, incomplete downloads, folder names; on Windows also a network path. |
+| `tests/native_programs.py`, `tests/native_drive/` | The Mac programs from their ZIPs on a real desktop (Windows works too): extracted, set up and started by their own launcher, used from inside, closed, started again; also without a Python that fits. No price or rate source can be reached. |
 | `tests/test_packaging.py` | The four ZIPs: the size shown on the site, one version everywhere, the same version of a package in all programs, no test tools, ordinary line ends, and every file a README names. |
 | `tests/test_market_data_parity.py` | JS vs Python market-data layer: identity, the ordered source list (every function, including message text), gateway symbol/venue/error tables, catalog, notice classification, quote adapters, freshness, valuation, whole shares, sample portfolio, gateway address. Fixtures in `tests/fixtures/providers/`. |
 | `tests/test_desktop_gateway.py`, `tests/gateway_server.mjs` | The desktop market-data package against the REAL gateway Worker code served on 127.0.0.1 (synthetic Yahoo upstream): zero keys, the 14-holding sample, history, order and fallback, exhausted and rejected keys, pauses across restarts, the circuit breaker, a switched-off source, persistence. |
@@ -126,6 +127,10 @@ The same deterministic checks run in CI on every pull request to `main`
 with each desktop tool's tests on Linux. The CPI scraper's six Windows-only bootstrap
 tests are excluded there by name; run them on Windows with
 `python -m pytest -q files/tests/test_bootstrap.py`.
+
+`.github/workflows/macos-check.yml` runs the setup tests and `native_programs.py` on GitHub's Macs. It is started by
+hand (`gh workflow run macos-check.yml --ref <branch>`), is not one of the seven checks of a pull request, and does not
+replace trying the programs on a Mac: nobody looks at the windows, and Finder's and Gatekeeper's part is missing.
 
 `SITE_URL` (default `http://127.0.0.1:4000`) points the browser tests at another
 server. `CHROMIUM_ARGS` passes extra Chromium flags, split on whitespace.

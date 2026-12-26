@@ -1,0 +1,103 @@
+# The three programs for the Mac, from their ZIPs, on GitHub's own Macs (Apple silicon).
+# By hand only. It is not one of the seven checks of ci.yml, and no pull request and no push to
+# another branch starts it:
+#
+#   gh workflow run macos-check.yml --ref <branch>
+#
+# GitHub takes that command only for a workflow that it knows from the default branch or from an
+# earlier run. For the first run, a push to the candidate's branch that changes THIS FILE starts it.
+#
+# What it shows: setup, windows, figures and files on a real Mac desktop, worked from inside the
+# program. What it cannot show: what a person sees and can reach, Finder, Gatekeeper and the warning
+# about downloaded files. Those stay with the owner's checklist (md-instructions/Release-Candidate.md).
+#
+# Read-only token, no secret, no price or rate source: the programs cannot reach anything outside.
+# CPI Web Scraper is for Windows with Excel and is not here.
+name: macOS check (by hand)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/pre-ui-functional-remediation]
+    paths: [.github/workflows/macos-check.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash  # with -e and pipefail
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  programs:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26        # the current macOS with the newest Python that the programs accept
+            python: "3.14"
+          - os: macos-15        # the one before with the oldest
+            python: "3.11"
+    env:
+      FRAMEWORK: /Library/Frameworks/Python.framework
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Which Mac this is
+        run: |
+          WORK="$RUNNER_TEMP/mac"; mkdir -p "$WORK"; echo "WORK=$WORK" >> "$GITHUB_ENV"
+          {
+            sw_vers
+            echo "Processor: $(uname -m), $(sysctl -n machdep.cpu.brand_string)"
+            echo "Image: $ImageOS $ImageVersion; commit $(git rev-parse HEAD)"
+            echo "Pythons: $(cd "$FRAMEWORK/Versions" && echo 3.*); Homebrew: $(brew list --formula | grep -E '^python' | xargs)"
+          } | tee "$WORK/mac.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(uname -m)" = arm64
+      # The image has five Pythons from python.org. The launcher has to find and use this one.
+      - name: Leave only Python ${{ matrix.python }} of those the programs accept
+        run: |
+          sudo mkdir "$FRAMEWORK/Aside"
+          for v in 3.11 3.12 3.13 3.14; do
+            [ "$v" = "${{ matrix.python }}" ] || [ ! -e "$FRAMEWORK/Versions/$v" ] || sudo mv "$FRAMEWORK/Versions/$v" "$FRAMEWORK/Aside/"
+          done
+          for f in $(brew list --formula | grep -E '^python(-tk)?@3\.1[1-4]$'); do brew uninstall --ignore-dependencies "$f"; done
+          ls "$FRAMEWORK/Versions"
+      - name: Launchers and setup (a small tool, then the real packages of each program, with damage to repair)
+        if: ${{ !cancelled() }}
+        working-directory: _tools/tests
+        run: |
+          python -m pip install -q --disable-pip-version-check pytest==9.1.1
+          python -m pytest -q -rfs test_bootstrap.py test_launcher_repair.py test_packaging.py
+      - name: The programs from their ZIPs
+        if: ${{ !cancelled() }}
+        run: python _tools/tests/native_programs.py programs projects "$WORK/programs"
+      - name: The programs' own tests, in the environments that their launchers made
+        if: ${{ !cancelled() }}
+        run: python _tools/tests/native_programs.py tests "$WORK/programs"
+      # What a Mac has whose owner installed the newest Python: 3.15, which the programs do not accept.
+      - name: A Mac without a Python that fits, and Homebrew's Python
+        if: ${{ !cancelled() && matrix.os == 'macos-26' }}
+        run: |
+          sudo mv "$FRAMEWORK/Versions/${{ matrix.python }}" "$FRAMEWORK/Aside/"
+          /opt/homebrew/bin/python3 _tools/tests/native_programs.py no-python projects "$WORK/without"
+          /opt/homebrew/bin/python3 _tools/tests/native_programs.py tests "$WORK/without"
+      - name: Keep what was seen
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: seen-on-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/mac/mac.txt
+            ${{ runner.temp }}/mac/*/evidence
+          retention-days: 30
