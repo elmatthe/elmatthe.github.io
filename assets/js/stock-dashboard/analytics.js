@@ -33,11 +33,11 @@ export const LARGE_MOVE_LOG = Math.log(1.8);
 // closes a split shows as a one-period price ratio of 1/ratio (3-for-2: 0.667).
 export const SPLIT_RATIOS = [1.25, 4 / 3, 1.5, 2, 2.5, 3, 4, 5, 8, 10, 20];
 export const SPLIT_TOLERANCE = 0.025;
-// Below these spans annualized figures are statistically unstable (a 3-month Sharpe
+// Below this span annualized figures are statistically unstable (a 3-month Sharpe
 // ratio's 5-95% range is roughly -2 to 4.5 when the true value is 1).
-export const SHORT_SAMPLE_DAYS = 182;
-// A return series whose standard deviation is below this is treated as constant
-// (no variance): correlations and betas against it are not defined.
+export const SHORT_SAMPLE_MONTHS = 6;
+// A return series whose standard deviation is below this is treated as constant (no
+// variance): its Sharpe ratio, and correlations and betas against it, are not defined.
 export const MIN_RETURN_STDEV = 1e-9;
 
 const DAY_MS = 86400000;
@@ -45,27 +45,49 @@ const DAY_MS = 86400000;
 export const isoDate = date => date.toISOString().slice(0, 10);
 const finite = value => (typeof value === "number" && Number.isFinite(value) ? value : null);
 
+// The same day of the month `months` earlier (later when negative), or that month's last day.
 function monthsAgo(value, months) {
   const index = value.getUTCFullYear() * 12 + value.getUTCMonth() - months;
   const year = Math.floor(index / 12);
   const month = index - year * 12;
   const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(year, month, Math.min(value.getUTCDate(), lastDay),
-    value.getUTCHours(), value.getUTCMinutes(), value.getUTCSeconds()));
+  return new Date(Date.UTC(year, month, Math.min(value.getUTCDate(), lastDay)));
 }
 
-// Returns { start, end } as Date objects in UTC.
+// Returns { start, end } as Date objects in UTC. The start is a day, so that the same request
+// gives the same window at any time of the day; windowStart says which price it begins with.
 export function resolveHorizon(horizon, now = new Date()) {
   if (!HORIZONS.includes(horizon)) throw new Error("Unsupported comparison horizon.");
   const end = new Date(now.getTime());
+  const today = monthsAgo(end, 0);
   let start;
   // Ten calendar days reliably spans weekends and ordinary exchange holidays; prepareHistory
   // later keeps the latest two completed prices and says whether they are the latest two sessions.
-  if (horizon === "1D") start = new Date(end.getTime() - 10 * DAY_MS);
-  else if (horizon === "YTD") start = new Date(Date.UTC(end.getUTCFullYear(), 0, 1));
-  else if (horizon.endsWith("M")) start = monthsAgo(end, parseInt(horizon, 10));
-  else start = monthsAgo(end, parseInt(horizon, 10) * 12);
+  if (horizon === "1D") start = new Date(today.getTime() - 10 * DAY_MS);
+  else if (horizon === "YTD") start = new Date(Date.UTC(end.getUTCFullYear(), 0, 0)); // 31 December
+  else if (horizon.endsWith("M")) start = monthsAgo(today, parseInt(horizon, 10));
+  else start = monthsAgo(today, parseInt(horizon, 10) * 12);
   return { start, end };
+}
+
+// The day of the first price a window uses. A return is measured from the close before the window
+// begins, as published one-year and year-to-date returns are: the last close on or before the
+// start day. A closure can put that some days earlier; when it is older than closures explain, or
+// there is none (a new listing, the oldest price a source gives), the window begins with the first
+// price after its start.
+export function windowStart(observations, horizon, range, frequency = "daily", mic = null) {
+  const base = horizon === "1D" ? null : observations.filter(o => o.date <= range.start).pop();
+  if (!base) return range.start;
+  const day = isoDate(base.date);
+  return edgesOf({ first: day, last: day, from: day, to: isoDate(range.start) }, frequency, mic).early ? range.start : base.date;
+}
+
+// Whether prices from `first` to `last` cover less than SHORT_SAMPLE_MONTHS, by more weekdays than
+// a market closure explains.
+function isShortSample(first, last, mic) {
+  const due = new Date(monthsAgo(first, -SHORT_SAMPLE_MONTHS).getTime() - DAY_MS);
+  const [from, until] = [isoDate(first), isoDate(last)];
+  return edgesOf({ first: from, last: until, from, to: isoDate(due) }, "daily", mic).early;
 }
 
 // ISO-8601 week label (e.g. 2026-W44) of a UTC date.
@@ -114,8 +136,8 @@ function sessionOf(ticker, [previous, latest], { known, skipped, newer }) {
   return { status: "unconfirmed", missing, note: `${ticker}: this 1D return (${previous} to ${latest}) is not confirmed: there is no price for ${listed(missing)}, and this page does not know whether its exchange was closed then. It may ${doubt}.` };
 }
 
-// Shapes one fetched/offline series for a horizon: completed periods only, trimmed to the
-// requested start. 1D (daily data only) takes the two latest prices, which must be of two sessions
+// Shapes one fetched/offline series for a horizon: completed periods only, from the price the
+// window starts with (windowStart). 1D (daily data only) takes the two latest prices, which must be of two sessions
 // in a row as far as is known here and as recent as the exchange's closures allow; `session` says
 // whether they are shown to be the two latest sessions. A series that cannot be used has no
 // observations and says why in `reason`.
@@ -140,7 +162,8 @@ export function prepareHistory(series, horizon, range, now = new Date()) {
     const session = sessionOf(series.ticker, [previous, latest], { known, skipped, newer: possibleSessions(series.mic, latest, isoDate(now)) });
     return { ...series, observations, warnings: session.note ? [session.note] : [], reason: null, session };
   }
-  const observations = completed.filter(item => item.date >= range.start);
+  const start = windowStart(completed, horizon, range, frequency, series.mic);
+  const observations = completed.filter(item => item.date >= start);
   if (observations.length < 2) return unusable(`fewer than two completed ${periods} in the ${horizon} window${latest ? `; its latest price is from ${latest}` : ""}.`);
   const first = isoDate(observations[0].date);
   const { late, early } = edges(first);
@@ -310,15 +333,16 @@ export function comparisonMetrics(histories, returns, riskFreeAnnual = 0, period
       peak = Math.max(peak, price);
       maxDrawdown = Math.min(maxDrawdown, price / peak - 1);
     }
-    // Continuous-compounding Sharpe on the same log-return basis.
-    let sharpe = m !== null && volatility ? (m * periodsPerYear - Math.log(1 + riskFreeAnnual)) / volatility : null;
+    // Continuous-compounding Sharpe on the same log-return basis. Returns that differ only by
+    // rounding have no risk to divide by.
+    const sharpe = hasVariance(values) ? (m * periodsPerYear - Math.log(1 + riskFreeAnnual)) / volatility : null;
     const first = history.observations[0]?.date;
     const last = history.observations[history.observations.length - 1]?.date;
     const spanDays = first && last ? (last - first) / DAY_MS : 0;
     // One return cannot be annualized meaningfully (a -2% day is not "-99.6% a year").
     const onePeriod = values.length < 2;
     const spacing = spacingOf(returns[ticker].map(row => [row.previousDate, row.currentDate]), history.frequency || "daily", history.mic);
-    const shortSample = spanDays < SHORT_SAMPLE_DAYS;
+    const shortSample = !first || isShortSample(first, last, history.mic);
     return {
       ticker,
       currency: history.currency || null,
@@ -493,7 +517,7 @@ export function runComparison(histories, { riskFreeAnnual = 0, excludeSplitLike 
   for (const [ticker, rows] of Object.entries(returns)) {
     const moves = largeMoves(rows);
     if (moves.length) warnings.push(`${ticker}: ${moves.length} unusually large one-period move${moves.length === 1 ? "" : "s"} (${moves.slice(0, 3).map(m => `${m.date} ${(m.change * 100).toFixed(0)}%`).join(", ")}): possibly an unadjusted split or a data error. Check before relying on the results.`);
-    if (rows.length >= 2 && !hasVariance(rows.map(r => r.value))) warnings.push(`${ticker}: its price did not change in this window, so correlations and betas against it are not defined.`);
+    if (rows.length >= 2 && !hasVariance(rows.map(r => r.value))) warnings.push(`${ticker}: its returns do not vary in this window, so its Sharpe ratio, and correlations and betas against it, are not defined.`);
   }
   const { matrix, counts } = correlationMatrix(returns);
   const metrics = comparisonMetrics(histories, returns, riskFreeAnnual, periodsPerYear);

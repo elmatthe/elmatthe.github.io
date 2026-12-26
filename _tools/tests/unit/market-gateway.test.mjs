@@ -204,6 +204,20 @@ test("unsupported and invalid symbols are refused without an upstream request", 
   assert.equal(parseSymbol("DLR-U.TO").mic, "XTSE");
 });
 
+test("a symbol has at most 14 characters before its suffix, and 20 in all", async () => {
+  const { get, calls } = setup();
+  const [fits, tooLong] = ["ABCDEFGHIJKLMN", "ABCDEFGHIJKLMNO"];
+  assert.deepEqual([fits.length, tooLong.length], [14, 15]);
+  for (const symbol of [tooLong, `${tooLong}.TO`, "BRK-A-B-C-D-E-F", `${tooLong}PQRS`]) {
+    assert.ok(symbol.length <= 20, "short enough for the limit of the whole symbol");
+    const r = await get(quote(symbol));
+    assert.deepEqual([r.status, r.body.error.code, r.body.error.definitive], [400, "invalid_symbol", true], symbol);
+    assert.equal((await get(history(symbol, "1y"))).body.error.code, "invalid_symbol", symbol);
+  }
+  assert.equal(calls.length, 0, "refused before any upstream request");
+  assert.deepEqual([parseSymbol(fits).mic, parseSymbol(`${fits}.TO`).mic], ["US", "XTSE"]);
+});
+
 test("query validation: only the listed parameters, each once; ranges and intervals allowlisted", async () => {
   const { get, calls } = setup();
   const bad = [

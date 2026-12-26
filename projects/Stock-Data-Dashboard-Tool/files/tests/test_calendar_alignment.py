@@ -1,6 +1,7 @@
 """Audit Appendix C, R1/R3/R4/R7/R8/R13: calendar alignment, chart, bins, FX, CSV, variance."""
 import datetime as dt
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -258,3 +259,26 @@ def test_log_mode_sharpe_and_alpha_use_a_log_risk_free_rate_like_the_browser(rf)
     assert desktop["alpha"] == pytest.approx(web["regression"][0]["alpha"], rel=1e-9)
     # Simple-return mode keeps rf / P.
     assert risk_free_per_period(rf, 252, "Simple returns") == rf / 252
+
+
+@pytest.mark.parametrize("return_type", ["Simple returns", "Log returns"])
+def test_a_price_that_grows_at_a_constant_rate_has_no_sharpe_ratio(return_type):
+    """SD-08: its returns differ only by rounding, and dividing by that gave a Sharpe of 4e13."""
+    days = pd.bdate_range("2026-01-28", periods=215)
+    prices = pd.DataFrame({"GEO": [100 * math.exp(0.0004 * k) for k in range(215)], "TEN": [float(f"{100 * math.exp(0.0004 * k):.10g}") for k in range(215)],
+                           "FLAT": [25.0] * 215, "MOVES": _path(215)}, index=days)
+    table = compute_dashboard_metrics(prices, compute_returns(prices, return_type), 252, 0.02, return_type).set_index("Ticker")
+    assert table["Sharpe Ratio"].isna().to_dict() == {"GEO": True, "TEN": True, "FLAT": True, "MOVES": False}
+    assert table.loc["GEO", "Total Return"] == pytest.approx(math.exp(0.0004 * 214) - 1) and table.loc["GEO", "Annualized Volatility"] < 1e-12
+
+
+def test_the_monthly_charts_of_a_daily_run_use_completed_months():
+    """SD-06: the 12-month windows counted the days since the last month end as a month."""
+    import main
+    days = pd.bdate_range("2023-01-02", "2024-03-13")
+    prices = pd.DataFrame({"A": _path(len(days)), "B": _path(len(days), 50, 3)}, index=days)
+    volatility, correlation, *_ = main.StockAnalyticsApp._rolling_chart_inputs(None, prices, compute_returns(prices), "Daily", "Simple returns")
+    assert volatility.index[-1] == pd.Timestamp("2024-02-29") and len(volatility.dropna()) == 13
+    assert correlation.index[-1] == "2024-01|2024-02", correlation.index[-1]
+    whole = prices.loc[:"2023-12-29"]  # December 2023 ends on a Sunday; Friday the 29th completes it
+    assert main.StockAnalyticsApp._rolling_chart_inputs(None, whole, compute_returns(whole), "Daily", "Simple returns")[0].index[-1] == pd.Timestamp("2023-12-31")

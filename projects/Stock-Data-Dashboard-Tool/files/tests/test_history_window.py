@@ -115,8 +115,9 @@ def test_weekly_and_monthly_bars_of_a_past_year(frequency, bars):
     last_days = {}
     for day in weekdays("2024-01-01", "2024-12-31"):
         last_days[day.isocalendar()[:2] if frequency == "Weekly" else day.month] = day
+    last_days.pop((2025, 1), None)  # 2024 ends on a Tuesday, inside this week (SD-06)
     expected = sorted(last_days.values())
-    assert [d.date() for d in result.prices.index] == expected and len(expected) >= bars
+    assert [d.date() for d in result.prices.index] == expected and len(expected) == bars
     assert metrics(result, "2024-01-01", "2024-12-31", frequency)["Data Completeness"] == "Complete"
 
 

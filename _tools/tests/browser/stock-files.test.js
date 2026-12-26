@@ -47,11 +47,11 @@ const DAY = 86400000;
   const hole = from.filter((_, i) => i < 60 || i >= 190), week = from.filter((_, i) => i < 120 || i >= 125);
   const same = (_, day) => wave(index.get(day));
   let shown = await compareFiles({ FULL: file("FULL", YEAR, same), HOLE: file("HOLE", hole, same), WEEK: file("WEEK", week, same) }, "9M");
-  // The reference for the dates the table shows: they begin on or the day after the start requested.
-  const start9 = Date.parse(/requested (\d{4}-\d{2}-\d{2})/.exec(await page.locator("#sddCompareMeta").innerText())[1]);
+  // The reference: from the last price on or before the start requested to yesterday's (SW-05).
+  const baseOf = async () => { const start = /requested (\d{4}-\d{2}-\d{2})/.exec(await page.locator("#sddCompareMeta").innerText())[1]; return YEAR.filter(day => day <= start).length - 1; };
   const [first9, last9] = shown.FULL[9].split(" → ").map(day => index.get(day));
   const expected9 = Math.exp(Math.log(wave(last9) / wave(first9)) / (last9 - first9) * 252) - 1;
-  check(last9 === YEAR.length - 1 && Math.abs(Date.parse(YEAR[first9]) - start9) <= 4 * DAY && shown.FULL[4] === `${(expected9 * 100).toFixed(2)}%` && shown.FULL[8] === String(last9 - first9) && !/—|≈/.test(shown.FULL.slice(3, 9).join(" ")),
+  check(last9 === YEAR.length - 1 && first9 === await baseOf() && shown.FULL[4] === `${(expected9 * 100).toFixed(2)}%` && shown.FULL[8] === String(last9 - first9) && !/—|≈/.test(shown.FULL.slice(3, 9).join(" ")),
     `a complete series keeps its figures (${shown.FULL.slice(3, 9).join(", ")}; reference ${(expected9 * 100).toFixed(2)}%)`);
   check(shown.HOLE.slice(4, 7).join() === "—,—,—" && /^-?[\d.]+%$/.test(shown.HOLE[3]) && /^-?[\d.]+%$/.test(shown.HOLE[7]), `six months without prices: no annualized figure, total return and drawdown stay (${shown.HOLE.slice(3, 9).join(", ")})`);
   check(shown.WEEK.slice(4, 7).every(v => v.startsWith("≈ ")), `one missing week: marked as approximate (${shown.WEEK.slice(3, 9).join(", ")})`);
@@ -75,6 +75,24 @@ const DAY = 86400000;
   await page.waitForFunction(() => /HOLE loaded/.test(document.querySelector("#sddSnapshotStatus").textContent));
   check(/1Y volatility\s*—/.test(await page.locator("#sddSnapshotMarket").innerText()) && /HOLE: annualized return, volatility and Sharpe ratio are left out/.test(await page.locator("#sddSnapshotSource").innerText()), "the snapshot leaves the volatility out too, with the reason");
   await page.click("#sddTab-compare");
+
+  // Where each horizon starts, and that half a year of prices is not marked as less (SW-05).
+  const yearEnd = `${new Date().getUTCFullYear() - 1}-12-31`;
+  for (const [horizon, short] of [["6M", false], ["1M", true], ...(YEAR.at(-1) > yearEnd ? [["YTD", null]] : [])]) {
+    shown = await compareFiles({ FULL: file("FULL", YEAR, same), REF: file("REF", YEAR, i => 50 + i % 7) }, horizon);
+    const [first, last] = shown.FULL[9].split(" → ").map(day => index.get(day));
+    const marked = shown.FULL.slice(4, 7).some(v => v.startsWith("≈ ")), warned = /from less than six months of data/.test(await said());
+    check(first === await baseOf() && last === YEAR.length - 1 && shown.FULL[3] === `${((wave(last) / wave(first) - 1) * 100).toFixed(2)}%` && shown.FULL[8] === String(last - first) && (short === null || (marked === short && warned === short)),
+      `${horizon}: from the last close on or before its start (${shown.FULL[9]}: ${shown.FULL[3]}, ${shown.FULL[8]} returns), ${marked ? "marked as" : "not called"} less than six months`);
+    if (horizon === "YTD") check(YEAR[first] <= yearEnd && YEAR[first + 1] > yearEnd, `YTD starts from the last close of the year before (${YEAR[first]})`);
+  }
+
+  // A price that grows at a constant rate (SW-07).
+  const growth = ["Date,Close,Currency", ...YEAR.map((day, i) => `${day},${100 * Math.exp(0.0004 * i)},USD`)].join("\n");
+  shown = await compareFiles({ GEO: growth, FULL: file("FULL", YEAR, same) }, "9M");
+  const growthText = await said();
+  check(shown.GEO[6] === "—" && shown.GEO[5] === "0.00%" && !/^0\.00%$|—/.test(shown.GEO[3]) && shown.FULL[6] !== "—" && growthText.includes("GEO: its returns do not vary in this window, so its Sharpe ratio, and correlations and betas against it, are not defined.") && !/did not change/.test(growthText),
+    `constant growth has no Sharpe ratio and is not called unchanged (${shown.GEO.slice(3, 9).join(", ")})`);
 
   // Three adjusted closes in 210 rows.
   shown = await compareFiles({ FULL: file("FULL", YEAR, same, same), THREE: file("THREE", from.slice(-210), same, same).split("\n").map((l, i) => (i === 0 || [1, 121, 210].includes(i) ? l : l.replace(/,[\d.]+,USD$/, ",,USD"))).join("\n") }, "9M");
@@ -125,6 +143,38 @@ const DAY = 86400000;
     return Object.fromEntries(await p2.$$eval("#sddMetricsTable tbody tr", trs => trs.map(tr => [tr.children[0].textContent, [...tr.children].map(c => c.textContent)])));
   };
   const text2 = id => p2.locator(id).innerText();
+
+  // One month at that moment starts on Sunday 2026-10-25, so with the close of Friday the 23rd (SW-05).
+  const rateRequests = [];
+  p2.on("request", r => { const u = new URL(r.url()); if (u.hostname === "www.bankofcanada.ca") rateRequests.push(u.searchParams.get("start_date")); });
+  const compare1M = async (files, { basis = "adjusted", normalize = "off" } = {}) => {
+    await p2.setInputFiles("#sddCsvFiles", Object.entries(files).map(([ticker, text]) => ({ name: `${ticker}.csv`, mimeType: "text/csv", buffer: Buffer.from(text) })));
+    await p2.waitForFunction(n => new RegExp(`Loaded ${n} tickers`).test(document.querySelector("#sddCompareStatus").textContent), Object.keys(files).length);
+    await p2.selectOption("#sddBasis", basis);
+    await p2.selectOption("#sddNormalize", normalize);
+    await p2.selectOption("#sddHorizon", "1M");
+    await p2.click("#sddRunCompare");
+    await p2.waitForFunction(() => !document.querySelector("#sddRunCompare").disabled && !/Loaded|Reading|Normalizing/.test(document.querySelector("#sddCompareStatus").textContent), null, { timeout: 60000 });
+    return Object.fromEntries(await p2.$$eval("#sddMetricsTable tbody tr", trs => trs.map(tr => [tr.children[0].textContent, [...tr.children].map(c => c.textContent)])));
+  };
+  const month = i => 80 + 3 * Math.sin(i), at1M = day => month(NOV.indexOf(day));
+  const splitAfterBase = file("SPLIT0", NOV, (i, day) => month(i) * (day <= "2026-10-23" ? 2 : 1), month);
+  shown = await compare1M({ GOOD: file("GOOD", NOV, month), REF: file("REF", NOV, i => 50 + i % 7), SPLIT0: splitAfterBase }, { basis: "close" });
+  check(shown.GOOD[9] === "2026-10-23 → 2026-11-24" && shown.GOOD[3] === `${((at1M("2026-11-24") / at1M("2026-10-23") - 1) * 100).toFixed(2)}%` && shown.GOOD[8] === "22", `1M from the Friday before its start (${shown.GOOD[9]}: ${shown.GOOD[3]}, ${shown.GOOD[8]} returns)`);
+  check(!shown.SPLIT0 && (await text2("#sddCompareNotice")).includes("SPLIT0 was left out: its adjusted closes show a 2-for-1 split on 2026-10-26"), "a split on the first session after that close is seen");
+  shown = await compare1M({ GOOD: file("GOOD", NOV, month), REF: file("REF", NOV, i => 50 + i % 7) }, { normalize: "CAD" });
+  check(shown.GOOD[9] === "2026-10-23 → 2026-11-24" && /^CAD/.test(shown.GOOD[1]) && rateRequests.length > 0 && rateRequests.every(day => day === "2026-09-27"), `converted to CAD from the same day; the exchange rates are asked for from four weeks before the start (${shown.GOOD[9]}, ${rateRequests})`);
+  const TWELVE = weekdaysTo(Date.parse("2026-11-24T00:00:00Z"), 270).filter(day => day !== "2025-11-25"), start1Y = TWELVE.indexOf("2025-11-24"); // no price on the start day
+  await compare1M({ LONG: file("LONG", TWELVE, wave), REF: file("REF", TWELVE, i => 50 + i % 7) });
+  await p2.click("#sddTab-snapshot");
+  await p2.fill("#sddSnapshotTicker", "LONG");
+  await p2.click("#sddSnapshotRun");
+  await p2.waitForFunction(() => /LONG loaded/.test(document.querySelector("#sddSnapshotStatus").textContent));
+  const year1 = `${((wave(TWELVE.length - 1) / wave(start1Y) - 1) * 100).toFixed(2)}%`;
+  check(new RegExp(`1Y total return\\s*${year1.replace(".", "\\.")}`).test(await text2("#sddSnapshotMarket")), `the snapshot's year starts with the last close before its start day too (${year1})`);
+  await p2.click("#sddTab-compare");
+  await p2.selectOption("#sddBasis", "adjusted");
+
   shown = await compare1D({ GOOD: NOV, TEST: but("2026-11-19", "2026-11-20", "2026-11-24"), BEHIND: but("2026-11-24"), "7203.T": but("2026-11-23") });
   check(!shown.TEST && (await text2("#sddCompareNotice")).includes("TEST: it has no price for 2026-11-19 and 2026-11-20, which are not scheduled holidays of its exchange, so 2026-11-18 to 2026-11-23 is more than one session."), "1D: +10% over three sessions is not shown as a 1D return, and the notice says why");
   check(shown.GOOD[3] === "10.00%" && shown.GOOD[9] === "2026-11-23 → 2026-11-24", `1D: the others keep theirs, without a mark (${shown.GOOD[3]}, ${shown.GOOD[9]})`);

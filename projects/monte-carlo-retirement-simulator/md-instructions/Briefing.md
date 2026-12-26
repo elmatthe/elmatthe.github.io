@@ -19,7 +19,7 @@ It runs two ways from the same model:
 - Key Libraries: `numpy` (simulation + percentiles), `openpyxl` (Excel report),
   `matplotlib` (embedded fan chart), pinned in `scripts/requirements.txt`. Tests
   (`files/tests/`) use `pytest`, which is a developer dependency only.
-- Web tool: vanilla JavaScript with Chart.js (loaded from a CDN); Box–Muller normal draws.
+- Web tool: vanilla JavaScript with Chart.js (the site's own copy); Box–Muller normal draws.
 
 ## Architecture
 Entry point is `scripts/main.py`, which imports `monte_carlo.ui.main`. The package is split

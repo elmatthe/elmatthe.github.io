@@ -41,7 +41,7 @@ from config import (
     ensure_directory,
     parse_normalization_choice,
 )
-from data_sources import MARKET_SOURCE, DataSourceError, OfflineCsvSource, get_data_source
+from data_sources import MARKET_SOURCE, DataSourceError, OfflineCsvSource, get_data_source, last_weekdays
 from market_data.catalog import PROVIDERS
 from market_data.service import MarketData
 from market_data.sources_tk import SourceListDialog, order_summary
@@ -117,8 +117,9 @@ def build_offline_csv_not_enough_data_message(failed_tickers: dict[str, str]) ->
     available_ranges = sorted({match for message in failed_tickers.values() for match in re.findall(r"Available range: ([^\n]+)", message)})
 
     if not date_overlap:
+        too_short = next((f"{message}\n\n" for message in failed_tickers.values() if "contain no completed" in message), "")
         return (
-            "At least two valid securities are required for comparison.\n\n"
+            f"At least two valid securities are required for comparison.\n\n{too_short}"
             "See Logs / Warnings for details about missing tickers, date range issues, or CSV format problems."
         )
 
@@ -144,7 +145,7 @@ def build_offline_csv_not_enough_data_message(failed_tickers: dict[str, str]) ->
     lines.extend(
         [
             "",
-            "To test Offline CSV with the included sample, use 2024-01-02 to 2024-01-04.",
+            "To test Offline CSV with the included sample, use 2024-01-02 to 2024-01-04 and the Daily frequency.",
             "For live 2025-2026 market data, switch Data Source to Market data (your source list).",
             "",
             "At least two valid securities are required for comparison, but the main issue appears to be that the selected date range does not overlap the Offline CSV data.",
@@ -183,7 +184,7 @@ def build_offline_csv_failure_summary(failed_tickers: dict[str, str]) -> str:
         lines.extend(date_overlap)
         lines.append("")
         lines.append("The sample CSV in test-files/sample_prices.csv uses dates from 2024-01-02 to 2024-01-04.")
-        lines.append("Use that date range for Offline CSV sample testing, or switch Data Source to Market data (your source list) for live 2025-2026 market data.")
+        lines.append("Use that date range and the Daily frequency for Offline CSV sample testing, or switch Data Source to Market data (your source list) for live 2025-2026 market data.")
     if other:
         lines.append("")
         lines.append("Other Offline CSV issues:")
@@ -301,7 +302,7 @@ class StockAnalyticsApp(tk.Tk):
         ttk.Button(parent, text="Browse", command=self._browse_offline_folder).grid(row=row, column=2, sticky="ew")
 
         row += 1
-        self.offline_helper_label = ttk.Label(parent, text="Offline CSV sample dates: 2024-01-02 to 2024-01-04", wraplength=280)
+        self.offline_helper_label = ttk.Label(parent, text="Offline CSV sample: 2024-01-02 to 2024-01-04, frequency Daily", wraplength=280)
         self.offline_helper_label.grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 4))
         self._offline_helper_grid = self.offline_helper_label.grid_info().copy()
 
@@ -743,6 +744,7 @@ class StockAnalyticsApp(tk.Tk):
         normalized = frequency.strip().lower()
         if normalized == "daily":
             monthly_prices = prices.resample("ME").last().dropna(how="all")
+            monthly_prices = monthly_prices[last_weekdays(monthly_prices.index) <= prices.index[-1]]  # completed months only
             return (even(compute_returns(monthly_prices, return_type), monthly_prices, "monthly"), compute_interval_returns(monthly_prices, return_type, "monthly"),
                     12, 12, "12-month window")
         returns = even(returns, prices, frequency)

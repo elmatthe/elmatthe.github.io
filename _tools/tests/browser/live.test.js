@@ -94,7 +94,7 @@ const DAY = 86400000;
   check(stNet.errors.length === 0, "no JavaScript errors on the Stock tool");
   const hosts = [...new Set([...rbNet.external, ...stNet.external].map(u => new URL(u).hostname))];
   console.log(`  hosts contacted: ${hosts.join(", ")}`);
-  check(hosts.every(h => /^(www\.bankofcanada\.ca|data-api\.ecb\.europa\.eu|www\.alphavantage\.co|cdn\.jsdelivr\.net)$/.test(h)), "only official FX sources, Alpha Vantage and the Chart.js CDN were contacted");
+  check(hosts.every(h => /^(www\.bankofcanada\.ca|data-api\.ecb\.europa\.eu|www\.alphavantage\.co)$/.test(h)), "only official FX sources and Alpha Vantage were contacted");
 
   await browser.close();
   process.exit(done() ? 1 : 0);

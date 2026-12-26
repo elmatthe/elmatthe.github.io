@@ -47,7 +47,23 @@ test("a constant benchmark has no beta, correlation or diversification flag (no 
   const reg = A.regression(result.returns.MOV, result.returns.FLAT, 0.04, 252);
   assert.equal(reg.beta, null);
   assert.match(reg.note, /no variance/);
-  assert.ok(result.warnings.some(w => /FLAT: its price did not change/.test(w)));
+  assert.ok(result.warnings.includes("FLAT: its returns do not vary in this window, so its Sharpe ratio, and correlations and betas against it, are not defined."));
+});
+
+test("a price that grows at a constant rate has no Sharpe ratio, and is not said to be unchanged (SW-07)", () => {
+  // 100 x exp(0.0004 k): the returns differ by rounding only, and gave a Sharpe ratio of 4.2e13.
+  const growth = digits => series("GEO", Array.from({ length: 215 }, (_, k) => Number((100 * Math.exp(0.0004 * k)).toPrecision(digits))));
+  for (const digits of [17, 10]) {
+    const r = A.runComparison({ GEO: growth(digits), MOV: series("MOV", drift(215)) }, { riskFreeAnnual: 0.02 });
+    const [geo, mov] = r.metrics;
+    assert.equal(geo.sharpe, null, `${digits} digits`);
+    assert.ok(Math.abs(geo.totalReturn - (Math.exp(0.0004 * 214) - 1)) < 1e-9 && geo.annualizedVolatility < 1e-7);
+    assert.ok(Number.isFinite(mov.sharpe), "a series that moves keeps its own");
+    assert.deepEqual(r.warnings.filter(w => w.startsWith("GEO")), ["GEO: its returns do not vary in this window, so its Sharpe ratio, and correlations and betas against it, are not defined."]);
+  }
+  // Rounded to cents the returns do vary, and the ratio is what the prices say.
+  const cents = A.runComparison({ GEO: series("GEO", Array.from({ length: 215 }, (_, k) => Number((100 * Math.exp(0.0004 * k)).toFixed(2)))) }, { riskFreeAnnual: 0.02 });
+  assert.ok(Math.abs(cents.metrics[0].sharpe - 146.43768737999144) < 1e-6);
 });
 
 test("1D: a single return is not annualized; under six months is flagged as a short sample", () => {

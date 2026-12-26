@@ -258,9 +258,10 @@ provider's stated currency (checked against the curated reference: a different c
 is refused), `quoteUnit` (`GBp` → GBP ÷100), `notes` (delay). Never labelled real-time.
 
 **History** (Stock): daily for every horizon (gateway ranges 1mo…5y, counted back from today
-and chosen to reach the window's start; on the desktop, whose windows may end in the past, the
-answer is also checked against the window: see "Coverage" below), both `close` (split-adjusted, not dividend-adjusted) and `adjClose` (splits and
-distributions) kept apart; `selectBasis` uses adjusted closes only when the source has
+and chosen to reach the window's start; on the web two weeks more, for the last close before it;
+on the desktop, whose windows may end in the past, the answer is also checked against the window:
+see "Coverage" below), both `close` (split-adjusted, not dividend-adjusted) and `adjClose` (splits
+and distributions) kept apart; `selectBasis` uses adjusted closes only when the source has
 them and otherwise says it used closes, so mixed bases are flagged "Not comparable". A session
 that was still trading when Yahoo Finance was asked is dropped (section 0.3); missing days stay
 missing. Provenance per series (source,
@@ -522,18 +523,18 @@ bring-your-own-key provider.
   with the key.
 - **Same-origin scripts.** Any script running on `elmatthe.github.io` can read both
   storages; the pages say so.
-  - The Rebalancer loads no third-party script.
-  - The Stock and Monte Carlo pages load only Chart.js 4.4.2 from jsDelivr. It is
-    pinned with Subresource Integrity (`sha384-zuFoHkJ6…`, checked against the npm
-    tarball), so a modified file is refused. The layout requires `{src, integrity}`
-    for every `vendor_js` entry.
-  - `chart.umd.js` is the package's own minified build. jsDelivr generates `.min.js`
-    on the fly, so that file's hash is not guaranteed.
+  - No page loads a script from another site. The Rebalancer and CPI pages use no
+    third-party code.
+  - The Stock and Monte Carlo pages use Chart.js 4.4.2, from this site's own copy
+    (`assets/vendor/chart.js/4.4.2/chart.umd.js`, the package's own minified build,
+    unmodified). It is pinned with Subresource Integrity (`sha384-zuFoHkJ6…`, checked
+    against the npm tarball), so a modified file is refused. The layout requires
+    `{src, integrity}` for every `vendor_js` entry (`chart-library.test.mjs`).
 - **No Content-Security-Policy.** GitHub Pages cannot send CSP headers. A `<meta>`
   CSP would need `'unsafe-inline'` for the site-wide inline script, and could not
-  protect other pages on the same origin, which can read the same storage. SRI on the
-  only third-party script, no third-party scripts on the Rebalancer, and
-  session-only storage by default are the controls used instead.
+  protect other pages on the same origin, which can read the same storage. No script
+  from another site, SRI on the one library, and session-only storage by default are the
+  controls used instead.
 - **Request URLs.** Built with `URLSearchParams` from validated symbols (pattern-checked;
   path, query and whitespace characters rejected). FX series codes come from fixed
   allow-lists. No user-supplied URLs are fetched.
@@ -547,9 +548,10 @@ bring-your-own-key provider.
   200,000 rows, and parsed as text. Exports neutralize spreadsheet formulas (section 0.3): a
   leading `= + - @`, tab or line break is prefixed with `'`, and in CSV files also one after a
   separator inside a text.
-- **Hosts.** The pages contact only `www.bankofcanada.ca`, `data-api.ecb.europa.eu`,
-  `www.alphavantage.co` (with a key) and `cdn.jsdelivr.net` (Chart.js). The browser
-  tests block and fail on any other host.
+- **Hosts.** The Rebalancer and Stock pages contact only the site's data gateway (Yahoo
+  Finance prices), `www.bankofcanada.ca`, `data-api.ecb.europa.eu` and, with the visitor's
+  own key, `www.alphavantage.co`, `api.marketstack.com` and `finnhub.io`. No page contacts a
+  CDN. The browser tests block and fail on any other host.
 
 ## 9. Deployment, configuration and operations
 

@@ -397,3 +397,31 @@ def test_total_return_and_drawdown_use_the_same_prices_as_the_returns():
     prices = pd.DataFrame({"A": [100.0, 0.0, 110.0, float("inf"), 121.0, -5.0]}, index=pd.bdate_range("2024-01-02", periods=6))
     row = compute_dashboard_metrics(prices, compute_returns(prices), 252).iloc[0]
     assert (row["Total Return"], row["Max Drawdown"], row["Observations"]) == (pytest.approx(0.21), 0.0, 2)
+
+
+# ------------------------------------------------------ files that are not UTF-8 text (SD-09)
+@pytest.mark.parametrize("encoding, header", [("utf-16", HEADER), ("utf-16-le", HEADER), ("utf-16-be", HEADER), ("cp1252", HEADER.replace("Currency", "Currency,Soci\u00e9t\u00e9"))])
+def test_a_file_in_another_encoding_is_named_with_the_way_to_save_it(tmp_path, encoding, header):
+    """Excel's "Unicode Text" is UTF-16 and its plain "CSV" is the Windows code page."""
+    text = combined(header=header)
+    (tmp_path / "from excel.csv").write_bytes(text.encode(encoding))
+    with pytest.raises(DataSourceError) as error:
+        load_offline_csv_folder(str(tmp_path))
+    assert str(error.value) == 'from excel.csv is not a UTF-8 text file. In Excel, save it as "CSV UTF-8 (Comma delimited)".'
+    (tmp_path / "from excel.csv").write_bytes(text.encode("utf-8-sig"))
+    assert sorted(load_offline_csv_folder(str(tmp_path))) == ["AAA", "BBB"], "the same file as Excel's CSV UTF-8 is read"
+
+
+@pytest.mark.parametrize("stamp", [lambda d: f"{d} 00:00:00-05:00", lambda d: f"{d} 00:00:00{'-05:00' if d < dt.date(2024, 3, 10) else '-04:00'}"])
+def test_dates_with_a_utc_offset_are_named_with_their_line(tmp_path, stamp):
+    with pytest.raises(DataSourceError) as error:
+        load_offline_csv_folder(str(write(tmp_path, combined(date=stamp))))
+    assert str(error.value).startswith('prices.csv, line 2: Date "2024-01-02 00:00:00-05:00" is not in the form YYYY-MM-DD. 252 rows of 252 cannot be used.')
+    assert "Write every date as YYYY-MM-DD" in str(error.value)
+
+
+def test_a_file_that_cannot_be_opened_is_named(tmp_path):
+    write(tmp_path, combined())
+    (tmp_path / "archive.csv").mkdir()  # opening it fails, as a file locked by another program does
+    with pytest.raises(DataSourceError, match=r"^archive\.csv cannot be opened \(.+\)\. If another program has it open, close it there and try again\.$"):
+        load_offline_csv_folder(str(tmp_path))

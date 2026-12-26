@@ -1,5 +1,38 @@
 # Stock Comparison & Analytics Tool - Changelog
 
+## Unreleased — 2026-12-25 (where periods start and end; web and desktop)
+- **Website: a horizon is measured from the last close on or before its first day**, as published one-year and
+  year-to-date returns are, and YTD from the last close of the year before. It began with the first close *after* that
+  day, so every total missed one session's return. Totals move by that one session, usually by less than 2%. The dates used are shown as before. Six months of complete prices are no longer
+  marked as "less than six months" (three runs in four were).
+- **Desktop: a week or month that the end date cuts short is left out.** A run to Wednesday 2024-03-13 counted that
+  day's price as March's, which turned a total return of -1.11% into +1.73%. The log names what is left out. A file
+  that itself ends inside a month is treated the same way; files of weekly or monthly prices keep their last one. The
+  12-month charts of a daily run use completed months only.
+- Desktop: **rolling volatility** uses each ticker's own last 26 weekly or 12 monthly returns. When two markets' weeks
+  end on different days, half the window was empty.
+- **A price that grows at a constant rate has no Sharpe ratio.** Its returns differ by rounding only, which gave 4 x 10^13.
+  The website no longer says that such a price "did not change".
+- Desktop: a period without a completed week or month (such as the current month) says so; it ended with "single
+  positional indexer is out-of-bounds". One price only, and so no return, is said too. The sample in `test-files/` needs
+  the Daily frequency: the README, the window and the messages name it.
+- Desktop: a UTF-16 file without a byte-order mark, and a file that another program has locked, are named with what to do.
+- **Keys and settings:** a `keys.json` that cannot be read was replaced without a word by the next key you saved. It is
+  reported at the start and kept beside the new file. A plan limit of 0.5, or a damaged one, no longer stops every
+  request.
+- An answer that is cut off, names another symbol or holds an impossible date or number is a failure of that source, and
+  the next one is asked. Marketstack's rows without a price are left out. "Check again" clears a limit only after a good
+  answer.
+
+## Unreleased — 2026-12-25 (setup and launcher)
+- **Setup repairs any damaged package.** Only the packages named in `requirements.txt` were checked, by importing
+  them. The files of every installed package are now compared with its own list, all packages have a fixed version,
+  and the environment is built again when reinstalling is not enough; the old one returns if that fails.
+- **Starts from a network folder** (`\\server\share`), which failed before with a wrong message.
+- A folder path that is too long, an incomplete copy (a program started inside the ZIP), a read-only folder and
+  characters that Python cannot use in a path are named, with what to do.
+- The program's own exit code is passed on, and the log is mentioned only when this start wrote one.
+
 ## Unreleased — 2026-12-25 (annualized figures and prices; web and desktop)
 - **Annualized figures need a price for every period.** Every return counted as one trading day,
   week or month, whatever its length: a year with a six-month hole was annualized at 23.96%

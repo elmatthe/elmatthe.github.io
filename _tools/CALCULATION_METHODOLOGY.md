@@ -92,8 +92,20 @@ sum to match JavaScript bit for bit.
 - Annualized return `exp(mean × P) − 1`; volatility `stdev × √P` (sample); Sharpe
   `(mean × P − ln(1 + rf)) / volatility`; max drawdown from the running peak of the
   chosen price basis; OLS beta and alpha of excess log returns against a benchmark.
-- Correlations only over identical intervals, at least 3 shared returns, and not defined
-  when either series has a standard deviation below 1e-9 (constant series).
+- **Where a window starts.** With the last close on or before its start day, as published
+  one-year and year-to-date returns do: the day one year (or 1, 3, 6, 9 months, 3 or 5 years)
+  ago, and 31 December for YTD. Only calendar days (UTC) count, so the same request gives the
+  same window at any time of the day. When that close is older than a market closure explains
+  (4 weekdays, 7 in Shanghai, Shenzhen and Tokyo; 3 more for weekly and 22 for monthly prices),
+  or the source has none (a new listing; at 5Y Yahoo Finance's oldest price can be a day or two
+  late), the window starts with the first price after its start day. A complete year has 52
+  weekly or 12 monthly returns. The price basis, splits and exchange rates of that first price
+  are judged like all others. Until 2026-12-25 a window began with the first close *after* its
+  start: every total missed the return of one session, and YTD that of the year's first one.
+- Correlations only over identical intervals, at least 3 shared returns.
+- A standard deviation of the returns of 1e-9 or less is rounding, not variance (a flat price,
+  or one that grows at a constant rate): the Sharpe ratio, and correlations and beta against
+  that series, are not defined. The same on the desktop.
 - A close that moves by a common split ratio (5:4, 4:3, 3:2, 2, 2.5, 3, 4, 5, 8, 10, 20, or
   their reverses, within 2.5%) excludes the series, by default (`excludeSplitLike`), only when
   there is evidence that the closes are as traded. Closes the source says are adjusted for
@@ -104,7 +116,9 @@ sum to match JavaScript bit for bit.
   Weekly and monthly moves and moves across a hole are price moves. No synthetic adjustment
   factors are applied. The desktop has no such check.
 - A security that is left out is listed with its reason; the others keep their results.
-- Spans under 182 days mark annualized figures with ≈ and a caveat. A 1-day horizon compares
+- Prices over less than six calendar months, by more weekdays than a closure explains, mark
+  annualized figures with ≈ and a caveat: always at 1M and 3M, never at 6M when the prices are
+  complete (the earlier limit of 182 days marked three runs in four). A 1-day horizon compares
   the two latest sessions and shows no annualized return, volatility or Sharpe (a single
   return): a security whose last price is older than a market closure explains, or that has no
   price for the session before, is left out with its date, and returns of different days are
@@ -139,14 +153,25 @@ sum to match JavaScript bit for bit.
   Two files of one ticker are never mixed across kinds, and an adjusted close is never shown
   as a plain one.
 
-**Desktop (`Stock-Data-Dashboard-Tool/scripts/analytics.py`, v0.5.0).**
+**Desktop (`Stock-Data-Dashboard-Tool/scripts/analytics.py`, v0.6.0).**
+- The period is the start and end date entered: from the first price on or after the start (to
+  measure from a year-end close, enter that day).
 - Each ticker's returns are computed on its **own** price series, so another market's
   holiday no longer deletes its returns (previously the union of dates was used).
 - The cumulative-return chart is built from prices, so its last point equals the total
   return in the metrics table.
 - Weekly/monthly resampling keeps only **completed** periods, dated by the last trading
-  day in the period.
-- FX: Bank of Canada daily rates, applied as the latest fixing on or before each price
+  day in the period. A week or month is complete when it is over today and in the data: its last
+  weekday is within the days the prices are known to reach. They reach the day before the file's
+  next price; without one, the end of the period selected when no more than a closure is missing
+  before it, or else the day before the series' next price is due. A week or month that the end
+  date (or the file) cuts short is left out and named in the log; its last price is not the close
+  of that week or month. A period without any completed one is refused with the reason. The
+  12-month charts of a daily run count completed months only, too.
+- Rolling volatility: each point is the deviation of the ticker's *own* last 26 weekly or 12
+  monthly returns (at least half of them), whatever dates the other tickers have.
+- FX: Bank of Canada daily rates (or the ECB's, for all currencies of the comparison, when the
+  Bank does not give them), applied as the latest fixing on or before each price
   date, at most 7 days old (`merge_asof`, backward); no back-fill, so no look-ahead. A
   series that cannot be converted is left out with a warning (previously it was kept in
   its native currency inside a "normalized" comparison).

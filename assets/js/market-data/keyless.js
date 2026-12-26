@@ -48,8 +48,12 @@ const venueKey = mic => (US_FAMILY.includes(mic) ? "US" : mic);
 
 // History ranges the gateway serves, with the calendar days each covers.
 export const HISTORY_BUCKETS = Object.freeze([["1mo", 31], ["3mo", 92], ["6mo", 184], ["1y", 366], ["2y", 731], ["5y", 1827]]);
+// A window is measured from the last close on or before its start (analytics.js, windowStart), which
+// is up to 13 days earlier: seven closed weekdays and three weekends. Five years is the longest
+// range there is, so that window begins with its oldest price when the start day has none.
+const BASE_DAYS = 14;
 export function historyBucket(range) {
-  const days = Math.ceil((range.end.getTime() - range.start.getTime()) / 86400000) + 3;
+  const days = Math.ceil((range.end.getTime() - range.start.getTime()) / 86400000) + BASE_DAYS;
   return (HISTORY_BUCKETS.find(([, d]) => d >= days) || HISTORY_BUCKETS[HISTORY_BUCKETS.length - 1])[0];
 }
 

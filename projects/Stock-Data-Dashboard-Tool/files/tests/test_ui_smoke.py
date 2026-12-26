@@ -239,3 +239,24 @@ def test_the_window_knows_which_exchange_a_ticker_is_from(offline_app):
     app.end_var.set("2023-12-29")
     app.run_analysis()
     assert app.current_results["metrics"].set_index("Ticker")["Data Completeness"].to_dict() == {"600519.SS": "Complete", "AAA": "Partial: from 2023-10-09"}
+
+
+def test_the_sample_at_the_default_frequency_says_what_to_change(offline_app):
+    """SD-11: three days have no completed month. The window showed a table without figures."""
+    import main
+    app, _folder, said = offline_app
+    app.offline_folder_var.set(str(Path(main.__file__).resolve().parents[1] / "test-files"))
+    for row, ticker in zip(app.ticker_rows, ["AAPL", "MSFT", "XIU.TO"]):
+        row["ticker"].set(ticker)
+        row["currency"].set("CAD" if ticker == "XIU.TO" else "USD")
+    app.start_var.set("2024-01-02")
+    app.end_var.set("2024-01-04")
+    app.frequency_var.set("Monthly")
+    app.run_analysis()
+    assert not app.current_results
+    title, text = said[-1]
+    assert title == "Offline CSV date range" and "AAPL: its prices from 2024-01-02 to 2024-01-04 contain no completed month" in text and "Daily" in text, said
+    assert "Daily" in app.offline_helper_label.cget("text"), "the line under the folder names the sample's frequency"
+    app.frequency_var.set("Daily")
+    app.run_analysis()
+    assert list(app.current_results["metrics"]["Observations"]) == [2, 2, 2]

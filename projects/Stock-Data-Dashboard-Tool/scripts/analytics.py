@@ -319,7 +319,9 @@ def compute_dashboard_metrics(
         annualized_return = _annualized_return(total_return, observations, periods_per_year)
         volatility = float(return_series.std(ddof=1) * math.sqrt(periods_per_year)) if observations > 1 else float("nan")
         excess_mean = return_series.mean() - risk_free_rate_per_period if observations else float("nan")
-        sharpe = float(excess_mean / return_series.std(ddof=1) * math.sqrt(periods_per_year)) if observations > 1 and return_series.std(ddof=1) != 0 else float("nan")
+        # Returns that differ only by rounding (constant growth) have no risk to divide by.
+        varies = observations > 1 and return_series.std(ddof=1) > MIN_RETURN_STDEV
+        sharpe = float(excess_mean / return_series.std(ddof=1) * math.sqrt(periods_per_year)) if varies else float("nan")
         if spacing["uneven"]:
             annualized_return = volatility = sharpe = float("nan")
         # Coverage of the comparison window, judged on this ticker's own calendar.

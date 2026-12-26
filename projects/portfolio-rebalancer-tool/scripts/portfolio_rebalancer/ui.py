@@ -37,7 +37,7 @@ from market_data.sources_tk import SourceListDialog, order_summary
 from portfolio_rebalancer import core
 from portfolio_rebalancer.export import write_csv_export, write_excel_export, write_holdings_csv
 from portfolio_rebalancer.holdings_file import read_holdings
-from portfolio_rebalancer.model import (ACCOUNT_TYPES, MAX_ROWS, REPORTING, Row, Settings, action_lines, build_plan, money, plan_source_order, qty, quote_label,
+from portfolio_rebalancer.model import (ACCOUNT_TYPES, MAX_ROWS, REPORTING, Row, Settings, action_lines, build_plan, money, plan_source_order, qty, quote_label,
                                          rows_from_sample)
 from portfolio_rebalancer.official_rates import OfficialRates
 from portfolio_rebalancer.sample import SAMPLE_PORTFOLIO, target_total_basis_points

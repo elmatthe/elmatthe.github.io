@@ -25,10 +25,11 @@ from market_data.errors import DataError
 from market_data.history import FX_HISTORY_SOURCES, history_by_sources, official_fx_history
 from market_data.sessions import unfinished_note
 from market_data.sources import describe_skipped, short_failure
+from market_data.spacing import edges_of
 
 MARKET_SOURCE = "Market data (your source list)"
-# Days of exchange-rate history requested before the analysis window (the browser tool
-# uses the same lookback).
+# Days of exchange-rate history requested before the analysis window (the browser tool asks for
+# two weeks more, because its first price can be from before the window).
 FX_LOOKBACK_DAYS = 14
 
 
@@ -266,6 +267,9 @@ def _parse_positive(cell: object) -> float:
     return number
 
 
+_NOT_UTF8 = 'is not a UTF-8 text file. In Excel, save it as "CSV UTF-8 (Comma delimited)".'
+
+
 def _read_table(path: Path) -> pd.DataFrame:
     """A CSV file as text cells, indexed by line number. Fully empty rows are ignored; a row
     with more cells than the header is refused (an unquoted 1,234.56 is two cells)."""
@@ -274,9 +278,13 @@ def _read_table(path: Path) -> pd.DataFrame:
             reader = csv.reader(handle, strict=True)  # a quote that is never closed is an error
             rows = [(reader.line_num, row) for row in reader if any(cell.strip() for cell in row)]
     except UnicodeDecodeError:
-        raise DataSourceError(f'{path.name} is not a UTF-8 text file. In Excel, save it as "CSV UTF-8 (Comma delimited)".') from None
+        raise DataSourceError(f"{path.name} {_NOT_UTF8}") from None
+    except OSError as exc:
+        raise DataSourceError(f"{path.name} cannot be opened ({exc.strerror or exc}). If another program has it open, close it there and try again.") from None
     except csv.Error as exc:
         raise DataSourceError(f"{path.name} cannot be read as a CSV file ({exc}).") from None
+    if rows and any("\0" in cell for cell in rows[0][1]):  # UTF-16 without a byte-order mark
+        raise DataSourceError(f"{path.name} {_NOT_UTF8}")
     if not rows:
         raise DataSourceError(f"{path.name} is empty.")
     headers = [cell.strip() for cell in rows[0][1]]
@@ -501,22 +509,54 @@ def get_offline_fx_rate(rates: dict[str, pd.Series], from_currency: str, to_curr
     return None
 
 
-def _resample_prices(frame: pd.DataFrame, frequency: str, today: dt.date | None = None) -> pd.DataFrame:
+PERIODS = {"weekly": "week", "monthly": "month"}
+_DAY = pd.Timedelta(days=1)
+
+
+def period_ends(days: pd.DatetimeIndex, frequency: str) -> pd.DatetimeIndex:
+    """The last calendar day of the week (to Friday) or month that each day belongs to."""
+    return days.to_period("W-FRI" if frequency == "weekly" else "M").to_timestamp(how="end").normalize()
+
+
+def last_weekdays(ends: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """The last weekday of periods with these last days: the Friday before a weekend."""
+    return ends - pd.to_timedelta((ends.dayofweek - 4).to_numpy().clip(min=0), unit="D")
+
+
+def _resample_prices(frame: pd.DataFrame, frequency: str, today: dt.date | None = None, through: dt.date | None = None) -> pd.DataFrame:
     """Weekly or monthly bars: the LAST trading day of each completed period.
 
-    Each bar is dated by its actual last trading date (not a future Friday or month
-    end), and the current week or month is dropped while it may still be trading (D3).
+    Each bar is dated by its actual last trading date (not a future Friday or month end). A
+    week or month counts when it is over, on `today` (the current one may still be trading, D3)
+    as in the data: they are complete up to `through`, by default the last price's day, and a
+    period whose last weekday comes later is cut short (SD-06).
     """
     normalized = frequency.strip().lower()
-    if normalized not in ("weekly", "monthly") or frame.empty:
+    if normalized not in PERIODS or frame.empty:
         return frame
     today = today or dt.date.today()
     data = frame.sort_index()
-    period_end = data.index.to_series().dt.to_period("W-FRI" if normalized == "weekly" else "M").dt.end_time.dt.normalize()
-    last_rows = data.groupby(period_end.values).tail(1)
-    ends = period_end.loc[last_rows.index]
-    complete = ends.dt.date < today
-    return last_rows[complete.values].dropna(how="all")
+    ends = period_ends(data.index, normalized)
+    last_rows = data.groupby(ends.to_numpy()).tail(1)
+    ends = ends.unique()
+    complete = (ends < pd.Timestamp(today)) & (last_weekdays(ends) <= pd.Timestamp(through or data.index[-1]))
+    return last_rows[complete].dropna(how="all")
+
+
+def _known_through(days: pd.DatetimeIndex, last: pd.Timestamp, end: pd.Timestamp, mic: str | None = None) -> dt.date:
+    """The last day up to which no price is missing after `last`, the latest one in the period
+    selected, which ends on `end`. `days` are all dates of the series. That is the day before its
+    next price; where it has none, the day before the next one is due (a day, week or month later,
+    as the series goes), or `end` when a market closure explains the days without a price."""
+    later = days[days > last]
+    if len(later):
+        return (later[0] - _DAY).date()
+    step = days.to_series().diff().dt.days.median()
+    native = "monthly" if step > 20 else "weekly" if step > 4 else "daily"
+    due = last + {"daily": pd.offsets.BDay(1), "weekly": pd.Timedelta(days=7), "monthly": pd.DateOffset(months=1)}[native]
+    day = last.date().isoformat()
+    closed = not edges_of(day, day, day, end.date().isoformat(), native, mic)["early"]
+    return max(due - _DAY, end if closed else last).date()
 
 
 def _one_kind_of_price(frame: pd.DataFrame, price_type: str, ticker: str, unavailable: str = "Adjusted Close was requested but not available. Falling back to Close.") -> tuple[pd.DataFrame, list[str]]:
@@ -534,18 +574,32 @@ def _one_kind_of_price(frame: pd.DataFrame, price_type: str, ticker: str, unavai
     return frame, []
 
 
-def _priced_bars(frame: pd.DataFrame, price_column: str, frequency: str, ticker: str, today: dt.date | None = None) -> tuple[pd.DataFrame, list[str], str | None]:
-    """The bars that have a price, what to say about rows without one, and the short form for
-    "Data Completeness" when a bar is missing or has another date because of them."""
+def _priced_bars(frame: pd.DataFrame, price_column: str, frequency: str, ticker: str, through: dt.date, today: dt.date | None = None) -> tuple[pd.DataFrame, list[str], str | None]:
+    """The bars that have a price, what to say about rows without one and about a period cut short
+    (`through`: _known_through), and the short form for "Data Completeness" when a bar is missing or
+    has another date for want of a price. A period without any bar is refused."""
+    today = today or dt.date.today()
+    period = PERIODS.get(frequency.strip().lower())
     missing = frame.index[frame[price_column].isna()]
-    priced = _resample_prices(frame.loc[frame[price_column].notna()], frequency, today)
+    priced = _resample_prices(frame.loc[frame[price_column].notna()], frequency, today, through)
+    first, last = frame.index[0].date(), frame.index[-1].date()
+    if priced.empty:
+        raise DataSourceError(f"{ticker}: its prices from {first} to {last} contain no completed {period}, so there is no {period}ly price. Choose a longer period, or Daily as the frequency.")
+    notes = []
+    if period:
+        end = period_ends(frame.index[-1:], f"{period}ly")
+        weekday = last_weekdays(end)[0].date()
+        if end[0].date() < today and weekday > through:
+            notes.append(f"{ticker}: the {period} of {last} is left out, because the prices end before it does (its last weekday is {weekday}). A {period}ly price is the last one of a completed {period}.")
+    if len(priced) == 1:
+        notes.append(f"{ticker}: only one {f'{period}ly' if period else 'daily'} price in the selected period, so there are no returns. Choose a longer period{', or Daily as the frequency' if period else ''}.")
     if not len(missing):
-        return priced, [], None
-    affected = len(_resample_prices(frame, frequency, today).index.difference(priced.index))
+        return priced, notes, None
+    affected = len(_resample_prices(frame, frequency, today, through).index.difference(priced.index))
     listed = ", ".join(d.date().isoformat() for d in missing[:5]) + (", …" if len(missing) > 5 else "")
     other = "Close" if price_column == "Adj Close" else "Adjusted Close"
     use = f" Choose {other} as the price type to use them." if frame.loc[missing, ["Close", "Adj Close"]].notna().any(axis=None) else ""
-    return (priced, [f"{ticker}: {len(missing)} of {len(frame)} rows in the selected period have no {price_column} ({listed}). They are left out and nothing is filled in.{use}"],
+    return (priced, notes + [f"{ticker}: {len(missing)} of {len(frame)} rows in the selected period have no {price_column} ({listed}). They are left out and nothing is filled in.{use}"],
             f"Partial: {affected} price{'' if affected == 1 else 's'} missing" if affected else None)
 
 
@@ -605,6 +659,7 @@ class OfflineCsvSource(BaseDataSource):
         available_end = frame.index.max()
         selected_start = pd.to_datetime(start_date)
         selected_end = pd.to_datetime(end_date)
+        days = frame.index
         frame = frame.loc[selected_start:selected_end].copy()
         if frame.empty:
             raise DataSourceError(
@@ -613,8 +668,8 @@ class OfflineCsvSource(BaseDataSource):
                 f"Available range: {available_start.date()} to {available_end.date()}"
             )
         frame, basis_warnings = _one_kind_of_price(frame, price_type, ticker_key)
-        priced, missing_warnings, incomplete = _priced_bars(frame, _canonical_price_column(price_type), frequency, ticker_key)
         mic = self.md.resolve(ticker_key).get("mic") if self.md else None
+        priced, missing_warnings, incomplete = _priced_bars(frame, _canonical_price_column(price_type), frequency, ticker_key, _known_through(days, frame.index[-1], selected_end, mic))
         return PriceDataResult(ticker_key, ticker_key, currency, priced, basis_warnings + unit_warnings + missing_warnings, incomplete=incomplete, mic=mic)
 
     def fetch_fx_rate(
@@ -677,7 +732,8 @@ class SourceListHistorySource(BaseDataSource):
         # A week or month ends on its last day with the price that is used. It is over on the
         # exchange's calendar, and not before a session this answer was taken too early for.
         final_until = h.get("unfinishedSession") or date_in(self.md.now() * 1000, identity.get("timeZone"))
-        frame, missing_warnings, incomplete = _priced_bars(frame, _canonical_price_column(price_type), frequency, identity["displayTicker"], dt.date.fromisoformat(final_until))
+        through = _known_through(frame.index, frame.index[-1], pd.Timestamp(end_date), identity.get("mic"))
+        frame, missing_warnings, incomplete = _priced_bars(frame, _canonical_price_column(price_type), frequency, identity["displayTicker"], through, dt.date.fromisoformat(final_until))
         warnings.extend(missing_warnings)
         # history_by_sources has already removed prices from before the listing's date.
         if (h.get("listing") or {}).get("note"):
@@ -706,7 +762,7 @@ class SourceListHistorySource(BaseDataSource):
             return state, []
         # Fixings from before the window, so a first price on a day without a fixing (a
         # Bank of Canada holiday) still gets the latest earlier one; align_fx_rate keeps the
-        # 7-day limit. Same lookback as the browser tool.
+        # 7-day limit.
         fx_start = (pd.Timestamp(start_date) - pd.Timedelta(days=FX_LOOKBACK_DAYS)).strftime("%Y-%m-%d")
         try:
             result = official_fx_history(self.md, official + [target_code], fx_start, end_date)

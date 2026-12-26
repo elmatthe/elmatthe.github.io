@@ -27,7 +27,7 @@ sections:
   <h2 id="use-h">Using the tool</h2>
   <ol class="pj-steps">
     <li><strong>Enter the securities:</strong> set how many, click <em>Apply</em>, and type each symbol (for example <code>AAPL</code>, <code>XIU.TO</code>, <code>VOD.L</code>) with its listing currency.</li>
-    <li><strong>Choose the settings:</strong> <em>Data source</em> (<em>Market data (your source list)</em>: Yahoo Finance with no key, then Alpha Vantage, Marketstack or Alpaca with your own key, in the order set under <em>Sources…</em>; or Offline CSV), <em>Frequency</em> (daily, weekly, monthly), <em>Price type</em>, <em>Return type</em>, <em>Regression</em> mode, start/end dates, risk-free rate and benchmark.</li>
+    <li><strong>Choose the settings:</strong> <em>Data source</em> (<em>Market data (your source list)</em>: Yahoo Finance with no key, then Alpha Vantage, Marketstack or Alpaca with your own key, in the order set under <em>Sources…</em>; or Offline CSV), <em>Frequency</em> (daily, weekly, monthly; a week or month that your end date cuts short is left out, and the log says so), <em>Price type</em>, <em>Return type</em>, <em>Regression</em> mode, start/end dates, risk-free rate and benchmark.</li>
     <li><strong>Optional: <em>Normalize to currency</em></strong> converts every price to USD, CAD, EUR or GBP before any maths, using official Bank of Canada daily rates (the latest fixing on or before each price date). A security that cannot be converted is left out with a warning.</li>
     <li><strong>Click <em>Fetch &amp; Analyze</em>.</strong> Results fill the tabs: metrics, correlation, diversification, regression, plots and warnings. Use <em>Export Results</em> to save them and <em>Clear</em> to start over.</li>
   </ol>
@@ -35,7 +35,7 @@ sections:
 
 <section class="pj-section" id="offline" aria-labelledby="offline-h">
   <h2 id="offline-h">Offline CSV mode</h2>
-  <p>Works with no internet connection. Choose <em>Offline CSV</em>, point <em>Offline folder</em> at a folder of CSVs, and use dates that the files cover. The included sample is <code>test-files/sample_prices.csv</code> (dates 2024-01-02 to 2024-01-04) with <code>test-files/fx_rates.csv</code> for normalization. Expected format:</p>
+  <p>Works with no internet connection. Choose <em>Offline CSV</em>, point <em>Offline folder</em> at a folder of CSVs, and use dates that the files cover. The included sample is <code>test-files/sample_prices.csv</code> (dates 2024-01-02 to 2024-01-04; set <em>Frequency</em> to <em>Daily</em>, because three days contain no completed month) with <code>test-files/fx_rates.csv</code> for normalization. Expected format:</p>
   <div class="pj-code"><pre><code>Date,Ticker,Close,Adj Close,Currency
 2024-01-02,AAPL,185.64,184.91,USD</code></pre></div>
   <p>One file per ticker (named after the ticker) also works. FX files use <code>Date,Pair,Rate</code> where <code>Pair</code> is <code>&lt;FROM&gt;&lt;TO&gt;</code>.</p>
@@ -63,7 +63,7 @@ sections:
   </details>
   <details class="pj-details">
     <summary>Offline CSV says the data doesn't overlap the dates</summary>
-    <div class="pj-details-body"><p>The sample covers only 2024-01-02 to 2024-01-04. Set those dates, or switch to <em>Market data (your source list)</em> for recent data.</p></div>
+    <div class="pj-details-body"><p>The sample covers only 2024-01-02 to 2024-01-04. Set those dates and the <em>Daily</em> frequency, or switch to <em>Market data (your source list)</em> for recent data.</p></div>
   </details>
   <details class="pj-details">
     <summary>A currency-mismatch warning appears</summary>

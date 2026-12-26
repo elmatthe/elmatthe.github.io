@@ -71,6 +71,17 @@ def test_the_builder_writes_and_checks_the_sizes(tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("key", TOOLS)
+def test_texts_have_ordinary_line_ends(key):
+    """LF, or CRLF in the Windows launcher. One stray carriage return is enough for Git to store a
+    whole file with Windows line ends, and for editors to show an empty line that is not one."""
+    with zipfile.ZipFile(PROJECTS / zips.SPECS[key].zip_name) as archive:
+        texts = [name for name in archive.namelist() if Path(name).suffix.lower() in {*zips.TEXT_SUFFIXES, ".bat", ".command"}]
+        assert len(texts) > 5
+        odd = [name for name in texts if b"\r" in (archive.read(name).replace(b"\r\n", b"") if name.endswith(".bat") else archive.read(name))]
+    assert not odd
+
+
+@pytest.mark.parametrize("key", TOOLS)
 def test_a_download_installs_no_test_tools(key):
     names = {line.split("==")[0].strip().lower() for line in read(key, "scripts/requirements.txt").splitlines() if "==" in line}
     assert names and not names & {"pytest", "pluggy", "iniconfig", "hypothesis", "coverage"}

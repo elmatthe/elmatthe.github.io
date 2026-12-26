@@ -13,7 +13,7 @@ import fs from "node:fs";
 import { testGateway } from "../fixtures/local-coordinator.mjs";
 import { createMarketData } from "../../../assets/js/market-data/index.js";
 import { memoryStorage } from "../../../assets/js/market-data/cache.js";
-import { KEYLESS_VENUES } from "../../../assets/js/market-data/keyless.js";
+import { KEYLESS_VENUES, historyBucket } from "../../../assets/js/market-data/keyless.js";
 import { SESSION_CLOSE, SETTLE_MINUTES, unfinishedFrom } from "../../../assets/js/market-data/sessions.js";
 
 const REFERENCE = JSON.parse(fs.readFileSync(new URL("../../../assets/data/instruments.v1.json", import.meta.url), "utf8"));
@@ -178,7 +178,7 @@ test("the answer says which session was left out, and only when it is over", asy
 });
 
 test("a saved copy without a usable retrieval time is not trusted; a time after the copy was saved is not believed", async () => {
-  const key = "md.keyless.v1.history:MSFT|1mo";
+  const key = `md.keyless.v1.history:MSFT|${historyBucket({ start: new Date(0), end: new Date(20 * 86400000) })}`; // as last() asks
   for (const damage of [v => { delete v.retrievedAt; }, v => { v.retrievedAt = "soon"; }, v => { v.retrievedAt = null; }]) {
     const w = world(NEW_YORK, "2026-11-17T17:30:00Z");
     const b = w.browser();

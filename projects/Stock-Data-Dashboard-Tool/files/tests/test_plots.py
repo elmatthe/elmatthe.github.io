@@ -3,6 +3,7 @@ import shutil
 import sys
 
 import pandas as pd
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
@@ -75,3 +76,37 @@ def test_correlation_heatmap_creates_png():
     corr = sample_prices().pct_change(fill_method=None).corr()
     path = plot_correlation_heatmap(corr, str(folder / "corr.png"))
     assert Path(path).exists()
+
+
+def _lines(monkeypatch, draw):
+    """{ticker: values} of the lines a chart function draws."""
+    import numpy as np
+    import plots
+    drawn = {}
+
+    def keep(*_args, **_kwargs):
+        for line in plots.plt.gca().get_lines():
+            drawn[line.get_label()] = np.ma.filled(np.ma.asarray(line.get_ydata(), dtype=float), np.nan)
+    monkeypatch.setattr(plots.plt, "savefig", keep)
+    draw()
+    return drawn
+
+
+def test_rolling_volatility_counts_each_tickers_own_returns(monkeypatch, tmp_path):
+    """SD-07: one market's week ends on Fridays and the other's on Thursdays, so their dates never
+    meet. A window of 26 rows of the common table held only 13 returns of each."""
+    import math
+    import statistics
+    fridays = pd.date_range("2022-01-07", periods=120, freq="7D")
+    fri = pd.Series([100 + 9 * math.sin(k / 3) + 0.4 * (k % 5) for k in range(120)], index=fridays)
+    thu = pd.Series([60 + 4 * math.sin(k / 5) + 0.7 * (k % 3) for k in range(120)], index=fridays - pd.Timedelta(days=1))
+    returns = pd.concat({"FRI": fri.pct_change(), "THU": thu.pct_change()}, axis=1).sort_index()
+    drawn = _lines(monkeypatch, lambda: plot_rolling_volatility(returns, 52, str(tmp_path / "v.png"), window=26, window_label="26-week window"))
+    for ticker, series in (("FRI", fri), ("THU", thu)):
+        own = [b / a - 1 for a, b in zip(series.iloc[:-1], series.iloc[1:])]
+        values = drawn[ticker]
+        shown = [k for k, v in enumerate(values) if not math.isnan(v)]
+        assert values[shown[-1]] == pytest.approx(statistics.stdev(own[-26:]) * math.sqrt(52), rel=1e-9), ticker
+        # The first point needs half a window of the ticker's own returns, and the line has no holes.
+        assert values[shown[0]] == pytest.approx(statistics.stdev(own[:13]) * math.sqrt(52), rel=1e-9), ticker
+        assert shown == list(range(shown[0], shown[-1] + 1)), ticker

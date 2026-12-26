@@ -125,9 +125,16 @@ Date,Ticker,Close,Adj Close,Currency
 One-file-per-ticker CSVs are also supported when the filename is the ticker.
 
 The included Offline CSV sample is `test-files/sample_prices.csv`. In the window, choose
-the `test-files/` folder and use `2024-01-02` through `2024-01-04`. If the dates are set to
-a range the sample doesn't cover, Offline CSV mode explains that the data does not overlap
-the selected range; switch **Data source** to Market data (your source list) for recent data.
+the `test-files/` folder, use `2024-01-02` through `2024-01-04` and set **Frequency** to
+**Daily**: three days contain no completed month, so with Monthly (the default) there is nothing
+to compare. They show that the tool works, not how a stock did; annualized figures of two
+returns mean nothing. If the dates are set to a range the sample doesn't cover, Offline CSV mode
+explains that the data does not overlap the selected range; switch **Data source** to Market
+data (your source list) for recent data.
+
+A weekly or monthly price is the last one of a week or month that is over, also in the data: if
+the period you select (or your file) ends inside one, that week or month is left out and the log
+says so.
 
 Files are read exactly as written, or refused with the file, line, value and reason:
 

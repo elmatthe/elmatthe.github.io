@@ -154,7 +154,10 @@ def plot_rolling_volatility(
 ) -> str:
     path = _prepare_output(output_path)
     min_periods = min(window, max(3, window // 2))
-    rolling_vol = returns.rolling(window=window, min_periods=min_periods).std() * math.sqrt(periods_per_year)
+    # Each ticker's window holds its own returns: the common table also has the dates of the
+    # others, on which it has none (SD-07).
+    own = {ticker: returns[ticker].dropna() for ticker in returns.columns}
+    rolling_vol = pd.DataFrame({ticker: series.rolling(window=window, min_periods=min_periods).std() for ticker, series in own.items()}).sort_index() * math.sqrt(periods_per_year)
     title_label = window_label or f"{window} periods"
     if rolling_vol.dropna(how="all").empty:
         fig, ax = plt.subplots(figsize=(9, 5))
@@ -165,7 +168,7 @@ def plot_rolling_volatility(
         plt.savefig(path, dpi=140)
         plt.close(fig)
         return str(path)
-    ax = rolling_vol.plot(figsize=(9, 5), title=f"Rolling Volatility ({title_label})")
+    ax = rolling_vol.interpolate(method="time", limit_area="inside").plot(figsize=(9, 5), title=f"Rolling Volatility ({title_label})")
     ax.set_ylabel("Annualized Volatility")
     ax.grid(True, alpha=0.3)
     plt.tight_layout()

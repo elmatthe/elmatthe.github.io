@@ -135,7 +135,7 @@ sections:
               <tbody></tbody>
             </table>
           </div>
-          <p class="muted">Annualized figures extrapolate the average log return to a year (252 periods for daily prices, 52 for weekly, 12 for monthly), so they overstate what short horizons can tell you. They need a price for every period: a series with more holes than holidays explain gets none, with the reason, and a single gap marks them with ≈. 1D compares the two latest sessions only: a security with a session missing between its two latest prices is left out, and a return that is not shown to be the latest session's is marked beside the figure and in the exports. New York and Toronto holidays are known here; on other exchanges a weekday without a price is said, not guessed. Yahoo Finance gives daily prices for every horizon. Alpha Vantage gives daily closes (as traded, not adjusted) for windows up to about four months and weekly adjusted closes for longer ones; one comparison never mixes daily and weekly prices, so a source that would is skipped for that run, with the reason shown.</p>
+          <p class="muted">A horizon is measured from the last close on or before its first day (YTD: the last close of the year before), as published one-year and year-to-date returns are. Annualized figures extrapolate the average log return to a year (252 periods for daily prices, 52 for weekly, 12 for monthly), so they overstate what short horizons can tell you; with less than six months of prices they are marked ≈. They need a price for every period: a series with more holes than holidays explain gets none, with the reason, and a single gap marks them with ≈. 1D compares the two latest sessions only: a security with a session missing between its two latest prices is left out, and a return that is not shown to be the latest session's is marked beside the figure and in the exports. New York and Toronto holidays are known here; on other exchanges a weekday without a price is said, not guessed. Yahoo Finance gives daily prices for every horizon. Alpha Vantage gives daily closes (as traded, not adjusted) for windows up to about four months and weekly adjusted closes for longer ones; one comparison never mixes daily and weekly prices, so a source that would is skipped for that run, with the reason shown.</p>
           <div id="sddCompareWarnings"></div>
         </div>
         <div class="sdd-grid">
@@ -221,7 +221,7 @@ sections:
         <ul class="sdd-list">
           <li><strong>Where the key is kept:</strong> by default for this tab only (session storage; the browser forgets it when the tab closes). Tick <em>Remember on this device</em> to keep it in local storage until you press <em>Remove key</em>.</li>
           <li><strong>Where it is sent:</strong> only to <code>www.alphavantage.co</code>, inside each request's address, which is how Alpha Vantage accepts keys.</li>
-          <li><strong>Who can read it:</strong> any script running on this website can read browser storage. This page's only outside script is the chart library, loaded from jsDelivr with an integrity check so a modified copy is refused. Use a free key that you can replace.</li>
+          <li><strong>Who can read it:</strong> any script running on this website can read browser storage. This page loads no script from another site: its chart library is a copy kept on this website, with an integrity check so that a modified copy is refused. Use a free key that you can replace.</li>
           <li><strong>Removing it:</strong> <em>Remove key</em> deletes the key and every response fetched with it. Changing the key does the same for the old key.</li>
         </ul>
         <form id="sddKeyForm" class="sdd-form" novalidate>
@@ -330,7 +330,7 @@ sections:
   </details>
   <details class="pj-details">
     <summary>Charts are missing</summary>
-    <div class="pj-details-body"><p>Charts use Chart.js from a CDN. If it is blocked, the tables, heatmap, and exports still work.</p></div>
+    <div class="pj-details-body"><p>The charts use a copy of Chart.js served by this site. If it did not load (for example because a browser extension blocked it), reload the page; the tables, heatmap and exports work without it.</p></div>
   </details>
   <details class="pj-details">
     <summary>The desktop launcher stops with an error</summary>

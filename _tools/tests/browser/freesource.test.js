@@ -453,8 +453,13 @@ async function noHorizontalScroll(page, widths) {
     await run(page);
     check((await metricCells(page, 1)).every(t => /^CAD/.test(t)) && /GBP→CAD from Bank of Canada/.test(await page.locator("#sddCompareWarnings").innerText()), "S1 normalized to CAD with Bank of Canada rates");
     await page.selectOption("#sddNormalize", "off");
-    // Horizons 1D and 5Y.
+    // Horizons 1D and 5Y; one year starts with the last close on or before that day a year ago.
     await setTickers(page, ["AAPL", "SPY"]);
+    await page.selectOption("#sddHorizon", "1Y");
+    await run(page);
+    const [yearStart] = /requested (\d{4}-\d{2}-\d{2})/.exec(await page.locator("#sddCompareMeta").innerText()).slice(1);
+    const firsts = (await metricCells(page, 9)).map(t => t.split(" → ")[0]);
+    check(firsts.every(day => day <= yearStart && Date.parse(yearStart) - Date.parse(day) <= 5 * 86400000), `S1 1Y: the first price is the last close on or before ${yearStart} (${firsts.join(", ")})`);
     await page.selectOption("#sddHorizon", "1D");
     check(/Comparison complete: 2 securities, 1D/.test(await run(page)) && (await metricCells(page, 8)).every(n => n === "1"), "S1 1D: one return per series");
     await page.selectOption("#sddHorizon", "5Y");

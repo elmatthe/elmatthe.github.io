@@ -17,12 +17,12 @@
 //                          is answered by the same mocked Worker, so a page opened without
 //                          ?mdgateway behaves as in production without any live request;
 //                          ?mdgateway=none opens a page as if no gateway were configured.
-// Any other external request except the Chart.js CDN is aborted and recorded, so a
-// test can prove which hosts a page contacted. No real market data is stored here.
+// Any other external request is aborted and recorded, so a test can prove which hosts a
+// page contacted (Chart.js is served by the site). No real market data is stored here.
 //
 // Environment:
 //   SITE_URL       base URL of a served `jekyll build` output (default http://127.0.0.1:4000)
-//   HTTPS_PROXY    optional upstream proxy for real CDN requests (Chart.js)
+//   HTTPS_PROXY    optional upstream proxy for real requests (live.test.js only)
 //   CHROMIUM_ARGS  optional extra Chromium flags (whitespace separated)
 "use strict";
 const path = require("path");

@@ -113,7 +113,7 @@ export function validateHistory(h, provider = null) {
 // Chooses one price basis for a whole series; never mixes adjusted and unadjusted
 // values inside a series. Returns { observations: [{date, price}], priceBasis, warning }.
 //
-// `since` (a Date) is the start of the period compared; the prices from then on decide. Plain
+// `since` (a Date) is the day of the first price compared; the prices from then on decide. Plain
 // closes stand in for adjusted ones only when that period has none at all. Prices without the
 // kind that is used are left out and said, with the way to use them.
 export function selectBasis(history, basis = "adjusted", { since = null } = {}) {

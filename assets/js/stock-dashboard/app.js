@@ -54,6 +54,12 @@ function init() {
   const isNum = v => typeof v === "number" && Number.isFinite(v);
   // The exchange a ticker names (after md.ready()): it decides which gaps are market closures.
   const micOf = symbol => { try { return md.resolve(symbol).mic; } catch (_) { return null; } };
+  // One price basis for the window compared and the splits its prices show, both judged from the
+  // price that window starts with.
+  const windowPrices = (history, symbol, basis, horizon, range) => {
+    const since = A.windowStart(history.observations, horizon, range, history.frequency, micOf(symbol));
+    return { ...selectBasis(history, basis, { since }), splits: A.provenSplits(history, since) };
+  };
   const pct = (v, digits = 2) => (isNum(v) ? `${(v * 100).toFixed(digits)}%` : "—");
   const signedPct = (v, digits = 2) => (isNum(v) ? `${v > 0 ? "+" : ""}${v.toFixed(digits)}%` : "—");
   const num = (v, digits = 2) => (isNum(v) ? v.toFixed(digits) : "—");
@@ -494,14 +500,14 @@ function init() {
               sourceOrder: prov.sourceOrder || requestOrder,
             };
           }
-          const chosen = selectBasis(history, basis, { since: range.start });
+          const chosen = windowPrices(history, symbol, basis, horizon, range);
           seriesByTicker[symbol] = {
             ticker: symbol, mic: micOf(symbol), currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis,
             frequency: history.frequency || "daily", basisWarning: chosen.warning, listingNote: history.listing?.note || null, unfinishedNote: prov.unfinishedNote || null,
             identity: { name: history.name, instrumentType: history.instrumentType, exchange: history.exchange, unitScale: history.unitScale, rawCurrency: history.rawCurrency },
             adjustmentNote: chosen.priceBasis === "adjusted_close" ? history.adjustment?.adjClose : history.adjustment?.close,
             currencyVerified: history.currencyVerified !== false,
-            splits: A.provenSplits(history, range.start), splitAdjusted: A.closesSplitAdjusted(history),
+            splits: chosen.splits, splitAdjusted: A.closesSplitAdjusted(history),
           };
           provenance.push({ ticker: symbol, ...prov, basis: BASIS_LABEL[chosen.priceBasis], frequency: history.frequency });
           chip(symbol, prov.stale ? "error" : "ok", `${prov.stale ? "saved copy (refresh failed)" : prov.cached ? (prov.cacheWhere === "gateway" ? "gateway copy" : "cached") : source === "csv" ? "from file" : "fetched"}${prov.sourceId ? ` · ${sourceName(prov.sourceId)}` : ""}`);
@@ -553,7 +559,8 @@ function init() {
         } else if (official.length) {
           // Currencies neither central bank publishes are left out of the request (and
           // reported below) so they cannot block the others.
-          const start = new Date(range.start.getTime() - 14 * 86400000).toISOString().slice(0, 10);
+          // The first price is up to 13 days before the start (windowStart), its fixing up to 7 more.
+          const start = A.isoDate(new Date(range.start.getTime() - 28 * 86400000));
           try {
             const fx = await md.fx.history([...official, target], start, A.isoDate(range.end), { signal: controller.signal });
             for (const native of official) {
@@ -926,17 +933,17 @@ function init() {
       } else if (state.imported[symbol]) {
         await md.ready();
         const h = state.imported[symbol];
-        const chosen = selectBasis(h, "adjusted", { since: range.start });
-        series = { ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, splits: A.provenSplits(h, range.start), splitAdjusted: A.closesSplitAdjusted(h), currency: h.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: h.frequency, identity: { displayName: null, assetType: null, exchange: null }, market: {} };
+        const chosen = windowPrices(h, symbol, "adjusted", "1Y", range);
+        series = { ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, splits: chosen.splits, splitAdjusted: A.closesSplitAdjusted(h), currency: h.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: h.frequency, identity: { displayName: null, assetType: null, exchange: null }, market: {} };
         source = { source: "Your CSV file", via: h.fileName, retrievedAt: null, cached: false };
       } else {
         // Latest price and history both from the first source in the list that has both.
         const snap = await md.snapshotBySources(symbol, range, { signal: controller.signal });
         const history = snap.history;
-        const chosen = selectBasis(history, "adjusted", { since: range.start });
+        const chosen = windowPrices(history, symbol, "adjusted", "1Y", range);
         const free = snap.sourceId === KEYLESS_ID;
         series = {
-          ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, splits: A.provenSplits(history, range.start), splitAdjusted: A.closesSplitAdjusted(history), currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: history.frequency,
+          ticker: symbol, mic: micOf(symbol), basisWarning: chosen.warning, splits: chosen.splits, splitAdjusted: A.closesSplitAdjusted(history), currency: history.currency, observations: chosen.observations, priceBasis: chosen.priceBasis, frequency: history.frequency,
           identity: { displayName: snap.quote.name || history.name, assetType: snap.quote.instrumentType || history.instrumentType, exchange: snap.quote.exchange || history.exchange },
           market: { price: snap.quote.price, sessionDate: snap.quote.sessionDate, previousClose: snap.quote.previousClose, dayHigh: snap.quote.dayHigh, dayLow: snap.quote.dayLow, volume: snap.quote.volume, freshness: snap.freshness, quoteCached: snap.quoteProvenance.cached, priceTime: snap.quote.priceTime },
         };
