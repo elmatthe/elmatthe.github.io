@@ -1,9 +1,12 @@
 from pathlib import Path
 import json
+import shutil
+import subprocess
 import pytest
 from cpi_config import ConfigError, SUPPORTED_IDS, ensure_config, load_config, parse_config, save_api_key
 
 TEMPLATE = (Path(__file__).resolve().parents[2] / 'scripts/config-default.toml').read_text(encoding='utf-8')
+EXAMPLE = Path(__file__).resolve().parents[2] / 'config.example.toml'
 
 @pytest.fixture
 def root(tmp_path):
@@ -86,3 +89,26 @@ def test_backfill_strict_boolean(literal):
 
 def test_backfill_rejects_unknown_setting():
     with pytest.raises(ConfigError): parse_config(TEMPLATE+'unexpected = true\n')
+
+def test_the_example_has_the_default_settings_and_a_blank_key():
+    example = load_config(EXAMPLE)
+    assert example == parse_config(TEMPLATE)
+    assert example.api_key == ''
+
+def test_a_copy_of_the_example_is_a_working_config(root):
+    before = EXAMPLE.read_text(encoding='utf-8')
+    path = root / 'config.toml'
+    path.write_text(before, encoding='utf-8', newline='\n')
+    save_api_key('test-only-placeholder', path)
+    assert ensure_config(root).api_key == 'test-only-placeholder'
+    assert path.read_text(encoding='utf-8') == before.replace('api_key = ""', 'api_key = "test-only-placeholder"')
+
+@pytest.mark.skipif(shutil.which('git') is None, reason='needs Git')
+def test_git_does_not_take_the_example_for_the_old_config(tmp_path):
+    # config.toml used to be tracked. If Git paired the two files as a rename, 'git stash', 'git pull', 'git stash pop' in
+    # a clone from that time would move a saved API key out of config.toml into the tracked example.
+    for folder, name, text in (('old', 'config.toml', TEMPLATE), ('new', EXAMPLE.name, EXAMPLE.read_text(encoding='utf-8'))):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / name).write_text(text, encoding='utf-8', newline='\n')
+    changes = subprocess.run(['git', 'diff', '--no-index', '--name-status', '-M', 'old', 'new'], cwd=tmp_path, capture_output=True, text=True).stdout
+    assert sorted(line.split()[0] for line in changes.splitlines()) == ['A', 'D'], changes

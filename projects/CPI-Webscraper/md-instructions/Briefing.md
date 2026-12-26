@@ -6,7 +6,7 @@ Version 0.3.0 is a Windows Python Desktop release candidate. It downloads five S
 
 The thin batch launcher delegates environment reconciliation to `bootstrap.py`. Healthy launches check runtime, exact package versions and imports without pip; missing/broken venvs are rebuilt safely, stale dependencies reconciled, and damaged imports repaired. Config creation/migration/validation occurs before application launch. No admin installation or pywin32 post-install script is used.
 
-Root `config.toml` contains the FRED key and is ignored; the committed blank-key template specifies sheet name and all nineteen stable IDs/headers in order. Legacy JSON is migration-only. Invalid existing config is preserved. Custom headers/order are supported, but custom sheet/order requires matching model formulas; the application never rewrites those formulas.
+Configuration files: root `config.toml` contains the FRED key, is ignored by Git and is never tracked; the first start makes it from `scripts/config-default.toml`, the program's blank-key default with the sheet name and all nineteen stable IDs/headers in order; `config.example.toml` in the root is the tracked example with the same settings (`verify.py` compares them). How to update a clone that still tracks `config.toml`: Decisions #014. Legacy JSON is migration-only. Invalid existing config is preserved. Custom headers/order are supported, but custom sheet/order requires matching model formulas; the application never rewrites those formulas.
 
 ## Developer verification
 

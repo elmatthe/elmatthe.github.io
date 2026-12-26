@@ -1,5 +1,10 @@
 # CPI-Webscraper — Changelog
 
+## Unreleased — 2026-12-26 (configuration example)
+- `config.example.toml` is the tracked example, with a blank key; `config.toml`, which holds your key, is no longer
+  tracked. The program works as before and the download is unchanged. A clone in which a key was saved needs one manual
+  step at the next pull (Decisions #014).
+
 ## Unreleased — 2026-12-25 (setup, launcher and one message)
 - **A damaged environment is always repaired.** Setup now looks at the files of every installed package, also those only
   another package needs, and builds `.venv` again when reinstalling is not enough (pip refuses to replace a package

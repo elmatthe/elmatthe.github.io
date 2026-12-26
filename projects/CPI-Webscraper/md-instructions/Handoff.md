@@ -1,12 +1,14 @@
 # CPI-Webscraper — Handoff
 
-## Current state — 2026-12-25
+## Current state — 2026-12-26
 
-Branch `fix/pre-ui-cpi-data-integrity` (from `main` `ce77f5d`), not merged and not released. It first adopts the website's published v0.4.0 source, which had never been brought back here, then corrects the merge (Changelog "Unreleased", Decisions #008), keeps text in the raw sheet as text (Decisions #009) writes a month-end value only once the month's last day has a value (Decisions #010 to #012), and repairs setup and the launcher (Decisions #013). The website repository carries a copy of the same source, without the root `config.toml` and with the sanitized public `files/CPI.xlsx`.
+Branch `fix/pre-ui-cpi-data-integrity` (from `main` `ce77f5d`), not merged and not released. It first adopts the website's published v0.4.0 source, which had never been brought back here, then corrects the merge (Changelog "Unreleased", Decisions #008), keeps text in the raw sheet as text (Decisions #009) writes a month-end value only once the month's last day has a value (Decisions #010 to #012), repairs setup and the launcher (Decisions #013), and separates the tracked example from the local configuration (Decisions #014). The website repository carries a copy of the same source, with the sanitized public `files/CPI.xlsx`.
 
-`scripts/verify.py` passes except for one gate: the root `config.toml` is tracked (blank key; Decisions #013). It needs `files/tests/requirements.txt` installed.
+`scripts/verify.py` passes completely. It needs `files/tests/requirements.txt` installed.
 
-Next action: owner review. Do not merge, tag or release without the owner. Everything below is the v0.3.0 record; its optional Yahoo mode is no longer offered since v0.4.0.
+Before pulling into a clone in which a key was saved in `config.toml`, and before going back to an older revision, read Decisions #014: keep a copy of that file outside the repository first.
+
+Next action: planning review and the owner's acceptance of this candidate. Do not merge, tag or release without the owner. When it is merged, this repository comes first and the website second. Everything below is the v0.3.0 record; its optional Yahoo mode is no longer offered since v0.4.0.
 
 ## Approved v0.3.0 checkpoint — 2026-09-15
 

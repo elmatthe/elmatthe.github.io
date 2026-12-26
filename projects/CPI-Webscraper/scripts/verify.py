@@ -30,6 +30,10 @@ def main():
         record('default TOML, final A-S IDs, blank key and backfill disabled',tuple(c.id for c in config.columns)==SUPPORTED_IDS and not config.api_key and config.add_missing_data is False)
     except Exception:
         record('default TOML',False)
+    try:
+        record('config.example.toml, the same settings and a blank key',load_config(ROOT/'config.example.toml')==load_config(ROOT/'scripts/config-default.toml'))
+    except Exception:
+        record('config.example.toml',False)
     candidates=git('ls-files','--cached','--others','--exclude-standard')
     files=candidates.stdout.splitlines()
     tracked=git('ls-files').stdout.splitlines()
@@ -52,7 +56,7 @@ def main():
         path=ROOT/name
         if path.is_file() and any(key in path.read_bytes() for key in keys): safe=False
     record('credential values absent from publishable files',safe)
-    allowed={'scripts','files','md-instructions','README.md','.gitignore','Setup_and_Run-cpi-webscraper.bat'}
+    allowed={'scripts','files','md-instructions','README.md','.gitignore','config.example.toml','Setup_and_Run-cpi-webscraper.bat'}
     # A tracked secret file is reported above, once.
     unexpected=sorted({Path(f).parts[0] for f in files if f not in secret_paths}-allowed)
     record('shipped root structure'+(': '+', '.join(unexpected) if unexpected else ''),candidates.returncode==0 and not unexpected)

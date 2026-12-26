@@ -1,5 +1,17 @@
 # CPI-Webscraper — Decisions
 
+## 014 — The template is tracked, the local configuration is not — 2026-12-26 — Claude Code
+
+**Status:** Awaiting review (pre-UI remediation P04-A; the separation was authorized by the planning review).
+
+- **`config.example.toml`** (root, tracked) shows every setting with a blank key. **`config.toml`** (root) is ignored by Git, holds the key and is no longer tracked. The blank file tracked by mistake since 2026-09-15 stays in the history; no revision of it held a key.
+- **`scripts/config-default.toml` stays.** The program makes `config.toml` from it, recognises a sheet's columns by its headers, setup looks for it, and the download contains it. Using the example instead would change program files and the download without any gain. `verify.py` and a test fail when the two differ in a setting or the example holds a key.
+- **The example is not a copy of the text.** Git takes two equal files for a rename. In a clone that still tracks `config.toml`, the steps Git itself suggests (`git stash`, `git pull`, `git stash pop`) then moved a saved key into the tracked example without a word. Written with one block for each column, the same steps end in a conflict and the key stays in `config.toml`. A test keeps it that way.
+- **Updating a clone from before this change.** If `config.toml` was never edited, `git pull` removes the blank file and the next start makes it again. With a saved key or other headers, Git refuses the pull and changes nothing. Then: copy `config.toml` to a folder outside the repository, `git checkout -- config.toml`, `git pull`, copy it back. After a `git stash pop` that ended in a conflict, `git rm --cached config.toml` settles it; the file stays.
+- **Going back to an older revision overwrites `config.toml` without asking.** Git treats ignored files as replaceable, and older revisions contain one. This is so for `git checkout` and for pulling a revert of this change. Keep a copy first, or use `git checkout --no-overwrite-ignore`. A revert should leave the file untracked: `git rm --cached config.toml` before its commit.
+
+All of this was tried in disposable clones with a placeholder key.
+
 ## 013 — Setup repairs by reinstalling, then by building again — 2026-12-25 — Claude Code
 
 **Status:** Awaiting review (pre-UI remediation P03: CPI-05, DSK-04, 05, 06, 08, and what DSK-01 to 03 and 09 have in common with this launcher).
@@ -7,7 +19,7 @@
 - **Order.** Install, reinstall everything, build a new `.venv`. The last step cures any damage inside `.venv`; it is not the first because it downloads everything. The old environment stays until the new one is proven, so a rebuild without an internet connection costs nothing.
 - **Packages that only others need are not pinned here,** unlike in the website's three other tools. One of them is `certifi`, the list of certificate authorities: a pinned one would age until requests to FRED and Statistics Canada fail. Their files are checked all the same.
 - **Folder path.** 259 characters less the longest file setup creates (107). A longer path is not refused as such: with long paths enabled this tool runs at 230. It is named when setup fails there.
-- **Root `config.toml` is tracked here,** although the README, `.gitignore` and `scripts/verify.py` say it must not be: it was uploaded by hand on 2026-09-15, equal to the template, with a blank key; no revision holds a key. `verify.py` keeps failing for it, now once and by name. It was not untracked in this change: a copy of the repository with a key saved in that file would lose it, or stop, on the next pull. For the owner: `git rm --cached config.toml` after keeping a copy.
+- **Root `config.toml` is tracked here,** although the README, `.gitignore` and `scripts/verify.py` say it must not be: it was uploaded by hand on 2026-09-15, equal to the template, with a blank key; no revision holds a key. `verify.py` keeps failing for it, now once and by name. It was not untracked in this change: a copy of the repository with a key saved in that file would lose it, or stop, on the next pull. (Done in #014.)
 
 ## 012 — A later value does not stand in for the last day — 2026-12-25 — Claude Code
 

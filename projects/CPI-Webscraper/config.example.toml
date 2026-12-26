@@ -1,0 +1,93 @@
+# Example configuration with a blank API key. The program does not read this file: on the first start
+# the launcher creates config.toml with these settings, and Git ignores that file. To prepare it by
+# hand, copy this file to config.toml. Enter your API key there, never here.
+
+[workbook]
+# A sheet that already exists in your workbook.
+sheet_name = "CPI_Downloader"
+
+[fred]
+# Your own key, free of charge: https://fred.stlouisfed.org/docs/api/api_key.html
+api_key = ""
+
+[sp500_history]
+# Must stay false: the Yahoo Finance history of earlier versions is no longer offered.
+add_missing_data = false
+
+# One block for each of the 19 columns, in the order they are written. You may rename a header or move
+# a block; keep every id exactly once. The supplied model expects this order (columns A to S).
+[[output.columns]]
+id = "date"
+header = "Date"
+
+[[output.columns]]
+id = "ca_cpi_headline_nsa"
+header = "Headline CPI - Unadjusted CDN"
+
+[[output.columns]]
+id = "ca_cpi_headline_sa"
+header = "Headline CPI - Seasonally Adjusted CDN"
+
+[[output.columns]]
+id = "ca_cpi_core_nsa"
+header = "Core CPI - Unadjusted CDN"
+
+[[output.columns]]
+id = "ca_cpi_core_sa"
+header = "Core CPI - Seasonally Adjusted CDN"
+
+[[output.columns]]
+id = "ca_cpi_alberta_nsa"
+header = "Alberta CPI - Unadjusted CDN"
+
+[[output.columns]]
+id = "us_cpi_headline_nsa"
+header = "Headline CPI - Unadjusted US"
+
+[[output.columns]]
+id = "us_cpi_headline_sa"
+header = "Headline CPI - Seasonally Adjusted US"
+
+[[output.columns]]
+id = "us_cpi_core_nsa"
+header = "Core CPI - Unadjusted US"
+
+[[output.columns]]
+id = "us_cpi_core_sa"
+header = "Core CPI - Seasonally Adjusted US"
+
+[[output.columns]]
+id = "us_unemployment_sa"
+header = "Unemployment Rate - Seasonally Adjusted US"
+
+[[output.columns]]
+id = "us_fed_funds_avg"
+header = "Monthly Effective Fed Fund Rate US"
+
+[[output.columns]]
+id = "us_fed_funds_eom"
+header = "Monthly Fed Fund Rate - EOP US"
+
+[[output.columns]]
+id = "us_sp500_eom"
+header = "SP by month US"
+
+[[output.columns]]
+id = "us_10y2y_eom"
+header = "10yr vs 2yr US"
+
+[[output.columns]]
+id = "us_treasury_10y_avg"
+header = "10-Year Treasury Yield - Monthly Average US"
+
+[[output.columns]]
+id = "us_treasury_2y_avg"
+header = "2-Year Treasury Yield - Monthly Average US"
+
+[[output.columns]]
+id = "us_pce_sa"
+header = "PCE - Seasonally Adjusted US"
+
+[[output.columns]]
+id = "us_core_pce_sa"
+header = "Core PCE - Seasonally Adjusted US"
