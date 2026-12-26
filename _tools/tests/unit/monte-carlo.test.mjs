@@ -134,3 +134,24 @@ test("draw count: ruined paths stop drawing, and the summary reports how many dr
   assert.equal(r.summary.draws, used);
   assert.equal(used, 4 * (30 + 1));
 });
+
+test("success reads 100.0% only when no path failed and 0.0% only when every path did", () => {
+  for (const total of [1, 2, 3, 500, 1999, 2000, 9999, E.LIMITS.maxSimulations]) {
+    for (let failed = 0; failed <= total; failed += 1) {
+      const text = E.successText(failed, total);
+      assert.equal(text === "100.0%" || Number.parseFloat(text) === 100, failed === 0, `${failed} of ${total}: ${text}`);
+      assert.equal(Number.parseFloat(text) === 0, failed === total, `${failed} of ${total}: ${text}`);
+      assert.ok(Math.abs(Number.parseFloat(text) - (total - failed) / total * 100) <= 0.0500001, `${failed} of ${total}: ${text}`);
+    }
+  }
+  assert.deepEqual([0, 1, 5, 6, 5000, 9994, 9995, 9999, 10000].map(failed => E.successText(failed, 10000)),
+    ["100.0%", "99.99%", "99.95%", "99.9%", "50.0%", "0.1%", "0.05%", "0.01%", "0.0%"]);
+});
+
+test("the withdrawal rate is n/a when undefined, and a very low one is not shown as zero", () => {
+  assert.equal(E.withdrawalRateText(null), "n/a");
+  assert.equal(E.withdrawalRateText(4.126), "4.13%");
+  assert.equal(E.withdrawalRateText(0.0051), "0.01%");
+  assert.equal(E.withdrawalRateText(0.0049), "<0.01%");
+  assert.equal(E.withdrawalRateText(1e-9), "<0.01%");
+});

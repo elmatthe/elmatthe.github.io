@@ -26,6 +26,17 @@ VALUES = dict(currentPortfolio="150000", annualContribution="10000", yearsToReti
               annualSpending="60000", pensionIncome="18000", simulations="300", seed="11")
 
 
+def new_root():
+    """A Tk window. On Windows, Tcl under pytest now and then fails to read one of its own
+    library files, a different one each time; a new attempt works. No display fails every time."""
+    for _ in range(5):
+        try:
+            return tk.Tk()
+        except tk.TclError as error:
+            reason = error
+    pytest.skip(f"no display: {reason}")
+
+
 def pump(root, seconds=3.0, until=None):
     end = time.time() + seconds
     while time.time() < end:
@@ -45,10 +56,7 @@ def fill(app, **values):
 
 
 def test_window_runs_seeded_simulation_and_keeps_warnings(tmp_path):
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    root = new_root()
     asked = []
     app = MonteCarloApp(root, ask=lambda title, message: asked.append(message) or True)
     pump(root, 0.3)
@@ -113,3 +121,47 @@ def test_window_runs_seeded_simulation_and_keeps_warnings(tmp_path):
     root.update_idletasks()
     assert root.winfo_reqheight() <= 740 and root.winfo_reqwidth() <= 1366
     root.destroy()
+
+
+@pytest.fixture
+def app():
+    root = new_root()
+    yield MonteCarloApp(root, ask=lambda *_: True)
+    root.destroy()
+
+
+def test_the_conversion_note_does_not_work_through_years_a_run_refuses(app, monkeypatch):
+    """The factor is multiplied out year by year: 1e12 years would block the window for hours."""
+    import monte_carlo.ui as ui_module
+    calls = []
+    original = ui_module.first_year_withdrawal
+    monkeypatch.setattr(ui_module, "first_year_withdrawal", lambda inputs: calls.append(inputs.years_to_retirement) or original(inputs))
+    app.basis_var.set("Today's dollars (converted with inflation)")
+    fill(app, **VALUES)
+    assert calls == [30] and "= $88,098" in app.conversion_var.get()
+    del calls[:]
+    monkeypatch.setattr(ui_module, "first_year_withdrawal", lambda inputs: calls.append(inputs.years_to_retirement) or {"entered": 0.0, "factor": 1.0, "nominal": 0.0})
+    refused = "Enter inflation (-100% to 100%) and years to retirement (1 to 120) to convert today's dollars."
+    for years in ("121", "1000000000000", "1e300", "0", "-5", "2.5", ""):
+        fill(app, yearsToRetirement=years)
+        assert calls == [] and app.conversion_var.get() == refused, years
+    fill(app, yearsToRetirement="120")
+    assert calls == [120]
+    for inflation in ("100.5", "-101", "1e10", ""):
+        fill(app, inflation=inflation)
+        assert calls == [120] and app.conversion_var.get() == refused, inflation
+
+
+def test_the_result_line_shows_a_failed_path_and_an_undefined_rate(app, tmp_path):
+    from dataclasses import replace
+    from monte_carlo.core import run_monte_carlo
+    fill(app, **VALUES)
+    app.workbook_path_var.set(str(tmp_path / "r.xlsx"))
+    inputs = replace(app._validate_inputs(), simulations=10000)
+    result = run_monte_carlo(replace(inputs, simulations=20))
+    for failed, rate, expected in [(1, 4.126, ("Probability of success 99.99% (1 of 10,000 failed)", "Initial withdrawal rate 4.13%.")),
+                                   (10000, None, ("Probability of success 0.0% (10,000 of 10,000 failed)", "Initial withdrawal rate n/a."))]:
+        shown = replace(result, failed_simulations=failed, success_probability=(10000 - failed) / 100, safe_withdrawal_rate=rate)
+        app.worker_events.put(("success", (inputs, shown, tmp_path / "r.xlsx")))
+        app._poll_worker_events()
+        assert all(text in app.results_var.get() for text in expected), app.results_var.get()

@@ -24,6 +24,17 @@ from market_data.service import MarketData  # noqa: E402
 from portfolio_rebalancer.ui import RebalancerApp  # noqa: E402
 
 
+def new_root():
+    """A Tk window. On Windows, Tcl under pytest now and then fails to read one of its own
+    library files, a different one each time; a new attempt works. No display fails every time."""
+    for _ in range(5):
+        try:
+            return tk.Tk()
+        except tk.TclError as error:
+            reason = error
+    pytest.skip(f"no display: {reason}")
+
+
 def pump(root, seconds=3.0, until=None):
     end = time.time() + seconds
     while time.time() < end:
@@ -35,10 +46,7 @@ def pump(root, seconds=3.0, until=None):
 
 
 def test_window_workflow():
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    root = new_root()
     root.geometry("1366x768")
     md = MarketData(None, http=FakeProviders(), sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
     md.set_key("alphavantage", AV_KEY)
@@ -98,10 +106,7 @@ def test_window_workflow():
 
 
 def test_saved_keys_that_cannot_be_read_are_mentioned_at_the_start(tmp_path):
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    root = new_root()
     (tmp_path / "keys.json").write_text('{"finnhub": {"key": "FHKEY12', encoding="utf-8")
     md = MarketData(tmp_path, http=FakeProviders(), sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
     app = RebalancerApp(root, market=md)
@@ -117,10 +122,7 @@ def test_exchange_rate_dialog_keeps_untouched_official_rates():
     1.144655... USD is shown as 1.14466, so EUR (and CAD, shown as 0.71541) became manual."""
     from portfolio_rebalancer.model import Row
 
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    root = new_root()
     md = MarketData(None, http=FakeProviders(), sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
     app = RebalancerApp(root, market=md)
     assert pump(root, 5, until=lambda: "EUR" in app.fx and "USD" in app.fx), "official rates load from the mocked Bank of Canada"
@@ -176,10 +178,7 @@ def test_a_typed_rate_stays_with_its_reporting_currency():
     the box, type something that is no number, and reload the official rates (works, then fails)."""
     from portfolio_rebalancer.model import Row
 
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    root = new_root()
     providers = FakeProviders()
     offline = {"on": False}
 
@@ -271,10 +270,7 @@ def test_a_typed_rate_stays_with_its_reporting_currency():
 def test_holdings_import_takes_a_file_whole_or_says_what_is_missing(tmp_path, monkeypatch):
     """RB-04: a file of 60 holdings became 50 with "Imported 50 holdings"; their targets (50 of
     100) were then scaled to 100%. 50 rows fit, 51 do not, and a refused file changes nothing."""
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    root = new_root()
     md = MarketData(None, http=FakeProviders(), sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")
     app = RebalancerApp(root, market=md)
 
@@ -304,10 +300,7 @@ def test_holdings_import_takes_a_file_whole_or_says_what_is_missing(tmp_path, mo
 def test_typed_rates_work_while_official_rates_are_unavailable():
     from portfolio_rebalancer.model import Row
 
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"no display: {error}")
+    root = new_root()
     providers = FakeProviders()
     md = MarketData(None, http=lambda url, headers: (503, "unavailable") if "bankofcanada" in url or "ecb.europa" in url else providers(url, headers),
                     sleep=lambda s: None, pacing_override_ms=0, now=lambda: 1793718000.0, gateway_url="")

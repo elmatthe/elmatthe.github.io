@@ -157,7 +157,7 @@ Pence, cents and agorot are converted by the unit each row names. A decimal comm
 quotes that fills the next column (12 | 50) is recognised from the third price on; in a file
 with fewer prices it cannot be told from two columns.
 
-## 3. Monte Carlo Retirement Simulator (engine 2.0.0, web and desktop)
+## 3. Monte Carlo Retirement Simulator (engine 2.0.1, web and desktop)
 
 - Annual simple return r ~ Normal(μ, σ), independent each year. **μ is the arithmetic
   mean**; the typical (median) compound growth is shown as
@@ -165,7 +165,12 @@ with fewer prices it cannot be told from two columns.
 - Saving years: `V = max(0, V(1 + r) + C)`, contributions at year-end growing by g.
 - Retirement years: `V = V(1 + r) − W`, year-end withdrawals; `W` grows with inflation
   each year (so the pension is effectively indexed). Ruin when `V ≤ 0` (a plan ending at
-  exactly $0 fails); the path then stays at 0.
+  exactly $0 fails); the path then stays at 0. A balance of at most a billionth of that year's
+  withdrawal (`V ≤ 10⁻⁹ W`) counts as 0: binary rounding leaves up to 4 × 10⁻¹³ W in plans that
+  end at exactly $0 (4,336 of them, up to 120 years, checked with fractions). One cent is more
+  than that for withdrawals up to 10 million a year.
+- **Success** = paths that never fail ÷ all paths. It is shown with one decimal, and with two
+  when one would read 100.0% although a path failed, or 0.0% although one survived.
 - **Spending basis (new, opt-in):** *Retirement-year dollars* (default, unchanged): the
   first-year net withdrawal is `spending − pension`. *Today's dollars*:
   `(spending − pension) × (1 + i)^n`, n = years to retirement, computed by repeated
@@ -173,8 +178,10 @@ with fewer prices it cannot be told from two columns.
   **$88,097.84** in year 1 (the audit's figure of 88,094.70 was an arithmetic slip:
   42,000 × 1.025³⁰ = 88,097.838…).
 - Percentiles P10–P90 per year with linear interpolation; real = nominal / (1 + i)^year
-  (undefined at −100% inflation). Initial withdrawal rate = first-year net withdrawal ÷
-  median portfolio at retirement (the desktop's "Safe Withdrawal Rate" label was wrong).
+  (undefined at −100% inflation; n/a also where (1 + i)^year is too small for a number, e.g.
+  −99% over 160 years). Initial withdrawal rate = first-year net withdrawal ÷ median portfolio
+  at retirement, undefined (n/a, not 0%) when that median is $0 (the desktop's "Safe Withdrawal
+  Rate" label was wrong).
 - **Warnings (new, non-blocking, identical text):** volatility > 30%; P(r < −100%) ≥
   0.01% (Numerical Recipes erfc approximation, error < 1.2e-7), explaining that such a
   year is treated as a total loss; 0 < |μ| < 1 or 0 < σ < 1 (likely 0.07 typed for 7%);

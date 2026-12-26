@@ -34,6 +34,7 @@ from monte_carlo.models import (
     SPENDING_BASES,
     SimulationInputs,
     SimulationResult,
+    success_decimals,
 )
 
 REPORT_SHEETS = ("MC_Summary", "MC_Percentiles", "MC_Chart")
@@ -201,6 +202,9 @@ def summary_rows(inputs: SimulationInputs, result: SimulationResult) -> list[tup
         f"x {result.inflation_factor_to_retirement:.6f} = (1 + inflation)^{inputs.years_to_retirement}"
         if result.spending_basis == "today" else "x 1 (already in retirement-year dollars)"
     )
+    success_format = "0.00%" if success_decimals(result.failed_simulations, inputs.simulations) == 2 else "0.0%"
+    rate = result.safe_withdrawal_rate
+    rate_format = "0.00%" if rate is None or rate >= 0.005 else '[<0.00005]"<0.01%";0.00%'
     rows: list[tuple[str, object, str | None]] = [
         ("Run date", dt.date.today().isoformat(), None),
         ("Engine version", result.engine_version, None),
@@ -223,14 +227,14 @@ def summary_rows(inputs: SimulationInputs, result: SimulationResult) -> list[tup
         ("First-year net withdrawal (retirement-year dollars)", result.net_withdrawal, "$#,##0.00"),
         (None, None, None),  # type: ignore[list-item]
         ("RESULTS", None, "heading"),
-        ("Probability of success", result.success_probability / 100.0, "0.0%"),
+        ("Probability of success", result.success_probability / 100.0, success_format),
         ("Median portfolio at retirement (nominal)", result.median_portfolio_at_retirement, "$#,##0.00"),
         ("Median portfolio at retirement (today's dollars)", real_retirement if real_retirement is not None else "n/a", "$#,##0.00"),
         ("Median final portfolio value (nominal)", result.median_final_value, "$#,##0.00"),
         ("Median final portfolio value (today's dollars)", real_final if real_final is not None else "n/a", "$#,##0.00"),
         ("10th percentile final value (nominal)", result.p10_final_value, "$#,##0.00"),
         ("90th percentile final value (nominal)", result.p90_final_value, "$#,##0.00"),
-        ("Initial withdrawal rate (first-year net withdrawal / median at retirement)", result.safe_withdrawal_rate / 100.0, "0.00%"),
+        ("Initial withdrawal rate (first-year net withdrawal / median at retirement)", rate / 100.0 if rate is not None else "n/a", rate_format),
         ("Failed simulations", f"{result.failed_simulations} of {inputs.simulations}", None),
         (
             "Median ruin year (failed paths only)",
@@ -410,7 +414,7 @@ def csv_rows(inputs: SimulationInputs, result: SimulationResult, title: str = f"
         [title, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")],
         ["Probability of success (%)", result.success_probability],
         ["Failed simulations", result.failed_simulations, "of", inputs.simulations],
-        ["Initial withdrawal rate (%)", result.safe_withdrawal_rate],
+        ["Initial withdrawal rate (%)", result.safe_withdrawal_rate if result.safe_withdrawal_rate is not None else "n/a"],
         ["Spending basis", SPENDING_BASES.get(result.spending_basis, result.spending_basis)],
         ["First-year net withdrawal (retirement-year dollars)", result.net_withdrawal],
         ["Inputs", *[f"{k}={js_number(v) if not isinstance(v, str) else v}" for k, v in raw_input_pairs(inputs)]],

@@ -6,8 +6,8 @@
 //                 yearly; a negative value is floored at 0 but can recover;
 //   retirement:   value = value x (1 + r) - withdrawal (year-end); the first-year
 //                 withdrawal is spending - pension income in retirement-year dollars and
-//                 grows with inflation each year; reaching 0 or less is a failure (ruin)
-//                 and the path stays at 0;
+//                 grows with inflation each year; reaching 0 or less is a failure (ruin,
+//                 see RUIN_TOLERANCE) and the path stays at 0;
 //   r ~ Normal(expected return, volatility): the expected return is the ARITHMETIC mean
 //       of simple annual returns, drawn independently once per simulated year.
 // Spending basis: "retirement" (default, the original behaviour) means spending and
@@ -19,7 +19,7 @@
 // can feed both engines identical random sequences; the apps pass the seeded
 // generator below so any run can be reproduced from its seed.
 
-export const ENGINE_VERSION = "2.0.0";
+export const ENGINE_VERSION = "2.0.1";
 export const RNG_NAME = "mulberry32 + Box-Muller (cosine branch)";
 
 export const LIMITS = {
@@ -35,6 +35,11 @@ export const SPENDING_BASES = {
   today: "Today's dollars",
 };
 export const DEFAULT_SPENDING_BASIS = "retirement";
+
+// A balance below this share of the year's withdrawal counts as $0. It is not money but the
+// rounding of binary numbers: 100 x 1.1 x 1.1 - 121 leaves 3e-14, and the plans of 120 years
+// that were checked leave up to 4e-13 of a withdrawal.
+export const RUIN_TOLERANCE = 1e-9;
 
 // Warning thresholds (shared with the desktop program).
 export const HIGH_VOLATILITY = 30;
@@ -231,6 +236,20 @@ function bands(values) {
   };
 }
 
+// The success rate as text: one decimal, and two where one decimal would turn a failed (or a
+// surviving) path into a certainty. Two are enough for the largest number of simulations.
+export function successText(failed, total) {
+  const survived = total - failed;
+  const nearlyCertain = failed > 0 && survived > 0 && Math.min(failed, survived) * 2000 <= total;
+  return `${(survived / total * 100).toFixed(nearlyCertain ? 2 : 1)}%`;
+}
+
+// The initial withdrawal rate as text. It is null when the median at retirement is $0.
+export function withdrawalRateText(rate) {
+  if (rate === null) return "n/a";
+  return rate < 0.005 ? "<0.01%" : `${rate.toFixed(2)}%`;
+}
+
 const finiteOrThrow = (value, message) => { if (!Number.isFinite(value)) throw new Error(message); return value; };
 
 export const MODEL_NOTE = "Annual return ~ Normal(arithmetic expected return, volatility), independent each year; "
@@ -270,7 +289,7 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
       if (ruined) { byYear[idx][sim] = 0; continue; }
       draws += 1;
       value = finiteOrThrow(value * (1 + (mean + vol * normal())) - withdrawal, "Simulation produced non-finite values during retirement. Reduce large input magnitudes and try again.");
-      if (value <= 0) { value = 0; ruined = true; ruinYears.push(r); }
+      if (value <= RUIN_TOLERANCE * withdrawal) { value = 0; ruined = true; ruinYears.push(r); }
       byYear[idx][sim] = value;
       withdrawal = finiteOrThrow(withdrawal * (1 + inflation), "Inflation-adjusted withdrawal produced non-finite values. Use smaller spending/pension inputs or inflation rates.");
     }
@@ -297,7 +316,8 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
   const finalReal = toReal(finalNominal, years);
   const retirementReal = toReal(retirementNominal, inputs.yearsToRetirement);
   const failed = ruinYears.length;
-  const swr = retirementNominal.p50 > 0 ? netWithdrawal / retirementNominal.p50 * 100 : 0;
+  // Undefined, not 0%, when half the paths or more have nothing left at retirement.
+  const swr = retirementNominal.p50 > 0 ? netWithdrawal / retirementNominal.p50 * 100 : null;
   const medianRuinYear = failed ? percentileSorted(Float64Array.from(ruinYears).sort(), 0.5) : null;
   const summary = {
     successProbability: (inputs.simulations - failed) / inputs.simulations * 100,
@@ -318,7 +338,7 @@ export function runSimulation(inputs, { normal = boxMuller() } = {}) {
     realAvailable,
     draws,
   };
-  for (const value of [summary.successProbability, retirementNominal.p50, finalNominal.p50, finalNominal.p10, finalNominal.p90, swr]) {
+  for (const value of [summary.successProbability, retirementNominal.p50, finalNominal.p50, finalNominal.p10, finalNominal.p90, swr ?? 0]) {
     finiteOrThrow(value, "Simulation output became non-finite. Reduce large input magnitudes and try again.");
   }
   return {

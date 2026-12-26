@@ -6,7 +6,9 @@
   driven by that generator, checked against both engines' seeded runs;
 - a five-path case with injected draws whose every number is calculated by hand below;
 - a two-year case whose probability of success is a one-dimensional integral (scipy),
-  checking that the seeded generator gives the right distribution end to end.
+  checking that the seeded generator gives the right distribution end to end;
+- plans that end at exactly $0 by exact fractions, and the same plans with a cent left;
+- figures that are undefined or cannot be represented, which are never shown as 0.
 """
 from __future__ import annotations
 
@@ -16,6 +18,8 @@ import random
 import shutil
 import subprocess
 import sys
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -122,7 +126,7 @@ def reference_simulation(raw: dict, normal) -> dict:
         "failed": len(ruin_years), "success": 100 * (sims - len(ruin_years)) / sims,
         "median_ret": median_ret, "median_final": float(np.percentile(final, 50)),
         "p10_final": float(np.percentile(final, 10)), "p90_final": float(np.percentile(final, 90)),
-        "swr": first / median_ret * 100 if median_ret > 0 else 0.0, "first": first,
+        "swr": first / median_ret * 100 if median_ret > 0 else None, "first": first,
         "ruin": float(np.percentile(ruin_years, 50)) if ruin_years else None,
     }
 
@@ -249,3 +253,123 @@ def test_seeded_success_probability_matches_the_exact_two_year_probability():
         assert d.failed_simulations == b["summary"]["failedRuns"]
         assert abs(d.failed_simulations / sims - p_fail) < 4 * se, (seed, d.failed_simulations / sims, p_fail)
         assert abs(d.median_portfolio_at_retirement - v0 * (1 + mu)) < 4 * median_se
+
+
+# ------------------------------------------------------------ a plan that ends at exactly $0
+def certain_plan(portfolio, contribution, saving, retirement, expected, inflation, spending) -> dict:
+    """A plan without volatility; amounts are typed as text, so they are exact decimals."""
+    return dict(currentPortfolio=portfolio, annualContribution=contribution, contributionGrowth="0", yearsToRetirement=str(saving),
+                yearsInRetirement=str(retirement), expectedReturn=expected, volatility="0", inflation=inflation,
+                annualSpending=spending, pensionIncome="0", simulations="3")
+
+
+def exact_balances(raw: dict) -> list[Fraction]:
+    """Year-end balances of the documented recursion, without rounding and without a floor."""
+    value, withdrawal = Fraction(raw["currentPortfolio"]), Fraction(raw["annualSpending"])
+    growth = 1 + Fraction(raw["expectedReturn"]) / 100
+    out = []
+    for _ in range(int(raw["yearsToRetirement"])):
+        value = value * growth + Fraction(raw["annualContribution"])
+        out.append(value)
+    for _ in range(int(raw["yearsInRetirement"])):
+        value = value * growth - withdrawal
+        withdrawal *= 1 + Fraction(raw["inflation"]) / 100
+        out.append(value)
+    return out
+
+
+ZERO_PLANS = [
+    # 100,000 at retirement and ten withdrawals of 10,000: no rounding at all.
+    certain_plan("90000", "10000", 1, 10, "0", "0", "10000"),
+    # 100 (1 + k%)^2 spent after two years at k%. For 15 of these 100 the binary balance is not 0.
+    *[certain_plan("100", "0", 1, 1, str(k), "0", f"{(100 + k) ** 2 / 100:.2f}") for k in range(1, 101)],
+    # Longer plans, where the rounding of many years adds up (to at most 4e-13 of a withdrawal
+    # in 4,336 plans of these kinds).
+    certain_plan("2744.4", "0", 1, 120, "0", "0", "22.87"),
+    certain_plan("3501.1", "7.7", 1, 120, "0", "0", "29.24"),
+    certain_plan("12000", "0", 1, 120, "12", "12", "125.44"),
+    certain_plan("12", "0", 1, 120, "7", "7", "0.11449"),
+    certain_plan("144478.922678272", "0", 1, 12, "80", "0", "208229.64865671168"),
+    certain_plan("356.61376", "0", 1, 8, "10", "-50", "235.7947691"),
+    certain_plan("250000000", "0", 1, 25, "0", "0", "10000000"),
+]
+
+
+def test_a_plan_that_ends_at_exactly_zero_fails_and_one_cent_less_spending_saves_it():
+    """The documented rule: a plan that ends at exactly $0 fails. The balance is worked out
+    here with fractions. In binary arithmetic a trace of the last withdrawal can be left,
+    which is not money; a cent that is left is."""
+    saved = [dict(raw, annualSpending=str(Decimal(raw["annualSpending"]) - Decimal("0.01"))) for raw in ZERO_PLANS]
+    browser = run_js([{"raw": raw, "seed": 1} for raw in ZERO_PLANS + saved])
+    wrong = []
+    for raw, b in zip(ZERO_PLANS, browser):
+        balances = exact_balances(raw)
+        assert balances[-1] == 0 and min(balances[:-1]) > 0, raw
+        d = mc_core.run_monte_carlo(desktop_inputs(raw, 1))
+        s = b["summary"]
+        last_year = int(raw["yearsInRetirement"])
+        got = [(d.success_probability, d.failed_simulations, d.median_ruin_year, d.median_final_value),
+               (s["successProbability"], s["failedRuns"], s["medianRuinYear"], s["medianFinal"]["nominal"])]
+        if got != [(0, 3, last_year, 0)] * 2:
+            wrong.append((raw["expectedReturn"], raw["yearsInRetirement"], got))
+    assert not wrong, f"{len(wrong)} of {len(ZERO_PLANS)} plans that end at $0: {wrong[:4]}"
+    for raw, b in zip(saved, browser[len(ZERO_PLANS):]):
+        left = float(exact_balances(raw)[-1])
+        assert left >= 0.01, raw
+        d = mc_core.run_monte_carlo(desktop_inputs(raw, 1))
+        assert d.success_probability == b["summary"]["successProbability"] == 100, raw
+        for value in (d.median_final_value, b["summary"]["medianFinal"]["nominal"]):
+            assert math.isclose(value, left, rel_tol=1e-6), (raw, value, left)
+
+
+def test_a_balance_of_zero_fails_even_in_a_year_without_a_withdrawal():
+    """Inflation -100%: the second withdrawal is 0. 100; 100 - 50 = 50; then a year at -100%
+    leaves exactly 0, which is "$0 or less", in retirement year 2."""
+    raw = dict(currentPortfolio=100, annualContribution=0, contributionGrowth=0, yearsToRetirement=1, yearsInRetirement=3, expectedReturn=0,
+               volatility=100, inflation=-100, annualSpending=50, pensionIncome=0, simulations=1)
+    (b,) = run_js([{"raw": raw, "z": [0, 0, -1]}])
+    draws = iter([0, 0, -1])
+    d = mc_core.run_monte_carlo(desktop_inputs(raw), normal=lambda: next(draws))
+    assert "error" not in b, b
+    assert [float(v) for v in d.p50] == [band["p50"] for band in b["bands"]] == [100, 100, 50, 0, 0]
+    assert d.success_probability == b["summary"]["successProbability"] == 0
+    assert d.median_ruin_year == b["summary"]["medianRuinYear"] == 2
+
+
+# ------------------------------------------------------------ undefined is not 0
+@pytest.mark.parametrize("raw, seed", [
+    # A total loss in the only saving year: 42,000 / 0.
+    (dict(currentPortfolio=150000, annualContribution=0, contributionGrowth=0, yearsToRetirement=1, yearsInRetirement=25, expectedReturn=-100,
+          volatility=0, inflation=2.5, annualSpending=60000, pensionIncome=18000, simulations=3), 3),
+    # Volatility 300%, no contributions: more than half the paths have nothing at retirement.
+    (dict(currentPortfolio=150000, annualContribution=0, contributionGrowth=0, yearsToRetirement=30, yearsInRetirement=25, expectedReturn=7,
+          volatility=300, inflation=2.5, annualSpending=60000, pensionIncome=18000, simulations=2000), 3),
+])
+def test_the_withdrawal_rate_is_undefined_when_the_median_at_retirement_is_zero(raw, seed):
+    (b,) = run_js([{"raw": raw, "seed": seed}])
+    d = mc_core.run_monte_carlo(desktop_inputs(raw, seed))
+    assert d.median_portfolio_at_retirement == b["summary"]["medianRetirement"]["nominal"] == 0
+    assert d.net_withdrawal == b["summary"]["netWithdrawal"] == 42000
+    assert d.safe_withdrawal_rate is None and b["summary"]["swr"] is None
+
+
+def test_real_values_beyond_the_range_of_a_number_are_unavailable_in_both_engines():
+    """Inflation -99%: today's dollars are the balance / 0.01^year, too large for a number
+    after about 150 years. Both engines leave exactly those values out."""
+    raw = dict(currentPortfolio=150000, annualContribution=10000, contributionGrowth=0, yearsToRetirement=120, yearsInRetirement=120, expectedReturn=7,
+               volatility=12, inflation=-99, annualSpending=60000, pensionIncome=18000, simulations=50)
+    (b,) = run_js([{"raw": raw, "seed": 7}])
+    d = mc_core.run_monte_carlo(desktop_inputs(raw, 7))
+    largest = Fraction(sys.float_info.max)
+    missing = 0
+    for year in range(241):
+        for key in KEYS:
+            nominal = float(getattr(d, key)[year])
+            exact = Fraction(nominal) * Fraction(100) ** year
+            desktop, web = d.real(nominal, year), b["real"][year][key]
+            if exact > largest:
+                missing += 1
+                assert desktop is None and web is None, (year, key, desktop, web)
+            else:
+                assert math.isclose(desktop, float(exact), rel_tol=1e-9) and math.isclose(web, float(exact), rel_tol=1e-9), (year, key)
+    assert missing > 400

@@ -30,11 +30,14 @@ MAX_VOLATILITY_INPUT = 300.0
 MAX_SIMULATIONS = 10000
 
 # ── Engine identity and options (identical in assets/js/monte-carlo/engine.js) ──
-ENGINE_VERSION = "2.0.0"
+ENGINE_VERSION = "2.0.1"
 RNG_NAME = "mulberry32 + Box-Muller (cosine branch)"
 MAX_SEED = 4294967295
 SPENDING_BASES = {"retirement": "Retirement-year dollars", "today": "Today's dollars"}
 DEFAULT_SPENDING_BASIS = "retirement"
+# A balance below this share of the year's withdrawal counts as $0: it is the rounding of
+# binary numbers, not money (engine.js RUIN_TOLERANCE).
+RUIN_TOLERANCE = 1e-9
 HIGH_VOLATILITY = 30.0
 TOTAL_LOSS_WARN = 1e-4
 MODEL_NOTE = (
@@ -47,6 +50,23 @@ MODEL_NOTE = (
 
 class ValidationError(Exception):
     """Raised when user input validation fails."""
+
+
+def success_decimals(failed: int, total: int) -> int:
+    """One decimal, and two where one decimal would turn a failed (or a surviving) path into
+    a certainty. Two are enough for MAX_SIMULATIONS."""
+    return 2 if 0 < min(failed, total - failed) * 2000 <= total else 1
+
+
+def success_text(failed: int, total: int) -> str:
+    return f"{(total - failed) / total * 100:.{success_decimals(failed, total)}f}%"
+
+
+def withdrawal_rate_text(rate: float | None) -> str:
+    """The initial withdrawal rate; None (the median at retirement is $0) is not 0%."""
+    if rate is None:
+        return "n/a"
+    return "<0.01%" if rate < 0.005 else f"{rate:.2f}%"
 
 
 @dataclass
@@ -81,7 +101,7 @@ class SimulationResult:
     median_final_value: float
     p10_final_value: float
     p90_final_value: float
-    safe_withdrawal_rate: float
+    safe_withdrawal_rate: float | None  # None: undefined, the median at retirement is $0
     failed_simulations: int
     median_ruin_year: float | None
     net_withdrawal: float
@@ -105,8 +125,10 @@ class SimulationResult:
         return (1.0 + self.inflation_rate / 100.0) ** year
 
     def real(self, value: float, year: int) -> float | None:
-        """Nominal value in today's dollars, or None when undefined (inflation -100%)."""
-        if not self.real_available:
+        """Nominal value in today's dollars. None when undefined (inflation -100%) or beyond the
+        range of a number (inflation near -100% over many years), as in engine.js."""
+        deflator = self.deflator(year) if self.real_available else 0.0
+        if deflator == 0:
             return None
-        out = value / self.deflator(year)
+        out = value / deflator
         return out if out == out and abs(out) != float("inf") else None

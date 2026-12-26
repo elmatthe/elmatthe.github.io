@@ -34,6 +34,8 @@ from monte_carlo.deps import require_all_dependencies
 from monte_carlo.export import new_workbook_path, workbook_risks, write_csv_export, write_excel_report
 from monte_carlo.models import (
     ENGINE_VERSION,
+    MAX_ABS_RATE_INPUT,
+    MAX_YEARS_INPUT,
     SPENDING_BASES,
     STATUS_ERROR,
     STATUS_NEUTRAL,
@@ -44,6 +46,8 @@ from monte_carlo.models import (
     WINDOW_TITLE,
     SimulationInputs,
     ValidationError,
+    success_text,
+    withdrawal_rate_text,
 )
 from monte_carlo.rng import parse_seed, random_seed
 from monte_carlo.sample import sample_scenario
@@ -217,8 +221,11 @@ class MonteCarloApp:
         basis = raw["spendingBasis"]
         if spending is None or pension is None:
             self.conversion_var.set("Enter spending and pension to see the first-year withdrawal.")
-        elif basis == "today" and (inflation is None or years is None or not float(years).is_integer() or years < 1):
-            self.conversion_var.set("Enter inflation and years to retirement to convert today's dollars.")
+        elif basis == "today" and (inflation is None or abs(inflation) > MAX_ABS_RATE_INPUT
+                                   or years is None or not float(years).is_integer() or not 1 <= years <= MAX_YEARS_INPUT):
+            # The conversion is multiplied out year by year, so only for values that a run accepts.
+            limit = f"{MAX_ABS_RATE_INPUT:.0f}%"
+            self.conversion_var.set(f"Enter inflation (-{limit} to {limit}) and years to retirement (1 to {MAX_YEARS_INPUT}) to convert today's dollars.")
         else:
             probe = SimulationInputs(0, 0, 0, int(years or 0), 1, 0, 0, inflation or 0.0, spending, pension, 1, Path("x.xlsx"), spending_basis=basis)
             first = first_year_withdrawal(probe)
@@ -396,10 +403,10 @@ class MonteCarloApp:
                     STATUS_WARNING if count else STATUS_SUCCESS,
                 )
                 self.results_var.set(
-                    f"Probability of success {result.success_probability:.1f}% ({result.failed_simulations:,} of {inputs.simulations:,} failed). "
+                    f"Probability of success {success_text(result.failed_simulations, inputs.simulations)} ({result.failed_simulations:,} of {inputs.simulations:,} failed). "
                     f"Median at retirement {money(result.median_portfolio_at_retirement)} nominal. "
                     f"First-year net withdrawal {money(result.net_withdrawal)} ({SPENDING_BASES[result.spending_basis].lower()} basis). "
-                    f"Initial withdrawal rate {result.safe_withdrawal_rate:.2f}%."
+                    f"Initial withdrawal rate {withdrawal_rate_text(result.safe_withdrawal_rate)}."
                 )
                 self.warnings_var.set("\n".join(f"Warning: {w['message']}" for w in result.warnings))
             elif event == "error":

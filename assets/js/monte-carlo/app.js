@@ -6,7 +6,7 @@
 
 import {
   validateInputs, runSimulation, LIMITS, ValidationError, boxMuller, mulberry32, parseSeed, MAX_SEED,
-  firstYearWithdrawal, typicalGrowth, parseNumberText, SPENDING_BASES, ENGINE_VERSION, RNG_NAME,
+  firstYearWithdrawal, typicalGrowth, parseNumberText, successText, withdrawalRateText, SPENDING_BASES, ENGINE_VERSION, RNG_NAME,
 } from "./engine.js";
 import { toCsv, downloadBlob, timestampSlug } from "../shared/export-files.js";
 
@@ -48,8 +48,10 @@ function init() {
     const years = parseNumberText(raw.yearsToRetirement);
     const note = $("mc-spendingNote");
     if (spending === null || pension === null) note.textContent = "Enter spending and pension to see the first-year withdrawal.";
-    else if (raw.spendingBasis === "today" && (inflation === null || years === null || !Number.isInteger(years) || years < 1)) note.textContent = "Enter inflation and years to retirement to convert today's dollars.";
-    else {
+    // The conversion is multiplied out year by year, so only for values that a run accepts.
+    else if (raw.spendingBasis === "today" && !(inflation !== null && Math.abs(inflation) <= LIMITS.maxAbsRate && Number.isInteger(years) && years >= 1 && years <= LIMITS.maxYears)) {
+      note.textContent = `Enter inflation (-${LIMITS.maxAbsRate}% to ${LIMITS.maxAbsRate}%) and years to retirement (1 to ${LIMITS.maxYears}) to convert today's dollars.`;
+    } else {
       const first = firstYearWithdrawal({ annualSpending: spending, pensionIncome: pension, inflation: inflation ?? 0, yearsToRetirement: years ?? 0, spendingBasis: raw.spendingBasis });
       note.textContent = raw.spendingBasis === "today"
         ? `First-year net withdrawal: ${money(first.entered)} in today's dollars = ${money(first.nominal)} in the first year of retirement (× ${first.factor.toFixed(4)} = (1 + inflation)^${years}).`
@@ -96,10 +98,10 @@ function init() {
     const host = $("mcTiles");
     host.replaceChildren();
     const add = (label, value, cls) => { const t = el("div", null, "pj-tile"); t.append(el("span", label), el("strong", value, cls)); host.append(t); };
-    add("Probability of success", `${s.successProbability.toFixed(1)}%`, s.successProbability >= 85 ? "good" : s.successProbability >= 70 ? "warn" : "bad");
+    add("Probability of success", successText(s.failedRuns, s.totalRuns), s.successProbability >= 85 ? "good" : s.successProbability >= 70 ? "warn" : "bad");
     add(`Median at retirement (${unit()})`, money(pick(s.medianRetirement)));
     add(`Median final value (${unit()})`, money(pick(s.medianFinal)));
-    add("Initial withdrawal rate", `${s.swr.toFixed(2)}%`);
+    add("Initial withdrawal rate", withdrawalRateText(s.swr));
     add("Failed simulations", `${count(s.failedRuns)} of ${count(s.totalRuns)}`);
     add("Median ruin year (failed paths)", s.medianRuinYear === null ? "None" : `Year ${s.medianRuinYear.toFixed(1)} of retirement`);
     add(`10th percentile final (${unit()})`, money(pick(s.finalP10)));
@@ -285,7 +287,7 @@ function init() {
       ["Monte Carlo Retirement Simulator - browser export", new Date().toISOString()],
       ["Probability of success (%)", r.summary.successProbability],
       ["Failed simulations", r.summary.failedRuns, "of", r.summary.totalRuns],
-      ["Initial withdrawal rate (%)", r.summary.swr],
+      ["Initial withdrawal rate (%)", r.summary.swr ?? "n/a"],
       ["Spending basis", SPENDING_BASES[r.summary.spendingBasis]],
       ["First-year net withdrawal (retirement-year dollars)", r.summary.netWithdrawal],
       ["Inputs", ...FIELDS.map(f => `${f}=${r.inputs[f]}`), `spendingBasis=${r.inputs.spendingBasis}`],

@@ -21,6 +21,7 @@ from monte_carlo.models import (
     MAX_VOLATILITY_INPUT,
     MAX_YEARS_INPUT,
     RNG_NAME,
+    RUIN_TOLERANCE,
     SPENDING_BASES,
     TOTAL_LOSS_WARN,
     SimulationInputs,
@@ -366,7 +367,7 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
                     "Reduce large input magnitudes and try again."
                 )
             # Retirement cannot recover after hitting zero; treat zero as failure.
-            if portfolio <= 0:
+            if portfolio <= RUIN_TOLERANCE * retirement_withdrawal:
                 portfolio = 0.0
                 ruined = True
                 ruin_year = retire_year
@@ -397,10 +398,11 @@ def run_monte_carlo(inputs: SimulationInputs, normal=None) -> SimulationResult:
     success_probability = ((inputs.simulations - failed_simulations) / inputs.simulations) * 100.0
     median_retirement = float(np.percentile(retirement_values, 50))
     finals = np.percentile(final_values, [10, 25, 50, 75, 90])
-    swr = (net_withdrawal / median_retirement * 100.0) if median_retirement > 0 else 0.0
+    # Undefined, not 0%, when half the paths or more have nothing left at retirement.
+    swr = (net_withdrawal / median_retirement * 100.0) if median_retirement > 0 else None
     median_ruin_year = _percentile_sorted(sorted(float(y) for y in ruin_years), 0.5) if ruin_years else None
 
-    scalar_values = [success_probability, median_retirement, *[float(v) for v in finals], swr]
+    scalar_values = [success_probability, median_retirement, *[float(v) for v in finals], swr or 0.0]
     if not all(math.isfinite(float(v)) for v in scalar_values):
         raise ValueError(
             "Simulation output became non-finite. "

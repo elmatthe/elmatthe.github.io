@@ -1,5 +1,28 @@
 # Monte Carlo Retirement Simulator — Changelog
 
+## Unreleased — 2026-12-25 (edge cases of the results; web and desktop, engine 2.0.1)
+- **100% means that no path failed.** One failed path of 10,000 was shown as "100.0%" on the page, in the result
+  line and in the workbook. They show 99.99% now: two decimals where one would read as 100% or 0%.
+- **A plan that ends at exactly $0 fails**, as documented. Rounding left $0.00000000000003 in 15 of 100 such plans
+  without volatility, which then counted as 100% success. A balance of at most a billionth of the year's withdrawal
+  is $0 now; a cent that is left still counts.
+- **No withdrawal rate when the median at retirement is $0**: n/a instead of 0.00%. A rate that rounds to 0.00% is
+  shown as below 0.01%.
+- Desktop: no report was written ("float division by zero") when inflation near -100% over many years made today's
+  dollars too large for a number. Those values are n/a, as on the page.
+- "Years to retirement" with many digits froze the window or the page while today's dollars were converted. The
+  conversion is shown for inputs that a run accepts.
+- Every other result is unchanged (400 seeded runs with 112,950 paths: identical in both apps).
+
+## Unreleased — 2026-12-25 (setup and launcher)
+- **Setup repairs any damaged package.** Only the packages named in `requirements.txt` were checked, by importing
+  them. The files of every installed package are now compared with its own list, all packages have a fixed version,
+  and the environment is built again when reinstalling is not enough; the old one returns if that fails.
+- **Starts from a network folder** (`\\server\share`), which failed before with a wrong message.
+- A folder path that is too long, an incomplete copy (a program started inside the ZIP), a read-only folder and
+  characters that Python cannot use in a path are named, with what to do.
+- The program's own exit code is passed on, and the log is mentioned only when this start wrote one.
+
 ## Unreleased — 2026-11-23 (PR 46 application fixes)
 - Run Simulation with an unreadable target workbook (a folder named `.xlsx`, a workbook locked by Excel, no read
   access) now shows an error and changes nothing; before, the error was raised inside the Tk callback and the

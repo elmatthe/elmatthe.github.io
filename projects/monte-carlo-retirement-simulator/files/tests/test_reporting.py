@@ -18,7 +18,7 @@ from monte_carlo.core import (  # noqa: E402
     typical_growth,
 )
 from monte_carlo.export import csv_rows, new_workbook_path, summary_rows, workbook_risks, write_csv_export, write_excel_report  # noqa: E402
-from monte_carlo.models import ValidationError  # noqa: E402
+from monte_carlo.models import ValidationError, success_text, withdrawal_rate_text  # noqa: E402
 from monte_carlo.rng import parse_seed  # noqa: E402
 from monte_carlo.sample import sample_scenario  # noqa: E402
 
@@ -296,3 +296,90 @@ def test_summary_rows_label_every_value():
     labels = [r[0] for r in rows if r[0]]
     assert len(labels) == len(set(labels))
     assert "Expected return (arithmetic mean)" in labels
+
+
+# ---------------------------------------------------------------- what a rounded or missing figure looks like
+def shown(cell) -> str:
+    """The text Excel shows for the percentage formats of the summary sheet."""
+    if isinstance(cell.value, str):
+        return cell.value
+    low = '[<0.00005]"<0.01%";'
+    if cell.number_format.startswith(low) and cell.value < 0.00005:
+        return "<0.01%"
+    decimals = {"0.0%": 1, "0.00%": 2}[cell.number_format.removeprefix(low)]
+    return f"{cell.value * 100:.{decimals}f}%"
+
+
+def summary_cells(path):
+    import openpyxl
+    return {row[0].value: row[1] for row in openpyxl.load_workbook(path)["MC_Summary"].iter_rows(min_row=3) if row[0].value}
+
+
+def test_success_reads_100_only_when_no_path_failed():
+    for total in (1, 2, 3, 500, 1999, 2000, 9999, 10000):
+        for failed in range(total + 1):
+            text = success_text(failed, total)
+            assert (float(text[:-1]) == 100) == (failed == 0), (failed, total, text)
+            assert (float(text[:-1]) == 0) == (failed == total), (failed, total, text)
+            assert abs(float(text[:-1]) - (total - failed) / total * 100) <= 0.0500001, (failed, total, text)
+    assert [success_text(failed, 10000) for failed in (0, 1, 5, 6, 5000, 9994, 9995, 9999, 10000)] == [
+        "100.0%", "99.99%", "99.95%", "99.9%", "50.0%", "0.1%", "0.05%", "0.01%", "0.0%"]
+
+
+def test_withdrawal_rate_is_na_when_undefined_and_a_very_low_one_is_not_zero():
+    assert [withdrawal_rate_text(rate) for rate in (None, 4.126, 0.0051, 0.0049, 1e-9)] == ["n/a", "4.13%", "0.01%", "<0.01%", "<0.01%"]
+
+
+@pytest.mark.parametrize("failed, text", [(0, "100.0%"), (1, "99.99%"), (5, "99.95%"), (6, "99.9%"), (9999, "0.01%"), (10000, "0.0%")])
+def test_the_workbook_shows_a_failed_path(tmp_path, failed, text):
+    pytest.importorskip("openpyxl")
+    pytest.importorskip("matplotlib")
+    from dataclasses import replace
+    inputs = replace(parse(), simulations=10000)
+    result = replace(run_monte_carlo(parse(simulations="20")), failed_simulations=failed, success_probability=(10000 - failed) / 10000 * 100)
+    cell = summary_cells(write_excel_report(inputs, result, tmp_path / "r.xlsx"))["Probability of success"]
+    assert cell.value == pytest.approx((10000 - failed) / 10000, abs=1e-15) and shown(cell) == text
+
+
+def test_report_and_csv_with_nothing_at_retirement(tmp_path):
+    """The median at retirement is $0: the first-year withdrawal divided by it is undefined."""
+    pytest.importorskip("openpyxl")
+    pytest.importorskip("matplotlib")
+    inputs = parse(annualContribution="0", expectedReturn="-100", volatility="0", simulations="4")
+    result = run_monte_carlo(inputs)
+    cells = summary_cells(write_excel_report(inputs, result, tmp_path / "r.xlsx"))
+    assert cells["Median portfolio at retirement (nominal)"].value == 0
+    assert cells["Initial withdrawal rate (first-year net withdrawal / median at retirement)"].value == "n/a"
+    write_csv_export(tmp_path / "r.csv", result, inputs)
+    rows = list(csv.reader((tmp_path / "r.csv").open(encoding="utf-8-sig")))
+    assert ["Initial withdrawal rate (%)", "n/a"] in rows
+
+
+def test_the_workbook_shows_a_very_low_withdrawal_rate_as_such(tmp_path):
+    pytest.importorskip("openpyxl")
+    pytest.importorskip("matplotlib")
+    for spending, text in (("18001", "<0.01%"), ("60000", None)):
+        inputs = parse(annualSpending=spending, simulations="20", volatility="0")
+        result = run_monte_carlo(inputs)
+        cell = summary_cells(write_excel_report(inputs, result, tmp_path / f"{spending}.xlsx"))[
+            "Initial withdrawal rate (first-year net withdrawal / median at retirement)"]
+        assert cell.value == pytest.approx(result.safe_withdrawal_rate / 100) and cell.value > 0
+        assert shown(cell) == (text or withdrawal_rate_text(result.safe_withdrawal_rate))
+
+
+def test_report_and_csv_when_todays_dollars_exceed_the_range_of_a_number(tmp_path):
+    """Inflation -99% over 240 years: 0.01^year becomes 0. The report is written; the values
+    that cannot be given in today's dollars are n/a, the others are there."""
+    openpyxl = pytest.importorskip("openpyxl")
+    pytest.importorskip("matplotlib")
+    inputs = parse(inflation="-99", yearsToRetirement="120", yearsInRetirement="120", simulations="20")
+    result = run_monte_carlo(inputs)
+    path = write_excel_report(inputs, result, tmp_path / "r.xlsx")
+    sheet = openpyxl.load_workbook(path)["MC_Percentiles"]
+    first, last = [c.value for c in sheet[3]], [c.value for c in sheet[242]]
+    assert first[0] == 1 and first[8] == pytest.approx(first[3] * 100, rel=1e-9)
+    assert last[0] == 240 and all(isinstance(v, float) and v > 0 for v in last[1:6]) and last[6:11] == ["n/a"] * 5
+    assert summary_cells(path)["Median final portfolio value (today's dollars)"].value == "n/a"
+    write_csv_export(tmp_path / "r.csv", result, inputs)
+    rows = list(csv.reader((tmp_path / "r.csv").open(encoding="utf-8-sig")))
+    assert rows[-1][0] == "240" and float(rows[-1][3]) > 0 and rows[-1][6:11] == [""] * 5

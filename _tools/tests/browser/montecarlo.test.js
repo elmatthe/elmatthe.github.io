@@ -103,6 +103,35 @@ const OUT = fs.mkdtempSync(path.join(os.tmpdir(), "mc-test-"));
   const elapsed = Date.now() - started;
   check(/10,000 simulations complete/.test(await status()) && elapsed < 15000, `10,000 simulations in ${elapsed} ms`);
 
+  // One failed path of 10,000 is not a certainty, and an undefined rate is not 0%.
+  const tile = n => page.locator(`#mcTiles .pj-tile:nth-child(${n}) strong`).innerText();
+  await page.fill("#mc-annualSpending", "30000");
+  await page.fill("#mc-seed", "2");
+  await runAndWait();
+  check(await tile(1) === "99.99%" && await tile(5) === "1 of 10,000", `one failed path of 10,000 is shown (${await tile(1)}, ${await tile(5)})`);
+  await page.fill("#mc-simulations", "2000");
+  await page.fill("#mc-annualContribution", "0");
+  await page.fill("#mc-volatility", "300");
+  await runAndWait();
+  const [undefinedCsv] = await Promise.all([page.waitForEvent("download"), page.click("#mcExportCsv")]);
+  await undefinedCsv.saveAs(path.join(OUT, "undefined.csv"));
+  check(await tile(2) === "$0" && await tile(4) === "n/a" && /^Initial withdrawal rate \(%\),n\/a\r?$/m.test(fs.readFileSync(path.join(OUT, "undefined.csv"), "utf8")),
+    `no withdrawal rate when the median at retirement is $0 (${await tile(4)}; also in the CSV)`);
+
+  // A year count that a run refuses is not worked through by the live note (1e12 years would block the page for hours).
+  await page.selectOption("#mc-spendingBasis", "today");
+  const refused = "Enter inflation (-100% to 100%) and years to retirement (1 to 120) to convert today's dollars.";
+  for (const years of ["1000000000000", "121", "0", "2.5"]) {
+    await page.fill("#mc-yearsToRetirement", years);
+    check(await page.locator("#mc-spendingNote").innerText() === refused, `no conversion for ${years} years`);
+  }
+  await page.fill("#mc-yearsToRetirement", "120");
+  await page.fill("#mc-inflation", "1e10");
+  check(await page.locator("#mc-spendingNote").innerText() === refused, "no conversion for an inflation rate that a run refuses");
+  await page.fill("#mc-inflation", "2.5");
+  check(/\^120\)\.$/.test(await page.locator("#mc-spendingNote").innerText()), "the longest accepted period is converted");
+  await page.selectOption("#mc-spendingBasis", "retirement");
+
   // Sample scenario and CSV export.
   await page.click("#mcSample");
   await runAndWait();
