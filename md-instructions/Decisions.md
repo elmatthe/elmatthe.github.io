@@ -460,3 +460,47 @@ P04-A prepares the publication and does not carry it out: `Release-Candidate.md`
   would have. It belongs to the next rebuild; planning may decide otherwise.
 - **macOS was not tried**, because no session on the Mac could be reached. A Mac of GitHub's CI was considered and left
   to planning: it needs a change of the workflow, and it cannot show what a person sees at the first start.
+
+## 2026-12-26 — Planning acceptance of P04-A; security update and final candidate (P04-B)
+
+P04-A is accepted (qualified pass). Planning checked itself: the heads and their ancestry, the six commits and their
+files, CI of `64a14a6`, the identities of the four ZIPs, the copies (29 of 30 CPI files, 18 shared files), and the CPI
+configuration. It did not repeat the runs on Windows, in Excel and in the browser; those stay "reported by the agent".
+Accepted progress stays at 85%, 83 of 91 findings, eight deferred. P04-B is executing, P04-C is pending.
+
+- **The Stock program gets Pillow 13.0.0 now.** Planning reversed P04-A here: a version that is known to be vulnerable is not
+  handed out when a corrected one exists, even if the program opens only its own charts. Only that package and only
+  that ZIP. Figures, charts and exports were compared with the old version and are the same.
+- **A test keeps the programs on one version of a package.** Monte Carlo already had 13.0.0, and nothing noticed the
+  difference. CPI is left out: its requirements belong to its own repository.
+- **The Mac check is a workflow of its own, started by hand.** Planning keeps the seven jobs of `ci.yml` as the condition for a
+  merge. It works the programs from inside (`native_drive/`), because nobody can click there, answers their file dialogs
+  itself and refuses every outside connection. It does not replace the owner's check on a Mac.
+- **Two launcher tests used a real path of another system.** Python 3.11 refuses that, pytest crashed, and the setup and
+  repair tests behind them did not run. It showed only on the Mac, because CI and HOME-PC use newer versions. The
+  launchers were right.
+- **The checks before a merge are functions in `Release-Candidate.md`, the same for every merge.** The seven jobs are found by
+  commit and event now, and must have tested that commit on that `main`; before, green ticks were counted, whatever they
+  belonged to. The files are compared before the merge and again after it: GitHub refuses a moved branch, but not a moved
+  `main`.
+- **An exclusive window instead of a rule on GitHub.** Neither `main` is protected, and planning does not want that changed
+  now. So for that time nobody and nothing else may touch the two repositories, and each merge looks once more itself.
+- **The closeout goes through the same checks,** because its merge publishes too. Only documents and the dates may change.
+- **An empty answer is no proof.** In the first version of the closeout checks Git did not understand one pattern, printed nothing,
+  and "nothing" passed as "nothing else changed". The rehearsal found it. Such a comparison now needs its command to
+  succeed first.
+- **Smart App Control.** The checklist said "More info, Run anyway". With Smart App Control on there is no such button:
+  Windows 11 refuses every downloaded `.bat`, as tried with a harmless one. The checklist now says what each message means,
+  and that no protection is switched off. What the pages should say, or whether the programs should be signed, is open
+  (`Release-Candidate.md`, section 6).
+- **Approved for later by planning:** the scaling criterion, for the desktop programs and not as part of the website's redesign;
+  the "Updated" dates, in the closeout, with the real day of publication.
+- **Codex reviewed the new procedure once, as planned** (public files only): "yes, after corrections". Its eight points were tried
+  and corrected. An empty answer or a failed command could count as `OK`. A third parent of a merge, the jobs of another
+  pull request and a step that was left out were not noticed. A new page could slip into the closeout. The way back left
+  the closeout in when something else had reached `main`. `verify.py` found no key in a new clone. The advice for a key that
+  is only staged was missing. The Mac check unpacked a ZIP that it had just called wrong. The corrected text has not been
+  reviewed again; each of its examples is a case of the rehearsal now.
+- **`verify.py` of the CPI repository knows a FRED key by its form** (`f75ed41` there, Decisions #014). It compared with the key
+  saved beside it, and a new clone, in which a release is checked, has none. This moves the accepted CPI revision by one
+  commit; the program and its download are the same.

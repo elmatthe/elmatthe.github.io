@@ -1,3 +1,36 @@
+# Handoff - P04-B: security update, final candidate, owner's acceptance prepared (2026-12-26)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P04-A `64a14a6`.
+Resolve this commit's SHA with Git. **Not merged, not released, not deployed.** Publication is not authorized, and UI/UX
+work has not started.
+
+- Accepted by planning: P00; P01, P01-R1, P02, P02-R1, P03, P03-R1 and P04-A as qualified passes. Accepted progress stays
+  at 85%: 83 of the 91 audit findings; eight are deferred, no other is open. P04-B is executing and waits for its review;
+  P04-C (publication and closeout) is pending.
+- Everything about the candidate is in `Release-Candidate.md`: revisions and files, what was checked and by whom, the
+  owner's checklist, what stays open, the order of publication and the way back.
+- Changed since `64a14a6`: the Stock program pins Pillow 13.0.0, so its ZIP is new (the other three are byte-identical); a test
+  that the programs pin one version of a package; `.github/workflows/macos-check.yml` with `_tools/tests/native_programs.py`
+  and `native_drive/`, started by hand only; two launcher tests that did not work with Python 3.11; these documents. In CPI
+  only `scripts/verify.py` changed (`elmatthe/CPI-Webscraper` `f75ed41`, copied here): it knows a FRED key by its form. No
+  page, figure, other program, provider, gateway or setting changed.
+- Why each was decided this way: Decisions, 2026-12-26 (P04-B).
+- Eight findings stay deferred with unchanged criteria: `Open-Acceptance-Criteria.md`. New there: display scaling, for the
+  desktop programs.
+- Not done: any live source; what a person sees on a Mac, Finder and Gatekeeper; an Intel Mac; a share on another computer.
+- Last verification (HOME-PC, Windows 11): JavaScript 527, shared Python 653, Stock 318, Rebalancer 57, Monte Carlo 70,
+  CPI 308 passed. On GitHub's Macs the three programs set themselves up, calculate and export from their ZIPs: macOS 26 with
+  Python 3.14 and with Homebrew's 3.13, macOS 15 with 3.11 (there without the setup and repair tests: up to this commit no
+  machine was free for them). CI runs on this branch by hand
+  (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`), and so does the Mac check (`macos-check.yml`).
+
+Next action: planning reviews this candidate. The owner goes through `Release-Candidate.md`, section 5, A to E, and confirms the
+security step that the private tracker names. After all of that, and only with an explicit go-ahead: section 7. Until then
+no merge, tag, release, deployment or UI work, and no further commit on either branch without a new review.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - P04-A: release candidate, ready for review and for the owner (2026-12-26)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P03-R1 `b10db26`.

@@ -15,6 +15,15 @@ criteria of its part pass. Write the test first: it must fail on today's code.
 | **WRB-08** (LOW) price files | `gbx` is refused where `GBX` and `GBp` are read; a column named `Date` is ignored where `date` is used. | A file with `gbx` and `Date` prices VOD.L at 1/100 and shows "(dated ...)" on the row, in the plan and in the exports. `GBP` stays pounds. |
 | **Stock, "Price files" field** (seen in P02-R1, not one of the 91) | On a 360 px phone with fonts wider than Windows' the file field is wider than the page, which then scrolls sideways (5 px with Arial). | At 320, 360 and 390 px, with Arial and DejaVu Sans, `document.documentElement.scrollWidth` is not greater than `clientWidth` on the Stock page, with and without chosen files. |
 
+## Desktop programs
+
+Seen in P04-A, accepted by planning on 2026-12-26; not one of the 91 findings. It belongs to the desktop programs and is
+not part of the website's redesign by itself. It asks for controls that can be reached, not for new windows.
+
+| Finding | Today | Criterion |
+|---|---|---|
+| **Display scaling** (LOW) | At 150%, *Fetch & Analyze* and *Export* of Stock and some buttons of the Rebalancer and Monte Carlo are outside the window until it is maximised. In the Rebalancer's API-keys dialog, *Forget all keys* cannot be reached at 125%, nor the Alpaca fields at 150%. | At 1920 x 1080, under 100%, 125% and 150% Windows scaling, every required control in each window or dialog must be reachable. Dialogs that cannot fit must support appropriate resizing or scrolling. |
+
 ## Gateway maintenance
 
 These need a new deployment, which only the owner makes. The production gateways are unchanged.
