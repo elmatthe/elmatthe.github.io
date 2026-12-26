@@ -56,6 +56,7 @@ version numbers, no tag or release).
 - **All official rates of a plan come from one central bank and one day.** Two banks were mixed when a
   currency was added later, and two days when a bank had not published every currency yet. Rates more
   than 7 days old or dated in the future are not used, also in a page or window left open for days.
+  Rates saved in the browser by an earlier version are not used either: the first visit asks the bank.
 - **"Use these older prices" covers the prices that were shown.** It covered every later one too.
 - **The notes on funding describe the whole shares that are shown.** An account could buy more than it
   sells without a word.
@@ -64,8 +65,9 @@ version numbers, no tag or release).
 
 ### Monte Carlo Retirement Simulator (engine 2.0.1)
 - **100.0% means that no path failed.** 9,996 of 10,000 was shown as 100.0%; it is 99.96% now.
-- **A plan that ends at exactly $0 has failed**, as the page says. Rounding let some of them succeed.
-  Every other seeded result is bit-identical.
+- **Whether a plan has failed is decided exactly.** One that ends at exactly $0 has failed, as the page
+  says; rounding let some of them succeed. One with anything left has not, at any size; rounding could
+  ruin plans that spend a return above 30% for decades. Every other seeded result is bit-identical.
 - The initial withdrawal rate is "n/a" when the median portfolio at retirement is $0; it was 0.00%.
 - Extreme inflation or a very large number of years no longer ends the desktop report with an error or
   freezes the page.

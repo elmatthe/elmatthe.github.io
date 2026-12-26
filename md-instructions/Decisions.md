@@ -360,6 +360,7 @@ waits for acceptance.
   $0. A balance of a billionth of the year's withdrawal or less is $0: over 2,000 times the largest
   error found in 4,336 exact plans, and far below a cent. The engine is 2.0.1; seeded results are
   otherwise bit-identical. Rejected: computing in cents (it would change every path).
+  *Superseded by the P03-R1 entry below: there is no such allowance any more.*
 - **Undefined is not zero (MC-01, 02, 05).** "n/a" where nothing can be computed, "<0.01%" below the
   precision shown, 100.0% only when no path failed.
 - **Consent belongs to the prices shown (RB-06):** holding, source, date, age and price. A single "yes"
@@ -382,3 +383,37 @@ waits for acceptance.
   held a key. Untracking it changes a file of the owner's working copy, so that is the owner's decision.
 - Not changed, and recorded: half cents print differently on web and desktop (display only); a folder
   literally named `%VAR%` cannot be started by cmd.exe.
+
+## 2026-12-26 — Corrections from the independent review of P03 (P03-R1)
+
+The review ran the committed functions and found two cases P03 had left: P03-R1-01, of MC-04 and TST-06, and
+P03-R1-02, of MDW-03. P03 and P03-R1 are implemented and wait for acceptance; accepted progress stays at
+70%, 38 of 91. The two corrections add no finding to the 91.
+
+- **$0 is decided exactly, without an allowance (P03-R1-01).** An allowance relative to the withdrawal was
+  meant for rounding and was real money at a large size, as in RB-01 before it: $500 left after a
+  withdrawal of a trillion was ruin. It was no limit for rounding either, which every later year
+  multiplies. Each path now carries the most by which rounding can have moved its balance; a balance
+  within that is worked out again in exact decimals, and only then. Method, limits and what a number can
+  hold: `CALCULATION_METHODOLOGY.md`, section 3.
+  - Rejected: a smaller share or a fixed amount (wrong in the same two ways); calculating in decimals
+    throughout (every seeded result would change in its last digits, and it is much slower); refusing
+    large amounts (they can be decided).
+  - Numbers stand for the decimals they are shown as, the rule of RB-01. An input with more digits than a
+    number holds is kept as typed, because the number alone cannot tell a cent at 10^15.
+  - Only wrong outcomes change: 400 seeded runs with 119,250 paths are bit-identical to P03. The engine stays
+    2.0.1, which was never released.
+  - Cost: none that can be noticed for ordinary plans. A path is worked out exactly once at most. The
+    slowest plans that could be made up (10,000 paths over 240 years, all decided exactly) take 8 seconds
+    on the page and under 20 on the desktop.
+- **The name of the saved latest rates carries the version of their rule (P03-R1-02).** Rates saved by an
+  earlier version were taken for fresh after an update and brought back two days in one plan. The new
+  version saves them under `latest.v2` and removes the old ones when a page loads.
+  - Rejected: converting old copies that happen to hold one day (it saves one request and trusts the rule
+    that was wrong), and clearing the browser's storage (histories, keys, prices and settings are fine).
+  - Accepted: when no bank answers on the first visit after the update, there are no rates until one does or
+    the user types them. The old copy would be a guess at which day it holds.
+- **The desktop needs no such step (P03-R1-02).** Neither the released nor the current code writes an exchange
+  rate to disk or keeps one between two starts (both were run to check it).
+- Not changed, and recorded: the Date column of Stock's workbook is too narrow at Excel's default width and
+  shows ########; the half cents and the `%VAR%` folder are named under P03.

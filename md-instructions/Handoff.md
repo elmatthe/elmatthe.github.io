@@ -1,3 +1,41 @@
+# Handoff - P03-R1: two corrections from the review of P03 (2026-12-26)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P03
+`ddf2fd7`. Resolve this commit's SHA with Git. Not merged, not released, not deployed; the ZIPs here
+are candidates.
+
+- P00, P01, P01-R1, P02 and P02-R1 are accepted. P03 is implemented; its independent review reproduced
+  two remaining cases. Both are corrected here with regressions and await that review. Do not count P03
+  or P03-R1 as accepted before it. Accepted progress stays at 70%: 38 of the 91 findings.
+  - P03-R1-01 (of MC-04 and TST-06): whether a retirement balance is above $0 is decided exactly, without an
+    allowance (`engine.js`, `core.py`). $500 left after a withdrawal of a trillion is success; exactly $0
+    is ruin at any size.
+  - P03-R1-02 (of MDW-03): official rates that an earlier version saved in the browser are not used after an
+    update (`fx.js`, the name `latest.v2`; the old ones are removed in `index.js`). Web only: the
+    desktop programs save no exchange rate.
+- Why each was decided this way: Decisions, 2026-12-26 (P03-R1). Method and limits:
+  `CALCULATION_METHODOLOGY.md`, section 3, and `MARKET_DATA.md`, section 0.3.
+- Eight findings stay open on purpose, with unchanged criteria: `Open-Acceptance-Criteria.md`.
+- Only `monte-carlo-retirement-simulator.zip` was rebuilt; the other three are byte-identical to P03.
+- CPI is unchanged: `elmatthe/CPI-Webscraper`, branch `fix/pre-ui-cpi-data-integrity`, revision `15c7727`.
+- No gateway, provider, provider order, hosting or design changed. Bank answers were synthetic; no live
+  provider was asked. macOS not exercised.
+- Known limits: the draws of page and desktop can differ in their last digit, so a balance within about
+  10^-15 of the withdrawal could in theory be decided differently. If no bank answers on the first visit
+  after the update, there are no rates until one does or the user types them. Seen and not changed:
+  the Date column of Stock's workbook, half cents, a folder named `%VAR%` (Decisions).
+- Last verification (HOME-PC, Windows 11): JavaScript 527, shared Python 652, Stock 304, Rebalancer 50,
+  Monte Carlo 67, CPI 292 (its 7 opt-in tests with real Excel were not run, nothing there changed);
+  window tests 14, 7, 3 and 10; 11 browser suites on the strict Jekyll build, 941 checks. The program
+  from the rebuilt ZIP passes its own tests. Each term of the new rounding limit has a test that fails
+  without it. CI runs on this branch by hand (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`).
+
+Next action: independent planning review of P03 with P03-R1. Do not merge, release, deploy or start P04
+or UI work before it.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - P03: remaining functional corrections, launchers and release reliability (2026-12-25)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P02-R1
