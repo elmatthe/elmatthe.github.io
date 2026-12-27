@@ -261,19 +261,22 @@ def mark_of(path: Path) -> str:
     return subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(path)], capture_output=True, text=True).stdout.strip()
 
 
-def fetched(archive: Path, folder: str, address: str, evidence: Path) -> tuple[Path, str]:
+def fetched(archive: Path, folder: str, address: str, evidence: Path, safari: bool) -> tuple[Path, str]:
     """Safari downloads the ZIP and unpacks it by itself. If it does not get there, a copy with the mark that Safari writes, unpacked by Finder's own program."""
     downloads = Path.home() / "Downloads"
-    subprocess.run(["/usr/bin/open", "-a", "Safari", address + archive.name], check=True)
-    end, asked = time.time() + 60, []
-    while time.time() < end:
-        time.sleep(2)
-        if (downloads / folder).is_dir() or (downloads / archive.name).is_file():
-            time.sleep(3)
-            break
-        asked = [line for line in on_screen("Safari", "Allow") if "download" in line.lower() or line == "pressed"] or asked
-    shot(evidence / f"{archive.stem}-safari.png")
-    print(f"     Safari asked: {asked or 'nothing'}; in Downloads: {sorted(p.name for p in downloads.iterdir() if not p.name.startswith('.'))}")
+    if safari:
+        subprocess.run(["/usr/bin/open", "-a", "Safari", address + archive.name], check=True, timeout=30)
+        end, asked = time.time() + 60, []
+        while time.time() < end:
+            time.sleep(2)
+            if (downloads / folder).is_dir() or (downloads / archive.name).is_file():
+                time.sleep(3)
+                break
+            asked = [line for line in on_screen("Safari", "Allow") if "download" in line.lower() or line == "pressed"] or asked
+        shot(evidence / f"{archive.stem}-safari.png")
+        print(f"     Safari asked: {asked or 'nothing'}; in Downloads: {sorted(p.name for p in downloads.iterdir() if not p.name.startswith('.'))}")
+        if not (downloads / folder).is_dir() and not (downloads / archive.name).is_file():
+            print(f"     Safari shows: {on_screen('Safari')[:25]}")
     if (downloads / folder).is_dir():
         return downloads / folder, "Safari fetched and unpacked it"
     way = "Safari fetched it, Archive Utility unpacked it"
@@ -282,7 +285,11 @@ def fetched(archive: Path, folder: str, address: str, evidence: Path) -> tuple[P
         way = "marked by hand as Safari does it, Archive Utility unpacked it"
         shutil.copy(archive, copy)
         subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", f"0083;{int(time.time()):x};Safari;{str(uuid.uuid4()).upper()}", str(copy)], check=True)
-    subprocess.run(["/usr/bin/open", "-W", "-a", "Archive Utility", str(copy)], check=False, timeout=60)
+    subprocess.run(["/usr/bin/open", "-a", "Archive Utility", str(copy)], check=False, timeout=30)
+    end = time.time() + 40
+    while time.time() < end and not (downloads / folder).is_dir():
+        time.sleep(1)
+    time.sleep(3)
     return downloads / folder, way
 
 
@@ -293,9 +300,11 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
     evidence.mkdir(parents=True)
     text = (ROOT / "md-instructions" / "Release-Candidate.md").read_text(encoding="utf-8")
     address = re.search(r"https://github\.com/\S+/raw/[0-9a-f]{40}/projects/", text)[0]
+    safari = True
     for key in keys:
         archive, folder, name = zips / PROGRAMS[key][0], PROGRAMS[key][1], PROGRAMS[key][2] + ".command"
-        place, way = fetched(archive, folder, address, evidence)
+        place, way = fetched(archive, folder, address, evidence, safari)
+        safari = way.startswith("Safari")  # what it could not do once it is not asked again
         launcher = place / name
         with zipfile.ZipFile(archive) as z:
             files = [i for i in z.infolist() if not i.is_dir()]
@@ -305,7 +314,7 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
             continue
         marked = [i.filename for i in files if mark_of(place.parent / i.filename)]
         check(f"{key}: it is marked as downloaded, and the launcher may be run", launcher.as_posix().endswith(tuple(marked)) and os.access(launcher, os.X_OK), f"{len(marked)} of {len(files)} files marked: {mark_of(launcher)}")
-        subprocess.run(["/usr/bin/open", str(launcher)], check=False)
+        opening = subprocess.Popen(["/usr/bin/open", str(launcher)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)  # comes back only when the message is answered
         said, end = [], time.time() + 40
         while time.time() < end and not said:
             time.sleep(2)
@@ -314,12 +323,17 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
         for button in ("Done", "OK", "Cancel"):  # never "Move to Trash", and nothing is allowed
             if "pressed" in on_screen("CoreServicesUIAgent", button):
                 break
-        time.sleep(2)
+        try:
+            answer = opening.communicate(timeout=20)[0].strip()
+        except subprocess.TimeoutExpired:
+            opening.kill()
+            answer = "still waiting for an answer to the message"
+        print(f"     {key}: after the message `open` says: {answer or 'nothing'}")
         running = subprocess.run(["/usr/bin/pgrep", "-fl", "Setup_and_Run|bootstrap.py|scripts/main.py"], capture_output=True, text=True).stdout.strip()
         check(f"{key}: macOS stops it, says why, and nothing has started", any(name in line for line in said) and not running and not (place / ".venv").exists(), {"macOS says": said, "running": running})
         (evidence / f"{key}-what-macos-says.txt").write_text("\n".join(said) + "\n", encoding="utf-8")
     # Where a person allows it. Only looked at.
-    subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], check=False)
+    subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], check=False, timeout=30)
     time.sleep(12)
     shot(evidence / "privacy-and-security.png")
     print("     Privacy & Security says:", [line for line in on_screen("System Settings") if re.search(r"block|anyway|allow app|malware", line, re.I)] or "nothing that this script can read; see the picture")

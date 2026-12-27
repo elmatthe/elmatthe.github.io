@@ -68,6 +68,7 @@ jobs:
           test "$(uname -m)" = arm64
       # As a visitor gets it: fetched by Safari, marked as a download, stopped by Gatekeeper. Nothing is allowed here.
       - name: A downloaded copy, and what macOS says about it
+        timeout-minutes: 12
         run: python _tools/tests/native_programs.py downloaded projects "$WORK/downloaded"
       # The image has five Pythons from python.org. The launcher has to find and use this one.
       - name: Leave only Python ${{ matrix.python }} of those the programs accept
