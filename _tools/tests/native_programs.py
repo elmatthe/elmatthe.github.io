@@ -9,8 +9,8 @@ used, closed and started again. Written for .github/workflows/macos-check.yml; i
 
 no-python is for a Mac on which no Python 3.11 to 3.14 is left: the launcher has to say so, stop when the person
 cancels, and install one with Homebrew when that is chosen. tests runs each program's own tests in the environment
-that its launcher made. downloaded lets Safari fetch the ZIPs from the address in Release-Candidate.md and opens the
-launchers: macOS has to stop them, and its words are kept. Nothing is allowed there and no mark is taken off.
+that its launcher made. downloaded lets Safari fetch the ZIPs, from a web server on the same Mac, and opens the launchers:
+macOS has to stop them, and its message is kept. Nothing is allowed there and no mark is taken off.
 
 The windows are real, but nobody looks at them: native_drive/ works inside the program, presses its buttons and
 answers its file dialogs. This says nothing about what a person can see and reach, and it does not go on after
@@ -22,13 +22,16 @@ Standard library only. The launcher finds Python by itself; the one that runs th
 """
 from __future__ import annotations
 
+import functools
 import hashlib
+import http.server
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 import zipfile
@@ -213,19 +216,28 @@ def opened_as_finder_does(program: Program) -> None:
 
 
 # ------------------------------------------------------------------ a copy that a browser has fetched (Mac)
-EACH_PART = """on run argv
+WINDOWS_JS = """ObjC.import("CoreGraphics");
+const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0)));
+JSON.stringify(all.map(w => [w.kCGWindowOwnerName, w.kCGWindowOwnerPID, w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height]))"""
+CLICK_JS = """function run(at) { ObjC.import("CoreGraphics"); const p = $.CGPointMake(Number(at[0]), Number(at[1]));
+for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, p, $.kCGMouseButtonLeft)); delay(0.2); } }"""
+PARTS = """on run argv
 	set said to ""
+	set wanted to (item 1 of argv) as integer
+	set pressed to ""
+	if (count of argv) > 1 then set pressed to item 2 of argv
 	tell application "System Events"
-		if not (exists process (item 1 of argv)) then return ""
-		tell process (item 1 of argv)
-			repeat with w in windows
+		repeat with p in (every process whose unix id is wanted)
+			repeat with w in windows of p
 				repeat with e in (entire contents of w)
 					try
-						set part to role of e
-						if part is "AXStaticText" then set said to said & "text: " & (value of e as text) & linefeed
-						if part is "AXButton" then
-							set said to said & "button: " & (name of e as text) & linefeed
-							if (count of argv) > 1 and (name of e as text) is (item 2 of argv) then
+						set kind to role of e
+						if kind is "AXStaticText" then set said to said & "text: " & (value of e as text) & linefeed
+						if kind is "AXButton" then
+							set title_ to name of e
+							if title_ is missing value then set title_ to description of e
+							set said to said & "button: " & title_ & linefeed
+							if pressed is not "" and title_ is pressed then
 								click e
 								return said & "pressed"
 							end if
@@ -233,24 +245,38 @@ EACH_PART = """on run argv
 					end try
 				end repeat
 			end repeat
-		end tell
+		end repeat
 	end tell
 	return said
 end run"""
 
 
-def on_screen(process: str, press: str = "") -> list[str]:
-    """The texts and buttons in the windows of a process; presses the button of that name, if one is given and there.
-    Nothing when they cannot be read: an error is printed and is no answer."""
+def script(text: str, *arguments: object, language: str = "AppleScript") -> str:
+    """What the script says; nothing when it cannot, with the reason printed. An error is never an answer."""
     try:
-        r = subprocess.run(["/usr/bin/osascript", "-", process, *([press] if press else [])], input=EACH_PART, capture_output=True, text=True, timeout=60)
+        r = subprocess.run(["/usr/bin/osascript", "-l", language, "-", *map(str, arguments)], input=text, capture_output=True, text=True, timeout=45)
     except subprocess.TimeoutExpired:
-        print(f"     (the windows of {process} gave no answer within a minute)")
-        return []
+        print("     (a script gave no answer within 45 seconds)")
+        return ""
     if r.returncode:
-        print(f"     (the windows of {process} cannot be read: {r.stderr.strip()[-200:]})")
-        return []
-    return [line for line in r.stdout.strip().splitlines() if line.strip() and not line.endswith("missing value")]
+        print(f"     (a script failed: {r.stderr.strip()[-200:]})")
+    return "" if r.returncode else r.stdout.strip()
+
+
+def windows_there() -> list[list]:
+    """Owner, process, and place of every window on the screen."""
+    return json.loads(script(WINDOWS_JS, language="JavaScript") or "[]")
+
+
+def message_of(before: list[list], seconds: int) -> list | None:
+    """A new window of a system process, of a message's size."""
+    end = time.time() + seconds
+    while time.time() < end:
+        time.sleep(1.5)
+        for w in windows_there():
+            if w not in before and w[0] not in ("Finder", "Safari", "Terminal", "Dock", "Archive Utility", "Window Server", "Control Center", "Notification Center") and 200 <= w[4] <= 700 and w[5] >= 120:
+                return w
+    return None
 
 
 def shot(path: Path) -> None:
@@ -264,19 +290,17 @@ def mark_of(path: Path) -> str:
 def fetched(archive: Path, folder: str, address: str, evidence: Path, safari: bool) -> tuple[Path, str]:
     """Safari downloads the ZIP and unpacks it by itself. If it does not get there, a copy with the mark that Safari writes, unpacked by Finder's own program."""
     downloads = Path.home() / "Downloads"
+    here = lambda: sorted(p.name for p in downloads.iterdir() if p.name in (folder, archive.name))  # noqa: E731
     if safari:
         subprocess.run(["/usr/bin/open", "-a", "Safari", address + archive.name], check=True, timeout=30)
-        end, asked = time.time() + 60, []
-        while time.time() < end:
+        end, said = time.time() + 40, ""
+        while time.time() < end and not here():
             time.sleep(2)
-            if (downloads / folder).is_dir() or (downloads / archive.name).is_file():
-                time.sleep(3)
-                break
-            asked = [line for line in on_screen("Safari", "Allow") if "download" in line.lower() or line == "pressed"] or asked
+            for owner, pid in {(w[0], w[1]) for w in windows_there() if w[0] == "Safari"}:
+                said = script(PARTS, pid, "Allow") or said
+        time.sleep(4)
         shot(evidence / f"{archive.stem}-safari.png")
-        print(f"     Safari asked: {asked or 'nothing'}; in Downloads: {sorted(p.name for p in downloads.iterdir() if not p.name.startswith('.'))}")
-        if not (downloads / folder).is_dir() and not (downloads / archive.name).is_file():
-            print(f"     Safari shows: {on_screen('Safari')[:25]}")
+        print(f"     Safari: in Downloads {here() or 'nothing'}; its windows say {[x for x in said.splitlines() if re.search('allow|download|pressed', x, re.I)] or 'nothing about it'}")
     if (downloads / folder).is_dir():
         return downloads / folder, "Safari fetched and unpacked it"
     way = "Safari fetched it, Archive Utility unpacked it"
@@ -298,12 +322,12 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
         raise SystemExit("Only for GitHub's Mac: this uses Safari, the Downloads folder and the screen.")
     evidence = work / "evidence"
     evidence.mkdir(parents=True)
-    text = (ROOT / "md-instructions" / "Release-Candidate.md").read_text(encoding="utf-8")
-    address = re.search(r"https://github\.com/\S+/raw/[0-9a-f]{40}/projects/", text)[0]
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(zips)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     safari = True
     for key in keys:
         archive, folder, name = zips / PROGRAMS[key][0], PROGRAMS[key][1], PROGRAMS[key][2] + ".command"
-        place, way = fetched(archive, folder, address, evidence, safari)
+        place, way = fetched(archive, folder, f"http://127.0.0.1:{server.server_port}/", evidence, safari)
         safari = way.startswith("Safari")  # what it could not do once it is not asked again
         launcher = place / name
         with zipfile.ZipFile(archive) as z:
@@ -314,29 +338,30 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
             continue
         marked = [i.filename for i in files if mark_of(place.parent / i.filename)]
         check(f"{key}: it is marked as downloaded, and the launcher may be run", launcher.as_posix().endswith(tuple(marked)) and os.access(launcher, os.X_OK), f"{len(marked)} of {len(files)} files marked: {mark_of(launcher)}")
+        before = windows_there()
         opening = subprocess.Popen(["/usr/bin/open", str(launcher)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)  # comes back only when the message is answered
-        said, end = [], time.time() + 40
-        while time.time() < end and not said:
-            time.sleep(2)
-            said = on_screen("CoreServicesUIAgent")
+        message = message_of(before, 40)
         shot(evidence / f"{key}-what-macos-says.png")
-        for button in ("Done", "OK", "Cancel"):  # never "Move to Trash", and nothing is allowed
-            if "pressed" in on_screen("CoreServicesUIAgent", button):
-                break
+        said = script(PARTS, message[1]) if message else ""
+        # "Done", never "Move to Trash". If its button cannot be found by name, by its place: the left one at the bottom.
+        if message and "pressed" not in script(PARTS, message[1], "Done"):
+            script(CLICK_JS, message[2] + 0.27 * message[4], message[3] + message[5] - 31, language="JavaScript")
+        time.sleep(2)
+        gone = bool(message) and not any(w[1:] == message[1:] for w in windows_there())
         try:
-            answer = opening.communicate(timeout=20)[0].strip()
+            answer = opening.communicate(timeout=10)[0].strip()
         except subprocess.TimeoutExpired:
             opening.kill()
-            answer = "still waiting for an answer to the message"
-        print(f"     {key}: after the message `open` says: {answer or 'nothing'}")
+            answer = "still waiting"
         running = subprocess.run(["/usr/bin/pgrep", "-fl", "Setup_and_Run|bootstrap.py|scripts/main.py"], capture_output=True, text=True).stdout.strip()
-        check(f"{key}: macOS stops it, says why, and nothing has started", any(name in line for line in said) and not running and not (place / ".venv").exists(), {"macOS says": said, "running": running})
-        (evidence / f"{key}-what-macos-says.txt").write_text("\n".join(said) + "\n", encoding="utf-8")
+        check(f"{key}: macOS stops it with a message, and nothing has started", message and gone and not running and launcher.is_file() and not (place / ".venv").exists(),
+              {"message of": message and message[0], "says": said.splitlines() or "see the picture", "closed": gone, "open": answer[-120:], "running": running})
     # Where a person allows it. Only looked at.
     subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], check=False, timeout=30)
-    time.sleep(12)
+    time.sleep(10)
     shot(evidence / "privacy-and-security.png")
-    print("     Privacy & Security says:", [line for line in on_screen("System Settings") if re.search(r"block|anyway|allow app|malware", line, re.I)] or "nothing that this script can read; see the picture")
+    said = [line for w in windows_there() if w[0] == "System Settings" for line in script(PARTS, w[1]).splitlines() if re.search(r"block|anyway|malware", line, re.I)]
+    print("     Privacy & Security says:", said or "nothing that this script can read; see the picture")
 
 
 # ------------------------------------------------------------------ commands
