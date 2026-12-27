@@ -151,6 +151,7 @@ sections:
     </div>
     <a class="pj-btn pj-btn-primary" href="{{ p.zip | relative_url }}" download>Download ZIP</a>
   </div>
+  {% include smart-app-control.html p=p brief=true %}
   <ol class="pj-steps">
     <li><strong>Extract the ZIP</strong> into a folder you can write to.</li>
     <li><strong>Double-click the launcher:</strong> <code>{{ p.launcher_windows }}</code> (Windows) or <code>{{ p.launcher_macos }}</code> (macOS).</li>

@@ -71,6 +71,13 @@ const isGatewayHealth = u => GATEWAY_ROUTE.test(u) && new URL(u).pathname === "/
         check(info.navTargets.length > 2 && info.missing.length === 0, `${tag} local nav anchors resolve${info.missing.length ? " (missing " + info.missing.join(",") + ")" : ""}`);
         check(info.zipLinks.length > 0 && info.zipLinks.every(h => h === tool.zip), `${tag} links only to ${tool.zip}`);
         check(!info.stale, `${tag} has no stale names`);
+        // Windows 11 with Smart App Control on refuses every .bat from the Internet, and nothing there says "Run anyway".
+        const note = await page.evaluate(() => {
+          const n = document.getElementById("smart-app-control");
+          return { text: n ? n.innerText.replace(/\s+/g, " ") : "", links: [...document.querySelectorAll("#smart-app-control a, a[href*='#smart-app-control']")].map(x => x.getAttribute("href")) };
+        });
+        if (url === tool.guide) check(/Smart App Control/.test(note.text) && /\.bat/.test(note.text) && /Leave it on/.test(note.text) && note.links.includes(`${tool.page}#web-app`), `${tag} says what Smart App Control blocks, to leave it on, and offers the web version`);
+        else check(note.links.includes(`${tool.guide}#smart-app-control`), `${tag} points to the note on Smart App Control beside its download`);
         check(net.errors.length === 0, `${tag} no JavaScript errors${net.errors.length ? ": " + net.errors.join(" | ") : ""}`);
         const fxOnLoad = url === "/projects/portfolio-rebalancer/" ? net.external.filter(u => BOC_FX.test(u)) : [];
         const healthOnLoad = GATEWAY_PAGES.includes(url) ? net.external.filter(isGatewayHealth) : [];

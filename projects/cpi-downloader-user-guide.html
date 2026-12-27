@@ -31,13 +31,14 @@ sections:
     <dt>Administrator rights</dt><dd>Not needed.</dd>
     <dt>Internet</dt><dd>Needed for setup and for every download (Statistics Canada and FRED; setup and repair also use the Python package index and, if you agree to install Python, winget).</dd>
   </dl>
+  {% include smart-app-control.html p=p web="it saves the same columns as a CSV file, but cannot write into your workbook" %}
 </section>
 
 <section class="pj-section" id="install" aria-labelledby="install-h">
   <h2 id="install-h">Install and first run</h2>
   <ol class="pj-steps">
     <li><strong>Download <a href="{{ p.zip | relative_url }}" download>{{ p.zip_name }}</a></strong> and extract it to a normal folder such as Documents. Keep the <code>CPI-Webscraper</code> folder together, and its full path at or below 140 characters; don't run the launcher from inside the ZIP.</li>
-    <li><strong>Double-click <code>{{ p.launcher_windows }}</code>.</strong> If SmartScreen warns about a downloaded file, choose <em>More info → Run anyway</em> only if you trust the source; on a work PC, ask IT first.</li>
+    <li><strong>Double-click <code>{{ p.launcher_windows }}</code>.</strong> If SmartScreen warns about a downloaded file, choose <em>More info → Run anyway</em> only if you trust the source; on a work PC, ask IT first. If it says that <em>Smart App Control</em> or an <em>Application Control policy</em> has blocked the file, see <a href="#smart-app-control">the note above</a>.</li>
     <li><strong>If asked, allow the Python install</strong> (Y/N). It uses <code>winget</code> with user scope and leaves PATH unchanged.</li>
     <li><strong>The program opens</strong> after setup has proven the environment. The first run also creates <code>config.toml</code> from the blank template.</li>
   </ol>

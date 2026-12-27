@@ -135,6 +135,7 @@ sections:
     </div>
     <a class="pj-btn pj-btn-primary" href="{{ p.zip | relative_url }}" download>Download ZIP</a>
   </div>
+  {% include smart-app-control.html p=p brief=true %}
   <ol class="pj-steps">
     <li><strong>Extract the ZIP</strong> and keep the folder together. It includes the reference workbook <code>files/CPI.xlsx</code>; work on a copy of it.</li>
     <li><strong>Double-click <code>{{ p.launcher_windows }}</code>.</strong> Setup finds a stable Python 3.11–3.14 or offers a per-user install, repairs the private <code>.venv</code>, reconciles exact dependencies, validates the configuration and opens the program. Healthy repeat launches skip pip entirely.</li>

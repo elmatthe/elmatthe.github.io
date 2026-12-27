@@ -13,6 +13,7 @@
     <dt>Internet</dt><dd>Needed for the first setup (to download Python packages){% if include.live %} and for prices from the provider you choose with your own key{% endif %}.</dd>
     <dt>Disk space</dt><dd>About {{ include.disk | default: "400 MB" }} for the private Python environment inside the folder.</dd>
   </dl>
+  {% include smart-app-control.html p=p web="it needs no download" %}
   <p class="muted">Only want to try it? The <a href="{{ p.page | relative_url }}#web-app">web version</a> runs in your browser with nothing to install.</p>
 </section>
 
@@ -23,7 +24,7 @@
     <li>
       <strong>Double-click the launcher</strong> in that folder:
       <ul>
-        <li><strong>Windows:</strong> <code>{{ p.launcher_windows }}</code>. If SmartScreen warns about a downloaded file, choose <em>More info → Run anyway</em> only if you trust the source; on a work PC, ask IT first.</li>
+        <li><strong>Windows:</strong> <code>{{ p.launcher_windows }}</code>. If SmartScreen warns about a downloaded file, choose <em>More info → Run anyway</em> only if you trust the source; on a work PC, ask IT first. If it says that <em>Smart App Control</em> or an <em>Application Control policy</em> has blocked the file, see <a href="#smart-app-control">the note above</a>.</li>
         <li><strong>macOS:</strong> <code>{{ p.launcher_macos }}</code>. The first time, macOS may say it “cannot be opened”: open <em>System Settings → Privacy &amp; Security</em> and click <em>Open Anyway</em>.</li>
       </ul>
     </li>
