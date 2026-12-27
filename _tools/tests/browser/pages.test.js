@@ -73,9 +73,10 @@ const isGatewayHealth = u => GATEWAY_ROUTE.test(u) && new URL(u).pathname === "/
         check(!info.stale, `${tag} has no stale names`);
         // Windows 11 with Smart App Control on refuses every .bat from the Internet, and nothing there says "Run anyway".
         const note = await page.evaluate(() => {
-          const n = document.getElementById("smart-app-control");
-          return { text: n ? n.innerText.replace(/\s+/g, " ") : "", links: [...document.querySelectorAll("#smart-app-control a, a[href*='#smart-app-control']")].map(x => x.getAttribute("href")) };
+          const n = document.getElementById("smart-app-control"), links = [...document.querySelectorAll("#smart-app-control a, a[href*='#smart-app-control']")];
+          return { text: n ? n.innerText.replace(/\s+/g, " ") : "", links: links.map(x => x.getAttribute("href")), seen: links.every(x => getComputedStyle(x).textDecorationLine === "underline") };
         });
+        check(note.seen, `${tag} the links about Smart App Control are told apart by more than their colour`);
         if (url === tool.guide) check(/Smart App Control/.test(note.text) && /\.bat/.test(note.text) && /Leave it on/.test(note.text) && note.links.includes(`${tool.page}#web-app`), `${tag} says what Smart App Control blocks, to leave it on, and offers the web version`);
         else check(note.links.includes(`${tool.guide}#smart-app-control`), `${tag} points to the note on Smart App Control beside its download`);
         check(net.errors.length === 0, `${tag} no JavaScript errors${net.errors.length ? ": " + net.errors.join(" | ") : ""}`);

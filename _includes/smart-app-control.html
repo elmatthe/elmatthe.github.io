@@ -5,10 +5,10 @@
 {%- endcomment -%}
 {%- assign p = include.p -%}
 {%- if include.brief -%}
-<p class="muted">On Windows 11 with <a href="{{ p.guide | relative_url }}#smart-app-control">Smart App Control</a> turned on, Windows blocks the launcher. Use the web app there.</p>
+<p class="muted">On Windows 11 with <a href="{{ p.guide | relative_url }}#smart-app-control" style="text-decoration:underline">Smart App Control</a> turned on, Windows blocks the launcher. Use the web app there.</p>
 {%- else -%}
 <div class="pj-note warn" id="smart-app-control">
-  <p><strong>Windows 11 with Smart App Control turned on blocks the launcher.</strong> It refuses every <code>.bat</code> file that comes from the Internet, whatever the file does, and it has no <em>Run anyway</em>. Leave it on and use the <a href="{{ p.page | relative_url }}#web-app">web app</a> instead: {{ include.web }}.</p>
-  <p>To see whether it is on, open <em>Windows Security → App &amp; browser control → Smart App Control settings</em>. Microsoft lists the <a href="https://support.microsoft.com/topic/60343058-66f2-4548-b978-e484e13abe89">file types it blocks</a>.</p>
+  <p><strong>Windows 11 with Smart App Control turned on blocks the launcher.</strong> It refuses every <code>.bat</code> file that comes from the Internet, whatever the file does, and it has no <em>Run anyway</em>. Leave it on and use the <a href="{{ p.page | relative_url }}#web-app" style="text-decoration:underline">web app</a> instead: {{ include.web }}.</p>
+  <p>To see whether it is on, open <em>Windows Security → App &amp; browser control → Smart App Control settings</em>. Microsoft lists the <a href="https://support.microsoft.com/topic/60343058-66f2-4548-b978-e484e13abe89" style="text-decoration:underline">file types it blocks</a>.</p>
 </div>
 {%- endif -%}
