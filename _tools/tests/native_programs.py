@@ -30,6 +30,7 @@ import json
 import os
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -226,17 +227,22 @@ const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.
 JSON.stringify(all.map(w => [w.kCGWindowOwnerName, w.kCGWindowOwnerPID, w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height]))"""
 CLICK_JS = """function run(at) { ObjC.import("CoreGraphics"); const p = $.CGPointMake(Number(at[0]), Number(at[1]));
 for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, p, $.kCGMouseButtonLeft)); delay(0.2); } }"""
-# Its own names end in "_": "kind", for one, is a word of System Events, and setting it fails.
+# Each list is fetched first, and each element taken out of its reference ("contents of"): else System Events answers
+# every one with an error. Own names end in "_", so that none is a word of System Events, as "kind" is.
 PARTS = """on run argv
 	set said_ to ""
 	set wanted_ to (item 1 of argv) as integer
 	set press_ to ""
 	if (count of argv) > 1 then set press_ to item 2 of argv
 	tell application "System Events"
-		repeat with p_ in (every process whose unix id is wanted_)
-			repeat with w_ in windows of p_
-				repeat with e_ in (entire contents of w_)
+		set procs_ to every process whose unix id is wanted_
+		repeat with p_ in procs_
+			set wins_ to windows of (contents of p_)
+			repeat with w_ in wins_
+				set all_ to entire contents of (contents of w_)
+				repeat with r_ in all_
 					try
+						set e_ to contents of r_
 						set role_ to role of e_
 						if role_ is "AXStaticText" then set said_ to said_ & "text: " & (value of e_ as text) & linefeed
 						if role_ is "AXButton" then
@@ -277,12 +283,12 @@ def windows_there() -> list[list]:
 
 
 def message_of(before: list[list], seconds: int) -> list | None:
-    """A new window of a system process, of a message's size."""
+    """A new window of the program that shows Gatekeeper's messages."""
     end = time.time() + seconds
     while time.time() < end:
         time.sleep(1.5)
         for w in windows_there():
-            if w not in before and w[0] not in ("Finder", "Safari", "Terminal", "Dock", "Archive Utility", "Window Server", "Control Center", "Notification Center") and 200 <= w[4] <= 700 and w[5] >= 120:
+            if w[0] == "CoreServicesUIAgent" and w not in before:
                 return w
     return None
 
@@ -302,7 +308,7 @@ def fetched(archive: Path, folder: str, address: str, evidence: Path, safari: bo
     here = lambda: sorted(p.name for p in downloads.iterdir() if p.name in (folder, archive.name))  # noqa: E731
     if safari:
         subprocess.run(["/usr/bin/open", "-a", "Safari", address + archive.name], check=True, timeout=30)
-        end, said = time.time() + 40, ""
+        end, said = time.time() + 60, ""
         while time.time() < end and not here():
             time.sleep(2)
             there = [w for w in windows_there() if w[0] == "Safari"]
@@ -313,7 +319,7 @@ def fetched(archive: Path, folder: str, address: str, evidence: Path, safari: bo
                     script(CLICK_JS, w[2] + w[4] - 44, w[3] + w[5] - 18, language="JavaScript")
         time.sleep(4)
         shot(evidence / f"{archive.stem}-safari.png")
-        print(f"     Safari: in Downloads {here() or 'nothing'}; its windows say {[x for x in said.splitlines() if re.search('allow|download|pressed|error', x, re.I)][:6] or 'nothing about it'}")
+        print(f"     Safari: in Downloads {here() or 'nothing'}; its windows say {[x for x in said.splitlines() if re.search('allow|download|pressed|error', x, re.I)][:6] or 'nothing about it'}; their places {[w[2:] for w in windows_there() if w[0] == 'Safari']}")
     if (downloads / folder).is_dir():
         return downloads / folder, "Safari fetched and unpacked it"
     way = "Safari fetched it, Archive Utility unpacked it"
@@ -335,12 +341,14 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
         raise SystemExit("Only for GitHub's Mac: this uses Safari, the Downloads folder and the screen.")
     evidence = work / "evidence"
     evidence.mkdir(parents=True)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(zips)))
+    # Not http.server's own server: that one looks up this Mac's name, and macOS then asks a person about the local network.
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(zips)))
+    server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     safari = True
     for key in keys:
         archive, folder, name = zips / PROGRAMS[key][0], PROGRAMS[key][1], PROGRAMS[key][2] + ".command"
-        place, way = fetched(archive, folder, f"http://127.0.0.1:{server.server_port}/", evidence, safari)
+        place, way = fetched(archive, folder, f"http://127.0.0.1:{server.server_address[1]}/", evidence, safari)
         safari = way.startswith("Safari")  # what it could not do once it is not asked again
         check(f"{key}: Safari itself has downloaded it", safari, way)
         launcher = place / name
@@ -374,13 +382,13 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
             answer = "still waiting"
         running = subprocess.run(["/usr/bin/pgrep", "-fl", "Setup_and_Run|bootstrap.py|scripts/main.py"], capture_output=True, text=True).stdout.strip()
         check(f"{key}: macOS stops it with a message, and nothing has started", message and gone and not running and launcher.is_file() and not (place / ".venv").exists(),
-              {"message of": message and message[0], "size": message and message[4:], "says": said.splitlines()[:12] or "see the picture", "closed": closed, "open": answer[-200:], "running": running, "windows": "" if message else there})
+              {"closed": closed, "open": answer[-200:], "running": running, "place": message and message[2:], "says": said.splitlines()[:12] or "see the picture", **({} if message else {"windows": there})})
     # Where a person allows it. Only looked at.
     subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], check=False, timeout=30)
     time.sleep(10)
     shot(evidence / "privacy-and-security.png")
-    said = [line for w in windows_there() if w[0] == "System Settings" for line in script(PARTS, w[1]).splitlines() if re.search(r"block|anyway|malware", line, re.I)]
-    print("     Privacy & Security says:", said or "nothing that this script can read; see the picture")
+    said = [line for pid in {w[1] for w in windows_there() if w[0] == "System Settings"} for line in script(PARTS, pid).splitlines() if re.search(r"block|anyway|malware|error", line, re.I)]
+    check("Privacy & Security names a stopped launcher and offers \"Open Anyway\"", any("Open Anyway" in line for line in said) and any("Setup_and_" in line for line in said), said[:6] or "nothing that this script can read; see the picture")
     # An empty screen again for whatever comes next, and no Terminal that the next check could take for its own.
     for name in ("System Settings", "Safari", "Terminal"):
         subprocess.run(["/usr/bin/killall", name], stderr=subprocess.DEVNULL, check=False)
