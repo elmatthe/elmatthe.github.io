@@ -1,14 +1,15 @@
 # The three programs for the Mac, from their ZIPs, on GitHub's own Macs (Apple silicon).
 # By hand only: no push and no pull request starts it, and it is not one of the seven checks of ci.yml.
 #
-#   gh workflow run macos-check.yml --ref <branch>
+#   gh workflow run macos-check.yml --ref <branch>                          (everything, about 20 minutes)
+#   gh workflow run macos-check.yml --ref <branch> -f only_downloads=true   (the step on a downloaded copy)
 #
 # GitHub takes that command once it knows the workflow, from the default branch or from an earlier run.
 # Its Macs can be in short supply: a job that finds none within 15 minutes ends as "cancelled".
 #
 # What it shows: setup, windows, figures and files on a real Mac desktop, worked from inside the
-# program. What it cannot show: what a person sees and can reach, Finder, Gatekeeper and the warning
-# about downloaded files. Those stay with the owner's checklist (md-instructions/Release-Candidate.md).
+# program; and what macOS says about a copy that Safari has fetched. What it cannot show: what a person
+# sees and can reach, and the way on from Gatekeeper's message ("Open Anyway" and a password).
 #
 # Read-only token, no secret, no price or rate source: the programs cannot reach anything outside.
 # CPI Web Scraper is for Windows with Excel and is not here.
@@ -16,6 +17,11 @@ name: macOS check (by hand)
 
 on:
   workflow_dispatch:
+    inputs:
+      only_downloads:
+        description: Only what macOS says about a downloaded copy
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -60,8 +66,12 @@ jobs:
             echo "Pythons: $(cd "$FRAMEWORK/Versions" && echo 3.*); Homebrew: $(brew list --formula | grep -E '^python' | xargs)"
           } | tee "$WORK/mac.txt" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$(uname -m)" = arm64
+      # As a visitor gets it: fetched by Safari, marked as a download, stopped by Gatekeeper. Nothing is allowed here.
+      - name: A downloaded copy, and what macOS says about it
+        run: python _tools/tests/native_programs.py downloaded projects "$WORK/downloaded"
       # The image has five Pythons from python.org. The launcher has to find and use this one.
       - name: Leave only Python ${{ matrix.python }} of those the programs accept
+        if: ${{ !cancelled() && !inputs.only_downloads }}
         run: |
           sudo mkdir "$FRAMEWORK/Aside"
           for v in 3.11 3.12 3.13 3.14; do
@@ -70,20 +80,20 @@ jobs:
           for f in $(brew list --formula | grep -E '^python(-tk)?@3\.1[1-4]$'); do brew uninstall --ignore-dependencies "$f"; done
           ls "$FRAMEWORK/Versions"
       - name: Launchers and setup (a small tool, then the real packages of each program, with damage to repair)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.only_downloads }}
         working-directory: _tools/tests
         run: |
           python -m pip install -q --disable-pip-version-check pytest==9.1.1
           python -m pytest -q -rfs test_bootstrap.py test_launcher_repair.py test_packaging.py
       - name: The programs from their ZIPs
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.only_downloads }}
         run: python _tools/tests/native_programs.py programs projects "$WORK/programs"
       - name: The programs' own tests, in the environments that their launchers made
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.only_downloads }}
         run: python _tools/tests/native_programs.py tests "$WORK/programs"
       # What a Mac has whose owner installed the newest Python: 3.15, which the programs do not accept.
       - name: A Mac without a Python that fits, and Homebrew's Python
-        if: ${{ !cancelled() && matrix.os == 'macos-26' }}
+        if: ${{ !cancelled() && !inputs.only_downloads && matrix.os == 'macos-26' }}
         run: |
           sudo mv "$FRAMEWORK/Versions/${{ matrix.python }}" "$FRAMEWORK/Aside/"
           /opt/homebrew/bin/python3 _tools/tests/native_programs.py no-python projects "$WORK/without"

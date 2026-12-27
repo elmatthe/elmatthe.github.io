@@ -5,15 +5,18 @@ used, closed and started again. Written for .github/workflows/macos-check.yml; i
     python native_programs.py programs  <folder with the ZIPs> <new folder> [mc rb st]
     python native_programs.py no-python <folder with the ZIPs> <new folder> [mc rb st]
     python native_programs.py tests     <folder of an earlier run>
+    python native_programs.py downloaded <folder with the ZIPs> <new folder> [mc rb st]     (on GitHub's Mac only)
 
 no-python is for a Mac on which no Python 3.11 to 3.14 is left: the launcher has to say so, stop when the person
 cancels, and install one with Homebrew when that is chosen. tests runs each program's own tests in the environment
-that its launcher made.
+that its launcher made. downloaded lets Safari fetch the ZIPs from the address in Release-Candidate.md and opens the
+launchers: macOS has to stop them, and its words are kept. Nothing is allowed there and no mark is taken off.
 
 The windows are real, but nobody looks at them: native_drive/ works inside the program, presses its buttons and
-answers its file dialogs. This says nothing about what a person can see and reach, and nothing about Finder,
-Gatekeeper or the warning about downloaded files. No price or rate source is asked: the programs cannot reach
-anything outside this computer. Setup asks the Python package index, and Homebrew where it is chosen.
+answers its file dialogs. This says nothing about what a person can see and reach, and it does not go on after
+Gatekeeper has stopped a program: "Open Anyway" needs a person's password. No price or rate source is asked: the
+programs cannot reach anything outside this computer. Setup asks the Python package index, and Homebrew where it is
+chosen.
 
 Standard library only. The launcher finds Python by itself; the one that runs this file is not handed to it.
 """
@@ -27,6 +30,7 @@ import shutil
 import subprocess
 import sys
 import time
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -208,6 +212,119 @@ def opened_as_finder_does(program: Program) -> None:
             subprocess.run(["/bin/launchctl", "unsetenv", name], check=False)
 
 
+# ------------------------------------------------------------------ a copy that a browser has fetched (Mac)
+EACH_PART = """on run argv
+	set said to ""
+	tell application "System Events"
+		if not (exists process (item 1 of argv)) then return ""
+		tell process (item 1 of argv)
+			repeat with w in windows
+				repeat with e in (entire contents of w)
+					try
+						set part to role of e
+						if part is "AXStaticText" then set said to said & "text: " & (value of e as text) & linefeed
+						if part is "AXButton" then
+							set said to said & "button: " & (name of e as text) & linefeed
+							if (count of argv) > 1 and (name of e as text) is (item 2 of argv) then
+								click e
+								return said & "pressed"
+							end if
+						end if
+					end try
+				end repeat
+			end repeat
+		end tell
+	end tell
+	return said
+end run"""
+
+
+def on_screen(process: str, press: str = "") -> list[str]:
+    """The texts and buttons in the windows of a process; presses the button of that name, if one is given and there.
+    Nothing when they cannot be read: an error is printed and is no answer."""
+    try:
+        r = subprocess.run(["/usr/bin/osascript", "-", process, *([press] if press else [])], input=EACH_PART, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        print(f"     (the windows of {process} gave no answer within a minute)")
+        return []
+    if r.returncode:
+        print(f"     (the windows of {process} cannot be read: {r.stderr.strip()[-200:]})")
+        return []
+    return [line for line in r.stdout.strip().splitlines() if line.strip() and not line.endswith("missing value")]
+
+
+def shot(path: Path) -> None:
+    subprocess.run(["/usr/sbin/screencapture", "-x", str(path)], check=False, timeout=20)
+
+
+def mark_of(path: Path) -> str:
+    return subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(path)], capture_output=True, text=True).stdout.strip()
+
+
+def fetched(archive: Path, folder: str, address: str, evidence: Path) -> tuple[Path, str]:
+    """Safari downloads the ZIP and unpacks it by itself. If it does not get there, a copy with the mark that Safari writes, unpacked by Finder's own program."""
+    downloads = Path.home() / "Downloads"
+    subprocess.run(["/usr/bin/open", "-a", "Safari", address + archive.name], check=True)
+    end, asked = time.time() + 60, []
+    while time.time() < end:
+        time.sleep(2)
+        if (downloads / folder).is_dir() or (downloads / archive.name).is_file():
+            time.sleep(3)
+            break
+        asked = [line for line in on_screen("Safari", "Allow") if "download" in line.lower() or line == "pressed"] or asked
+    shot(evidence / f"{archive.stem}-safari.png")
+    print(f"     Safari asked: {asked or 'nothing'}; in Downloads: {sorted(p.name for p in downloads.iterdir() if not p.name.startswith('.'))}")
+    if (downloads / folder).is_dir():
+        return downloads / folder, "Safari fetched and unpacked it"
+    way = "Safari fetched it, Archive Utility unpacked it"
+    copy = downloads / archive.name
+    if not copy.is_file():
+        way = "marked by hand as Safari does it, Archive Utility unpacked it"
+        shutil.copy(archive, copy)
+        subprocess.run(["/usr/bin/xattr", "-w", "com.apple.quarantine", f"0083;{int(time.time()):x};Safari;{str(uuid.uuid4()).upper()}", str(copy)], check=True)
+    subprocess.run(["/usr/bin/open", "-W", "-a", "Archive Utility", str(copy)], check=False, timeout=60)
+    return downloads / folder, way
+
+
+def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
+    if not MAC or "GITHUB_ACTIONS" not in os.environ:
+        raise SystemExit("Only for GitHub's Mac: this uses Safari, the Downloads folder and the screen.")
+    evidence = work / "evidence"
+    evidence.mkdir(parents=True)
+    text = (ROOT / "md-instructions" / "Release-Candidate.md").read_text(encoding="utf-8")
+    address = re.search(r"https://github\.com/\S+/raw/[0-9a-f]{40}/projects/", text)[0]
+    for key in keys:
+        archive, folder, name = zips / PROGRAMS[key][0], PROGRAMS[key][1], PROGRAMS[key][2] + ".command"
+        place, way = fetched(archive, folder, address, evidence)
+        launcher = place / name
+        with zipfile.ZipFile(archive) as z:
+            files = [i for i in z.infolist() if not i.is_dir()]
+            same = all((place.parent / i.filename).is_file() and (place.parent / i.filename).read_bytes() == z.read(i) for i in files)
+        check(f"{key}: a downloaded copy has the candidate's files", same and published().get(archive.name, (0, ""))[1] == hashlib.sha256(archive.read_bytes()).hexdigest(), f"{way}; {len(files)} files")
+        if not same:
+            continue
+        marked = [i.filename for i in files if mark_of(place.parent / i.filename)]
+        check(f"{key}: it is marked as downloaded, and the launcher may be run", launcher.as_posix().endswith(tuple(marked)) and os.access(launcher, os.X_OK), f"{len(marked)} of {len(files)} files marked: {mark_of(launcher)}")
+        subprocess.run(["/usr/bin/open", str(launcher)], check=False)
+        said, end = [], time.time() + 40
+        while time.time() < end and not said:
+            time.sleep(2)
+            said = on_screen("CoreServicesUIAgent")
+        shot(evidence / f"{key}-what-macos-says.png")
+        for button in ("Done", "OK", "Cancel"):  # never "Move to Trash", and nothing is allowed
+            if "pressed" in on_screen("CoreServicesUIAgent", button):
+                break
+        time.sleep(2)
+        running = subprocess.run(["/usr/bin/pgrep", "-fl", "Setup_and_Run|bootstrap.py|scripts/main.py"], capture_output=True, text=True).stdout.strip()
+        check(f"{key}: macOS stops it, says why, and nothing has started", any(name in line for line in said) and not running and not (place / ".venv").exists(), {"macOS says": said, "running": running})
+        (evidence / f"{key}-what-macos-says.txt").write_text("\n".join(said) + "\n", encoding="utf-8")
+    # Where a person allows it. Only looked at.
+    subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], check=False)
+    time.sleep(12)
+    shot(evidence / "privacy-and-security.png")
+    print("     Privacy & Security says:", [line for line in on_screen("System Settings") if re.search(r"block|anyway|allow app|malware", line, re.I)] or "nothing that this script can read; see the picture")
+
+
 # ------------------------------------------------------------------ commands
 def programs(zips: Path, work: Path, keys: list[str]) -> None:
     for key in keys:
@@ -261,7 +378,7 @@ def main() -> int:
         zips, work, keys = Path(rest[0]).resolve(), Path(rest[1]).resolve(), rest[2:] or list(PROGRAMS)
         if work.exists():
             raise SystemExit(f"{work} exists")
-        {"programs": programs, "no-python": no_python}[command](zips, work, keys)
+        {"programs": programs, "no-python": no_python, "downloaded": downloaded}[command](zips, work, keys)
     print(f"\n{len(table) - len(failed)} of {len(table)} checks passed" + ("; failed: " + "; ".join(failed) if failed else ""))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
