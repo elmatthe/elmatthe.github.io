@@ -130,7 +130,8 @@ tests are excluded there by name; run them on Windows with
 
 `.github/workflows/macos-check.yml` runs the setup tests and `native_programs.py` on GitHub's Macs. It is started by
 hand (`gh workflow run macos-check.yml --ref <branch>`), is not one of the seven checks of a pull request, and does not
-replace trying the programs on a Mac: nobody looks at the windows, and Finder's and Gatekeeper's part is missing.
+replace trying the programs on a Mac: nobody looks at the windows, and nobody goes on from Gatekeeper's message. One step
+lets Safari download the ZIPs and keeps what macOS says about them; `-f only_downloads=true` runs that step alone.
 
 `SITE_URL` (default `http://127.0.0.1:4000`) points the browser tests at another
 server. `CHROMIUM_ARGS` passes extra Chromium flags, split on whitespace.

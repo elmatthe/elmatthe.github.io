@@ -17,12 +17,16 @@ criteria of its part pass. Write the test first: it must fail on today's code.
 
 ## Desktop programs
 
-Seen in P04-A, accepted by planning on 2026-12-26; not one of the 91 findings. It belongs to the desktop programs and is
-not part of the website's redesign by itself. It asks for controls that can be reached, not for new windows.
+Seen in P04-A and P04-B; none is one of the 91 findings. They belong to the desktop programs and are not part of the website's
+redesign by itself. They ask for controls that can be reached, not for new windows. None is started. Planning accepted the
+first in these words on 2026-12-26. The other two follow from its decisions of the same day; their wording is the agent's, and
+planning may change it. The published versions behave in the same way.
 
 | Finding | Today | Criterion |
 |---|---|---|
 | **Display scaling** (LOW) | At 150%, *Fetch & Analyze* and *Export* of Stock and some buttons of the Rebalancer and Monte Carlo are outside the window until it is maximised. In the Rebalancer's API-keys dialog, *Forget all keys* cannot be reached at 125%, nor the Alpaca fields at 150%. | At 1920 x 1080, under 100%, 125% and 150% Windows scaling, every required control in each window or dialog must be reachable. Dialogs that cannot fit must support appropriate resizing or scrolling. |
+| **Small screens** (LOW) | The Stock window ends before *Export folder*, *Fetch & Analyze*, *Export Results* and *Clear* on a screen of 1024 x 768 points; on a Mac it needs about 1340 x 780 for everything. On a screen narrower than 1100 points the Rebalancer's list shows one holding at most. | On a screen of 1280 x 800 points, on Windows at 100% and on macOS, every required control in each window or dialog of the programs for that system must be reachable, and the Rebalancer's list must show at least two holdings at once. On a smaller screen nothing may be cut off without a way to scroll to it; `native_programs.py` prints what lies outside on GitHub's Mac (1024 x 768). |
+| **Windows' and macOS' own messages** (LOW) | The READMEs inside the four ZIPs speak of SmartScreen only. With Smart App Control on, Windows 11 refuses the starters, and nothing in the ZIP says why. The pages do. On a Mac, READMEs and pages prepare for "cannot be opened"; macOS 15 and 26 say "Not Opened" and highlight *Move to Trash*. | With the next version of the programs: each README says what the pages say about Smart App Control, never tells anyone to switch a protection off, and points to the web app. READMEs and setup guides give macOS' present words and say to choose *Done*, not *Move to Trash*. Before any new ZIP is published, all of them are downloaded in Edge and Chrome on a PC with Microsoft Defender and arrive whole. |
 
 ## Gateway maintenance
 

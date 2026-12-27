@@ -504,3 +504,38 @@ Accepted progress stays at 85%, 83 of 91 findings, eight deferred. P04-B is exec
 - **`verify.py` of the CPI repository knows a FRED key by its form** (`f75ed41` there, Decisions #014). It compared with the key
   saved beside it, and a new clone, in which a release is checked, has none. This moves the accepted CPI revision by one
   commit; the program and its download are the same.
+
+## 2026-12-26 — The agent does the owner's acceptance tests; Smart App Control on the pages (P04-B-VERIFY)
+
+The owner has handed every manual test of `Release-Candidate.md`, section 5, to the agent, and has passed on that planning
+accepted the revisions of P04-B (website `838fbda`, CPI `f75ed41`). Accepted progress stays at 85%, 83 of 91 findings, eight
+deferred. The full text of this assignment did not reach the agent; it worked from the points in the owner's message. Its own
+choices, for planning to confirm: the words of the notes and of two criteria, the corrected half sentence in the CPI guide, the
+new step on the Macs, and the longer wait in two gateway tests.
+
+- **A result says who stood in for a person or a service.** "Passed, service simulated" is not "passed live", and no result
+  claims that a person looked. The steps lost their boxes: nobody is meant to tick them any more.
+- **Microsoft Defender's verdict stops the publication.** Downloaded in Edge or Chrome, three of the four new ZIPs are removed as
+  a trojan; today's published ones are not. Everything points to a false alarm. That is for Microsoft to say, not for the agent.
+- **The files are not changed to make the verdict go away.** Trying variants until a scanner is silent shows nothing about a
+  file. The way is Microsoft's own check of the files as they are.
+- **A download in a real browser belongs to every release check from now on.** Git, curl and Python fetch a file without the
+  mark of a download, and neither Defender's cloud nor Smart App Control looks at such a file. That is why all the checks
+  before were blind to both.
+- **The pages say "leave it on"** and point to the web app. They do not say that a file without the mark starts: that would tell
+  visitors how to get round their own protection.
+- **One text for all four guides** (`_includes/smart-app-control.html`), before the download steps; one line beside each download.
+- **A second agent read the notes and the new Mac step** without knowing the reasons behind them, before the last commit. Nine
+  points, all corrected. Two had passed every check of the author: a link that ended under the bar at the top of the page, and a
+  step that passed although Safari had downloaded nothing. A check that its author also wrote shares the author's blind spots.
+- **A gateway test that failed once in CI was not simply repeated.** Nothing about the gateway had changed. The test took a request
+  to be out after 400 ms; here it usually takes 50 ms, but on a crowded core one of six took 2.3 s. The two tests with that
+  assumption wait 3 s now. Publishing needs seven green jobs in an exclusive window; a test that fails by chance has no place there.
+- **The CPI guide's half sentence about a gateway "once it is set up" is gone.** The gateway has been running since 2026-11-24, and
+  the note beside it sends people to the web app for exactly those columns.
+- **The READMEs inside the ZIPs stay as they are.** Correcting them would make four new files. It is a criterion for the next
+  version of the programs.
+- **Signing is no way out for the present starters.** P04-B named it as an alternative. Windows knows no signature for a
+  `.bat`, so it would take another kind of starter.
+- **The check on GitHub's Macs opens a copy that Safari has downloaded, and stops where macOS offers "Open Anyway".** Going on takes a
+  person's password. Switching Gatekeeper off there would try another Mac than a visitor has.

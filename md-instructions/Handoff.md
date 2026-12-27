@@ -1,3 +1,34 @@
+# Handoff - P04-B-VERIFY: acceptance tests by the agent, notes on Smart App Control (2026-12-26)
+
+Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P04-B `838fbda`.
+Resolve this commit's SHA with Git. **Not merged, not released, not deployed.** Publication is not authorized, and UI/UX
+work has not started.
+
+- **Stops the publication: Microsoft Defender removes three of the four new downloads in Edge and Chrome** (CPI, Monte Carlo,
+  Stock), today's published ones not. Probably a false alarm; only Microsoft can say so. `Release-Candidate.md`, sections 3 and 6.
+- Accepted by planning: P00; P01 to P04-A with their corrections as qualified passes; the revisions of P04-B. Accepted progress
+  stays at 85%: 83 of the 91 audit findings; eight are deferred, no other is open. P04-B-VERIFY waits for planning's review;
+  P04-C (publication and closeout) is pending.
+- The owner has handed all acceptance tests to the agent. The result of each step: `Release-Candidate.md`, section 5. Not done:
+  every live source, a real FRED key, and everything that needs a person at a Mac.
+- Changed since `838fbda`: the four setup guides and the four tool pages say that Windows 11 with Smart App Control turned on
+  blocks the starters (`_includes/smart-app-control.html`, tested in `pages.test.js`); an outdated half sentence in the CPI
+  guide is gone; one more step in the by-hand Mac check; a longer wait in two gateway tests; the criteria for later desktop
+  work; these documents. **All four ZIPs, every figure, script, date, gateway and setting, and the CPI repository are unchanged.**
+- Why each was decided this way: Decisions, 2026-12-26 (P04-B-VERIFY).
+- Last verification (HOME-PC, Windows 11): JavaScript 527, shared Python 653, 11 browser suites with 989 checks passed.
+  On GitHub's Macs (macOS 26.7 and 15.8) macOS stops the three downloaded launchers with the message that the checklist expects and
+  then offers "Open Anyway"; everything else there is P04-B's run.
+  CI runs on this branch by hand (`gh workflow run ci.yml --ref fix/pre-ui-functional-remediation`).
+
+Next action: someone with a Microsoft account submits the three files to Microsoft (the text is prepared), and planning reviews this
+candidate. The owner confirms the security step that the private tracker names, and says whether live sources may be asked.
+After all of that, and only with an explicit go-ahead: `Release-Candidate.md`, section 7. Until then no merge, tag, release,
+deployment or UI work, and no further commit on either branch without a new review.
+
+---
+
+Earlier handoff (superseded above):
 # Handoff - P04-B: security update, final candidate, owner's acceptance prepared (2026-12-26)
 
 Snapshot: Claude Code on HOME-PC, branch `fix/pre-ui-functional-remediation`, starting from P04-A `64a14a6`.
