@@ -10,7 +10,8 @@ used, closed and started again. Written for .github/workflows/macos-check.yml; i
 no-python is for a Mac on which no Python 3.11 to 3.14 is left: the launcher has to say so, stop when the person
 cancels, and install one with Homebrew when that is chosen. tests runs each program's own tests in the environment
 that its launcher made. downloaded lets Safari fetch the ZIPs, from a web server on the same Mac, and opens the launchers:
-macOS has to stop them, and its message is kept. Nothing is allowed there and no mark is taken off.
+macOS has to stop them, and its message is kept. Nothing is allowed there and no mark is taken off. If Safari fetches
+nothing, that is a failed check; the rest is then looked at with copies that this file has marked like Safari's.
 
 The windows are real, but nobody looks at them: native_drive/ works inside the program, presses its buttons and
 answers its file dialogs. This says nothing about what a person can see and reach, and it does not go on after
@@ -40,6 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 MAC, WINDOWS = sys.platform == "darwin", os.name == "nt"
+GITHUBS = os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"  # one of GitHub's own machines, gone after the run
 PROGRAMS = {
     "mc": ("monte-carlo-retirement-simulator.zip", "monte-carlo-retirement-simulator", "Setup_and_Run-monte-carlo-retirement-simulator"),
     "rb": ("portfolio-rebalancer.zip", "portfolio-rebalancer-tool", "Setup_and_Run-portfolio-rebalancer"),
@@ -201,6 +203,8 @@ def opened_as_finder_does(program: Program) -> None:
     job, extra = program.job("open", "window", 90)
     for name, value in extra.items():
         subprocess.run(["/bin/launchctl", "setenv", name, value], check=True)
+    terminal = lambda: subprocess.run(["/usr/bin/pgrep", "-lx", "Terminal"], capture_output=True, text=True).stdout.strip()  # noqa: E731
+    before = GITHUBS and terminal()  # on someone's own Mac it may be open for something else
     try:
         subprocess.run(["/usr/bin/open", str(program.launcher)], check=True)
         end = time.time() + 100
@@ -208,8 +212,9 @@ def opened_as_finder_does(program: Program) -> None:
             time.sleep(0.5)
         seen = json.loads(Path(job["result"]).read_text(encoding="utf-8")) if Path(job["result"]).is_file() else {"error": "no window within 100 seconds"}
         time.sleep(3)
-        terminal = subprocess.run(["/usr/bin/pgrep", "-lx", "Terminal"], capture_output=True, text=True).stdout.strip()
-        check(f"{program.key}: opened with `open`, Terminal runs the launcher and the window comes up", not seen["error"] and terminal and not program.left_running(), {"window after": seen.get("window after"), "Terminal": terminal, "error": seen["error"]})
+        there = terminal()
+        check(f"{program.key}: opened with `open`, Terminal runs the launcher and the window comes up", not seen["error"] and there and not before and not program.left_running(),
+              {"window after": seen.get("window after"), "Terminal": there, "before": before or "none", "error": seen["error"]})
     finally:
         for name in extra:
             subprocess.run(["/bin/launchctl", "unsetenv", name], check=False)
@@ -221,33 +226,36 @@ const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.
 JSON.stringify(all.map(w => [w.kCGWindowOwnerName, w.kCGWindowOwnerPID, w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height]))"""
 CLICK_JS = """function run(at) { ObjC.import("CoreGraphics"); const p = $.CGPointMake(Number(at[0]), Number(at[1]));
 for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) { $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, p, $.kCGMouseButtonLeft)); delay(0.2); } }"""
+# Its own names end in "_": "kind", for one, is a word of System Events, and setting it fails.
 PARTS = """on run argv
-	set said to ""
-	set wanted to (item 1 of argv) as integer
-	set pressed to ""
-	if (count of argv) > 1 then set pressed to item 2 of argv
+	set said_ to ""
+	set wanted_ to (item 1 of argv) as integer
+	set press_ to ""
+	if (count of argv) > 1 then set press_ to item 2 of argv
 	tell application "System Events"
-		repeat with p in (every process whose unix id is wanted)
-			repeat with w in windows of p
-				repeat with e in (entire contents of w)
+		repeat with p_ in (every process whose unix id is wanted_)
+			repeat with w_ in windows of p_
+				repeat with e_ in (entire contents of w_)
 					try
-						set kind to role of e
-						if kind is "AXStaticText" then set said to said & "text: " & (value of e as text) & linefeed
-						if kind is "AXButton" then
-							set title_ to name of e
-							if title_ is missing value then set title_ to description of e
-							set said to said & "button: " & title_ & linefeed
-							if pressed is not "" and title_ is pressed then
-								click e
-								return said & "pressed"
+						set role_ to role of e_
+						if role_ is "AXStaticText" then set said_ to said_ & "text: " & (value of e_ as text) & linefeed
+						if role_ is "AXButton" then
+							set name_ to name of e_
+							if name_ is missing value then set name_ to description of e_
+							set said_ to said_ & "button: " & name_ & linefeed
+							if press_ is not "" and name_ is press_ then
+								click e_
+								return said_ & "pressed"
 							end if
 						end if
+					on error why_
+						set said_ to said_ & "error: " & why_ & linefeed
 					end try
 				end repeat
 			end repeat
 		end repeat
 	end tell
-	return said
+	return said_
 end run"""
 
 
@@ -288,7 +296,8 @@ def mark_of(path: Path) -> str:
 
 
 def fetched(archive: Path, folder: str, address: str, evidence: Path, safari: bool) -> tuple[Path, str]:
-    """Safari downloads the ZIP and unpacks it by itself. If it does not get there, a copy with the mark that Safari writes, unpacked by Finder's own program."""
+    """Safari downloads the ZIP and unpacks it by itself. If it does not get there, which the caller has to report: a copy
+    with the mark that Safari writes, unpacked by Finder's own program."""
     downloads = Path.home() / "Downloads"
     here = lambda: sorted(p.name for p in downloads.iterdir() if p.name in (folder, archive.name))  # noqa: E731
     if safari:
@@ -296,11 +305,15 @@ def fetched(archive: Path, folder: str, address: str, evidence: Path, safari: bo
         end, said = time.time() + 40, ""
         while time.time() < end and not here():
             time.sleep(2)
-            for owner, pid in {(w[0], w[1]) for w in windows_there() if w[0] == "Safari"}:
+            there = [w for w in windows_there() if w[0] == "Safari"]
+            for pid in {w[1] for w in there}:
                 said = script(PARTS, pid, "Allow") or said
+            for w in there:  # "Do you want to allow downloads on ...?" is a small window of its own; "Allow" is at its right end
+                if "pressed" not in said and 350 <= w[4] <= 550 and 120 <= w[5] <= 220:
+                    script(CLICK_JS, w[2] + w[4] - 44, w[3] + w[5] - 18, language="JavaScript")
         time.sleep(4)
         shot(evidence / f"{archive.stem}-safari.png")
-        print(f"     Safari: in Downloads {here() or 'nothing'}; its windows say {[x for x in said.splitlines() if re.search('allow|download|pressed', x, re.I)] or 'nothing about it'}")
+        print(f"     Safari: in Downloads {here() or 'nothing'}; its windows say {[x for x in said.splitlines() if re.search('allow|download|pressed|error', x, re.I)][:6] or 'nothing about it'}")
     if (downloads / folder).is_dir():
         return downloads / folder, "Safari fetched and unpacked it"
     way = "Safari fetched it, Archive Utility unpacked it"
@@ -318,7 +331,7 @@ def fetched(archive: Path, folder: str, address: str, evidence: Path, safari: bo
 
 
 def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
-    if not MAC or "GITHUB_ACTIONS" not in os.environ:
+    if not MAC or not GITHUBS:
         raise SystemExit("Only for GitHub's Mac: this uses Safari, the Downloads folder and the screen.")
     evidence = work / "evidence"
     evidence.mkdir(parents=True)
@@ -329,11 +342,12 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
         archive, folder, name = zips / PROGRAMS[key][0], PROGRAMS[key][1], PROGRAMS[key][2] + ".command"
         place, way = fetched(archive, folder, f"http://127.0.0.1:{server.server_port}/", evidence, safari)
         safari = way.startswith("Safari")  # what it could not do once it is not asked again
+        check(f"{key}: Safari itself has downloaded it", safari, way)
         launcher = place / name
         with zipfile.ZipFile(archive) as z:
             files = [i for i in z.infolist() if not i.is_dir()]
             same = all((place.parent / i.filename).is_file() and (place.parent / i.filename).read_bytes() == z.read(i) for i in files)
-        check(f"{key}: a downloaded copy has the candidate's files", same and published().get(archive.name, (0, ""))[1] == hashlib.sha256(archive.read_bytes()).hexdigest(), f"{way}; {len(files)} files")
+        check(f"{key}: the copy has the candidate's files", same and published().get(archive.name, (0, ""))[1] == hashlib.sha256(archive.read_bytes()).hexdigest(), f"{len(files)} files")
         if not same:
             continue
         marked = [i.filename for i in files if mark_of(place.parent / i.filename)]
@@ -343,11 +357,16 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
         message = message_of(before, 40)
         shot(evidence / f"{key}-what-macos-says.png")
         said = script(PARTS, message[1]) if message else ""
-        # "Done", never "Move to Trash". If its button cannot be found by name, by its place: the left one at the bottom.
-        if message and "pressed" not in script(PARTS, message[1], "Done"):
+        # "Done", never "Move to Trash". By its name, or by its place: the lower or the left one of the two.
+        closed = message and ("by its name" if "pressed" in script(PARTS, message[1], "Done") else "by its place")
+        if closed == "by its place":
             script(CLICK_JS, message[2] + 0.27 * message[4], message[3] + message[5] - 31, language="JavaScript")
         time.sleep(2)
-        gone = bool(message) and not any(w[1:] == message[1:] for w in windows_there())
+        there = windows_there()
+        gone = bool(message) and bool(there) and message not in there
+        if message and not gone:  # so that the next program gets a message of its own
+            subprocess.run(["/bin/kill", str(message[1])], check=False)
+            closed = "not by a click: its process was ended"
         try:
             answer = opening.communicate(timeout=10)[0].strip()
         except subprocess.TimeoutExpired:
@@ -355,13 +374,17 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
             answer = "still waiting"
         running = subprocess.run(["/usr/bin/pgrep", "-fl", "Setup_and_Run|bootstrap.py|scripts/main.py"], capture_output=True, text=True).stdout.strip()
         check(f"{key}: macOS stops it with a message, and nothing has started", message and gone and not running and launcher.is_file() and not (place / ".venv").exists(),
-              {"message of": message and message[0], "says": said.splitlines() or "see the picture", "closed": gone, "open": answer[-120:], "running": running})
+              {"message of": message and message[0], "size": message and message[4:], "says": said.splitlines()[:12] or "see the picture", "closed": closed, "open": answer[-200:], "running": running, "windows": "" if message else there})
     # Where a person allows it. Only looked at.
     subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], check=False, timeout=30)
     time.sleep(10)
     shot(evidence / "privacy-and-security.png")
     said = [line for w in windows_there() if w[0] == "System Settings" for line in script(PARTS, w[1]).splitlines() if re.search(r"block|anyway|malware", line, re.I)]
     print("     Privacy & Security says:", said or "nothing that this script can read; see the picture")
+    # An empty screen again for whatever comes next, and no Terminal that the next check could take for its own.
+    for name in ("System Settings", "Safari", "Terminal"):
+        subprocess.run(["/usr/bin/killall", name], stderr=subprocess.DEVNULL, check=False)
+    script('tell application "Finder" to close every window')
 
 
 # ------------------------------------------------------------------ commands
