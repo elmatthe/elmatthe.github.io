@@ -388,7 +388,8 @@ def downloaded(zips: Path, work: Path, keys: list[str]) -> None:
     time.sleep(10)
     shot(evidence / "privacy-and-security.png")
     said = [line for pid in {w[1] for w in windows_there() if w[0] == "System Settings"} for line in script(PARTS, pid).splitlines() if re.search(r"block|anyway|malware|error", line, re.I)]
-    check("Privacy & Security names a stopped launcher and offers \"Open Anyway\"", any("Open Anyway" in line for line in said) and any("Setup_and_" in line for line in said), said[:6] or "nothing that this script can read; see the picture")
+    # The button that reads "Open Anyway" on the screen has, for a script, the text beside it as its name.
+    check("Privacy & Security names a stopped launcher and has the button to open it anyway", any(line.startswith("button: ") and "Setup_and_" in line and "blocked" in line for line in said), said[:6] or "nothing that this script can read; see the picture")
     # An empty screen again for whatever comes next, and no Terminal that the next check could take for its own.
     for name in ("System Settings", "Safari", "Terminal"):
         subprocess.run(["/usr/bin/killall", name], stderr=subprocess.DEVNULL, check=False)
