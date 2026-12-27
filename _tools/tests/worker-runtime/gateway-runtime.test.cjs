@@ -33,6 +33,9 @@ const COMPATIBILITY = (() => {
 })();
 const ON = { KEYLESS_SOURCE: "yahoo-chart", OWNER_ATTESTATION: "owner-confirms-yahoo-permission", ALLOWED_ORIGINS: ORIGIN };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// A caller leaves only after this long, so that its request is certainly on its way. 400 ms were too short once in CI:
+// a shared machine can stall for a moment (2.3 s seen on a crowded core). The gateway itself gives up after 8 s.
+const ON_ITS_WAY_MS = 3000;
 const DAY_MS = 86400000;
 
 // In the system's temporary folder, not in this checkout: on Windows, workerd cannot open a
@@ -574,7 +577,7 @@ test("M5: a caller that leaves after HTTP 200 headers, before the body ends, lea
   const yahoo = bodyFaultYahoo("hang");
   await withWorld({ yahoo }, async world => {
     try {
-      assert.match(await Promise.race([world.leave("MSFT", 400), sleep(5000).then(() => "the caller was never released")]), /rejected AbortError|status 499/);
+      assert.match(await Promise.race([world.leave("MSFT", ON_ITS_WAY_MS), sleep(ON_ITS_WAY_MS + 4000).then(() => "the caller was never released")]), /rejected AbortError|status 499/);
       assert.equal(yahoo.headersSent, 1, "the caller left after HTTP 200 headers were sent");
       await eventually(async () => (await world.row()).unresolved.length === 1, "the marker stays");
       const row = await world.row();
@@ -1102,7 +1105,7 @@ test("9. a caller that goes away while queued: the coordinator drops it, it neve
 
 test("9. a caller that goes away in flight leaves a durable unknown outcome and quarantines the source", { timeout: 60000 }, () => withWorld({}, async world => {
   world.yahoo.hold = true;
-  assert.match(await Promise.race([world.leave("MSFT", 400), sleep(5000).then(() => "the caller was never released")]), /rejected AbortError|status 499/);
+  assert.match(await Promise.race([world.leave("MSFT", ON_ITS_WAY_MS), sleep(ON_ITS_WAY_MS + 4000).then(() => "the caller was never released")]), /rejected AbortError|status 499/);
   assert.equal(world.yahoo.calls.length, 1);
   await sleep(100);
   const row = await world.row();
