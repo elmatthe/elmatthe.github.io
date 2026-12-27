@@ -26,6 +26,14 @@ const BOC_FX = /^https:\/\/www\.bankofcanada\.ca\/valet\/observations\/[A-Z,]+\/
 // available (GET /v1/health: no price request, nothing sent to Yahoo). The harness answers
 // it with the gateway's own code, so this suite never contacts the deployed gateway.
 const GATEWAY_PAGES = ["/projects/portfolio-rebalancer/", "/projects/stock-data-dashboard-tool/"];
+// Where a link to the note on Smart App Control lands: "" when its headline is in sight, clear of the sticky bar.
+const landed = page => page.evaluate(async () => {
+  const h = document.querySelector("#smart-app-control strong"), top = () => h.getBoundingClientRect().top;
+  if (!h) return "there is no note";
+  for (let last = NaN; last !== top();) { last = top(); await new Promise(r => setTimeout(r, 120)); }
+  const r = h.getBoundingClientRect(), at = document.elementFromPoint(r.left + 5, r.top + 5);
+  return at && h.contains(at) && r.bottom <= innerHeight ? "" : `headline at ${Math.round(r.top)} px, bar down to ${Math.round(document.querySelector(".pj-localnav").getBoundingClientRect().bottom)} px`;
+});
 const isGatewayHealth = u => GATEWAY_ROUTE.test(u) && new URL(u).pathname === "/v1/health" && !new URL(u).search;
 
 (async () => {
@@ -74,17 +82,30 @@ const isGatewayHealth = u => GATEWAY_ROUTE.test(u) && new URL(u).pathname === "/
         // Windows 11 with Smart App Control on refuses every .bat from the Internet, and nothing there says "Run anyway".
         const note = await page.evaluate(() => {
           const n = document.getElementById("smart-app-control"), links = [...document.querySelectorAll("#smart-app-control a, a[href*='#smart-app-control']")];
-          return { text: n ? n.innerText.replace(/\s+/g, " ") : "", links: links.map(x => x.getAttribute("href")), seen: links.every(x => getComputedStyle(x).textDecorationLine === "underline") };
+          return {
+            text: n ? n.innerText.replace(/\s+/g, " ") : "", links: links.map(x => x.getAttribute("href")), seen: links.every(x => getComputedStyle(x).textDecorationLine === "underline"),
+            beside: links.filter(x => x.closest("p")?.previousElementSibling?.querySelector("a[href$='.zip']")).map(x => x.getAttribute("href")),
+          };
         });
         check(note.seen, `${tag} the links about Smart App Control are told apart by more than their colour`);
         if (url === tool.guide) check(/Smart App Control/.test(note.text) && /\.bat/.test(note.text) && /Leave it on/.test(note.text) && note.links.includes(`${tool.page}#web-app`), `${tag} says what Smart App Control blocks, to leave it on, and offers the web version`);
-        else check(note.links.includes(`${tool.guide}#smart-app-control`), `${tag} points to the note on Smart App Control beside its download`);
+        else check(note.beside.includes(`${tool.guide}#smart-app-control`), `${tag} points to the note on Smart App Control beside its download`);
         check(net.errors.length === 0, `${tag} no JavaScript errors${net.errors.length ? ": " + net.errors.join(" | ") : ""}`);
         const fxOnLoad = url === "/projects/portfolio-rebalancer/" ? net.external.filter(u => BOC_FX.test(u)) : [];
         const healthOnLoad = GATEWAY_PAGES.includes(url) ? net.external.filter(isGatewayHealth) : [];
         const unexpected = net.external.filter(u => !ALLOWED_ON_LOAD.test(u) && !fxOnLoad.includes(u) && !healthOnLoad.includes(u));
         check(unexpected.length === 0 && fxOnLoad.length <= 1 && healthOnLoad.length <= 1, `${tag} no data requests on load${fxOnLoad.length ? " (one official FX request)" : ""}${healthOnLoad.length ? " (one gateway status check)" : ""}${unexpected.length ? ": " + unexpected.join(", ") : ""}`);
         if (GATEWAY_PAGES.includes(url) && SITE_GATEWAY) check(healthOnLoad.length === 1 && healthOnLoad[0] === `${SITE_GATEWAY}/v1/health`, `${tag} asks only the site's gateway, once, whether Yahoo Finance is available (no price request on load)`);
+        // Last, because it leaves the page: every link to the note is pressed.
+        const wrong = [], pointers = page.locator("a[href$='#smart-app-control']"), count = await pointers.count();
+        for (let i = 0; i < count; i++) {
+          await pointers.nth(i).evaluate(n => { const d = n.closest("details"); if (d) d.open = true; });
+          await pointers.nth(i).click();
+          await page.waitForURL(`**${tool.guide}#smart-app-control`);
+          const where = await landed(page);
+          if (where) wrong.push(`link ${i + 1}: ${where}`);
+        }
+        check(count === (url === tool.guide ? 2 : 1) && !wrong.length, `${tag} ${url === tool.guide ? "the install step and Troubleshooting lead" : "the pointer leads"} to the note, with its headline in sight${count ? "" : " (no link)"}${wrong.length ? " (" + wrong.join("; ") + ")" : ""}`);
         await page.close();
       }
     }

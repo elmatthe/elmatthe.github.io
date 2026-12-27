@@ -89,6 +89,7 @@
 .pj-note.warn { border-left-color: var(--pj-warn); }
 .pj-note.ok { border-left-color: var(--pj-ok); }
 .pj-note > :last-child { margin-bottom: 0; }
+.pj-note[id] { scroll-margin-top: calc(var(--pj-nav-h) + .5rem); }
 .pj-steps { counter-reset: step; list-style: none; padding: 0; margin: .6rem 0 1rem; display: grid; gap: .6rem; }
 .pj-steps > li { counter-increment: step; position: relative; padding: .75rem 1rem .75rem 3.2rem; background: var(--pj-surface); border: 1px solid var(--pj-border); border-radius: 10px; }
 .pj-steps > li > :last-child { margin-bottom: 0; }
